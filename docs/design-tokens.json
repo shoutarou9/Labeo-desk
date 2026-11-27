@@ -1,0 +1,479 @@
+{
+  "$description": "Labeo UI design tokens (W3C Design Tokens format). Source of truth for src/renderer/design-system. Dark-first since Rev 16. Contrast of every semantic text/background pair is checked in CI (WCAG 2.2 AA). See docs/10-design-system-foundation.md.",
+  "color": {
+    "green": {
+      "50": {
+        "$value": "#EEFBF3"
+      },
+      "100": {
+        "$value": "#D3F5E0"
+      },
+      "200": {
+        "$value": "#A8EAC3"
+      },
+      "300": {
+        "$value": "#6FD99E"
+      },
+      "400": {
+        "$value": "#36C277"
+      },
+      "500": {
+        "$value": "#14A85A",
+        "$description": "Brand green. Logo, illustrations, large graphics. Not for text on white (3.1:1)."
+      },
+      "600": {
+        "$value": "#0D8547",
+        "$description": "Main accent in light theme: primary buttons, focus ring. White text 4.71:1."
+      },
+      "700": {
+        "$value": "#0C6E3D"
+      },
+      "800": {
+        "$value": "#0B5732"
+      },
+      "900": {
+        "$value": "#08391F"
+      },
+      "950": {
+        "$value": "#062A17"
+      },
+      "$type": "color"
+    },
+    "neutral": {
+      "0": {
+        "$value": "#FFFFFF"
+      },
+      "50": {
+        "$value": "#F7F7F8"
+      },
+      "100": {
+        "$value": "#EFEFF1"
+      },
+      "150": {
+        "$value": "#E6E6E9"
+      },
+      "200": {
+        "$value": "#DCDCE0"
+      },
+      "300": {
+        "$value": "#C1C1C7"
+      },
+      "400": {
+        "$value": "#9898A0"
+      },
+      "500": {
+        "$value": "#6E6E77"
+      },
+      "600": {
+        "$value": "#55555D"
+      },
+      "700": {
+        "$value": "#3C3C43"
+      },
+      "800": {
+        "$value": "#2A2A2F"
+      },
+      "850": {
+        "$value": "#222226"
+      },
+      "900": {
+        "$value": "#18181B"
+      },
+      "925": {
+        "$value": "#131316"
+      },
+      "950": {
+        "$value": "#0E0E10"
+      },
+      "$type": "color",
+      "$description": "Rev 16: neutral greys (no tint), so the one accent is the only colour on screen."
+    },
+    "status": {
+      "$type": "color",
+      "$description": "Only for warnings and errors. Success uses the accent green. Always paired with an icon and text, never colour alone.",
+      "warning-700": {
+        "$value": "#93370D"
+      },
+      "warning-50": {
+        "$value": "#FEF0C7"
+      },
+      "warning-400": {
+        "$value": "#FDB022"
+      },
+      "warning-950": {
+        "$value": "#3A2A06"
+      },
+      "danger-700": {
+        "$value": "#B42318"
+      },
+      "danger-50": {
+        "$value": "#FEF3F2"
+      },
+      "danger-400": {
+        "$value": "#F97066"
+      },
+      "danger-950": {
+        "$value": "#3B0E0B"
+      },
+      "danger-ink": {
+        "$value": "#1A0504"
+      }
+    },
+    "agent": {
+      "$type": "color",
+      "$description": "Rev 16: an agent mark is grey at rest and takes its tint on the open row or on hover. Labeo draws its own marks; never vendor logos.",
+      "terminal-light": {
+        "$value": "#B5532F"
+      },
+      "terminal-dark": {
+        "$value": "#E08A64"
+      },
+      "pointer-light": {
+        "$value": "#3B5FC4"
+      },
+      "pointer-dark": {
+        "$value": "#8AA8FF"
+      }
+    }
+  },
+  "theme": {
+    "light": {
+      "$type": "color",
+      "bg-canvas": {
+        "$value": "{color.neutral.0}"
+      },
+      "bg-surface": {
+        "$value": "{color.neutral.50}"
+      },
+      "bg-raised": {
+        "$value": "{color.neutral.0}"
+      },
+      "bg-sunken": {
+        "$value": "{color.neutral.100}"
+      },
+      "text-primary": {
+        "$value": "{color.neutral.900}"
+      },
+      "text-secondary": {
+        "$value": "{color.neutral.600}"
+      },
+      "text-disabled": {
+        "$value": "{color.neutral.400}"
+      },
+      "text-on-accent": {
+        "$value": "{color.neutral.0}"
+      },
+      "border-subtle": {
+        "$value": "{color.neutral.150}"
+      },
+      "border-strong": {
+        "$value": "{color.neutral.500}"
+      },
+      "accent-solid": {
+        "$value": "{color.green.600}"
+      },
+      "accent-solid-hover": {
+        "$value": "{color.green.700}"
+      },
+      "accent-text": {
+        "$value": "{color.green.700}"
+      },
+      "accent-soft": {
+        "$value": "{color.green.50}"
+      },
+      "accent-soft-text": {
+        "$value": "{color.green.800}"
+      },
+      "focus-ring": {
+        "$value": "{color.green.600}"
+      },
+      "warning-text": {
+        "$value": "{color.status.warning-700}"
+      },
+      "warning-soft": {
+        "$value": "{color.status.warning-50}"
+      },
+      "danger-text": {
+        "$value": "{color.status.danger-700}"
+      },
+      "danger-soft": {
+        "$value": "{color.status.danger-50}"
+      },
+      "danger-solid": {
+        "$value": "{color.status.danger-700}"
+      },
+      "text-on-danger": {
+        "$value": "{color.neutral.0}"
+      },
+      "bg-hover": {
+        "$value": "rgba(24, 24, 27, 0.045)"
+      },
+      "bg-selected": {
+        "$value": "rgba(24, 24, 27, 0.08)"
+      },
+      "agent-terminal": {
+        "$value": "{color.agent.terminal-light}"
+      },
+      "agent-pointer": {
+        "$value": "{color.agent.pointer-light}"
+      },
+      "agent-generic": {
+        "$value": "{color.neutral.700}"
+      }
+    },
+    "dark": {
+      "$type": "color",
+      "bg-canvas": {
+        "$value": "{color.neutral.950}"
+      },
+      "bg-surface": {
+        "$value": "{color.neutral.925}"
+      },
+      "bg-raised": {
+        "$value": "{color.neutral.900}"
+      },
+      "bg-sunken": {
+        "$value": "{color.neutral.950}"
+      },
+      "text-primary": {
+        "$value": "{color.neutral.100}"
+      },
+      "text-secondary": {
+        "$value": "{color.neutral.400}"
+      },
+      "text-disabled": {
+        "$value": "{color.neutral.600}"
+      },
+      "text-on-accent": {
+        "$value": "{color.green.950}"
+      },
+      "border-subtle": {
+        "$value": "{color.neutral.850}"
+      },
+      "border-strong": {
+        "$value": "{color.neutral.500}"
+      },
+      "accent-solid": {
+        "$value": "{color.green.400}"
+      },
+      "accent-solid-hover": {
+        "$value": "{color.green.300}"
+      },
+      "accent-text": {
+        "$value": "{color.green.300}"
+      },
+      "accent-soft": {
+        "$value": "{color.green.900}"
+      },
+      "accent-soft-text": {
+        "$value": "{color.green.200}"
+      },
+      "focus-ring": {
+        "$value": "{color.green.400}"
+      },
+      "warning-text": {
+        "$value": "{color.status.warning-400}"
+      },
+      "warning-soft": {
+        "$value": "{color.status.warning-950}"
+      },
+      "danger-text": {
+        "$value": "{color.status.danger-400}"
+      },
+      "danger-soft": {
+        "$value": "{color.status.danger-950}"
+      },
+      "danger-solid": {
+        "$value": "{color.status.danger-400}"
+      },
+      "text-on-danger": {
+        "$value": "{color.status.danger-ink}"
+      },
+      "bg-hover": {
+        "$value": "rgba(255, 255, 255, 0.045)"
+      },
+      "bg-selected": {
+        "$value": "rgba(255, 255, 255, 0.085)"
+      },
+      "agent-terminal": {
+        "$value": "{color.agent.terminal-dark}"
+      },
+      "agent-pointer": {
+        "$value": "{color.agent.pointer-dark}"
+      },
+      "agent-generic": {
+        "$value": "{color.neutral.200}"
+      }
+    }
+  },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "ui": {
+        "$value": [
+          "Inter",
+          "Segoe UI Variable Text",
+          "Segoe UI",
+          "Yu Gothic UI",
+          "Meiryo UI",
+          "sans-serif"
+        ]
+      },
+      "mono": {
+        "$value": [
+          "JetBrains Mono",
+          "Cascadia Mono",
+          "Consolas",
+          "monospace"
+        ]
+      }
+    },
+    "style": {
+      "$type": "typography",
+      "caption": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "12px",
+          "lineHeight": "16px",
+          "fontWeight": 400
+        }
+      },
+      "body-sm": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "13px",
+          "lineHeight": "20px",
+          "fontWeight": 400
+        }
+      },
+      "body": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "14px",
+          "lineHeight": "22px",
+          "fontWeight": 400
+        }
+      },
+      "body-strong": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "14px",
+          "lineHeight": "22px",
+          "fontWeight": 600
+        }
+      },
+      "title-sm": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "16px",
+          "lineHeight": "24px",
+          "fontWeight": 600
+        }
+      },
+      "title": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "20px",
+          "lineHeight": "28px",
+          "fontWeight": 600,
+          "letterSpacing": "-0.01em"
+        }
+      },
+      "headline": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "24px",
+          "lineHeight": "32px",
+          "fontWeight": 700,
+          "letterSpacing": "-0.01em"
+        }
+      },
+      "display": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "32px",
+          "lineHeight": "40px",
+          "fontWeight": 700,
+          "letterSpacing": "-0.02em"
+        }
+      },
+      "code": {
+        "$value": {
+          "fontFamily": "{font.family.mono}",
+          "fontSize": "13px",
+          "lineHeight": "20px",
+          "fontWeight": 400
+        }
+      },
+      "ui": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "13px",
+          "lineHeight": "18px",
+          "fontWeight": 400
+        },
+        "$description": "Rev 16: sidebar, top bar, menus."
+      },
+      "ui-strong": {
+        "$value": {
+          "fontFamily": "{font.family.ui}",
+          "fontSize": "13px",
+          "lineHeight": "18px",
+          "fontWeight": 500
+        }
+      }
+    }
+  },
+  "space": {
+    "1": {
+      "$value": "4px"
+    },
+    "2": {
+      "$value": "8px"
+    },
+    "3": {
+      "$value": "12px"
+    },
+    "4": {
+      "$value": "16px"
+    },
+    "5": {
+      "$value": "24px"
+    },
+    "6": {
+      "$value": "32px"
+    },
+    "7": {
+      "$value": "48px"
+    },
+    "$type": "dimension"
+  },
+  "radius": {
+    "$type": "dimension",
+    "sm": {
+      "$value": "4px"
+    },
+    "md": {
+      "$value": "6px"
+    },
+    "lg": {
+      "$value": "8px"
+    },
+    "pill": {
+      "$value": "999px"
+    }
+  },
+  "motion": {
+    "$type": "duration",
+    "fast": {
+      "$value": "120ms"
+    },
+    "base": {
+      "$value": "200ms"
+    },
+    "celebrate": {
+      "$value": "600ms",
+      "$description": "Only for a merged task. Disabled under reduce motion."
+    }
+  }
+}

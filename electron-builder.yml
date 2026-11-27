@@ -1,0 +1,56 @@
+# Packaging (docs/01): NSIS, one-click, per user, no admin prompt. Installs to %LOCALAPPDATA%\Programs\Labeo.
+appId: com.labeo.app
+productName: Labeo
+copyright: Copyright © 2026 Labeo
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  # D1: Labeo runs the user's installed `claude`, never the CLI the Agent SDK bundles (~350 MB per platform).
+  - "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+# better-sqlite3 and @napi-rs/keyring ship N-API prebuilds that work in Electron as-is: no native rebuild,
+# so no C++ toolchain is needed on build machines.
+npmRebuild: false
+asarUnpack:
+  - "**/*.node"
+  # Cursor SDK spawns cursorsandbox.exe / rg.exe; executables cannot run from inside app.asar.
+  - "**/node_modules/@cursor/sdk-win32-x64/**"
+# The process supervisor (Rust, native/labeo-supervisor), built by `npm run build:supervisor`.
+extraResources:
+  - from: build/bin/labeo-supervisor.exe
+    to: bin/labeo-supervisor.exe
+  # Third-party notice for the bundled avatar renderer (MIT).
+  - from: src/renderer/vendor/open-bot-avatar/LICENSE
+    to: licenses/open-bot-avatar.LICENSE
+  # Lucide icons (ISC, with Feather portions MIT).
+  - from: node_modules/lucide-react/LICENSE
+    to: licenses/lucide-react.LICENSE
+  - from: THIRD_PARTY_NOTICES.md
+    to: licenses/THIRD_PARTY_NOTICES.md
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  # Code signing happens in CI only (docs/12 M1). electron-builder signs when the signing environment is present
+  # (Azure Trusted Signing via `azureSignOptions`, filled from CI secrets). Local builds are unsigned.
+  executableName: Labeo
+  icon: build/icon.ico
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  deleteAppDataOnUninstall: false
+  artifactName: Labeo-Setup-${version}.${ext}
+  shortcutName: Labeo
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  include: build/installer.nsh
+publish:
+  # Staging update feed. The real URL is a decision (docs/12 M1 report); LABEO_UPDATE_FEED overrides it for tests.
+  provider: generic
+  url: https://updates.labeo.invalid/staging
+  channel: latest

@@ -1,0 +1,44 @@
+node_modules/
+out/
+dist/
+release/
+test-results/
+native/*/target/
+build/bin/
+playwright-report/
+*.log
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Logs, local databases, caches
+logs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+coverage/
+.cache/
+.vite/
+*.tsbuildinfo
+
+# Local app data when LABEO_DATA_ROOT points inside the repo
+.labeo-data/
+
+# Spike output: recorded runs contain machine-specific paths
+spike/results/
+spike/jobrun/*.exe
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

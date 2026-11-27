@@ -1,0 +1,78 @@
+// zod schemas for Labeo MCP tool inputs (docs/05 "Validated"). Every call is parsed here, in infra, before anything
+// reaches app/labeo-mcp. Strict objects: unknown fields are rejected, so a fuzzed or injected input never passes.
+import { z } from 'zod';
+import type { LabeoMcpCall, LabeoMcpToolName } from '../../core/types/mcp';
+
+const text = (max: number, min = 1) => z.string().min(min).max(max).refine((s) => !s.includes('\0'), 'NUL not allowed');
+const relPath = z.string().min(1).max(260).refine((p) => !p.includes('\0') && !p.includes('..') && !/^([a-zA-Z]:|[\\/])/.test(p), 'a task-relative path');
+
+export const INPUT_SCHEMAS = {
+  labeo_get_rules: z.strictObject({ kinds: z.array(z.enum(['style', 'component', 'skill', 'prohibition'])).max(4).optional() }),
+  labeo_get_skill: z.strictObject({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }),
+  labeo_report_progress: z.strictObject({
+    message: text(120),
+    step: z.strictObject({ index: z.number().int().min(1).max(1000), total: z.number().int().min(1).max(1000) }).refine((s) => s.index <= s.total, 'index ≤ total').optional(),
+    paths: z.array(relPath).max(20).optional(),
+  }),
+  labeo_request_decision: z.strictObject({
+    question: text(500),
+    options: z.array(z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), label: text(80) })).max(6)
+      .refine((o) => new Set(o.map((x) => x.id)).size === o.length, 'option ids must be unique').optional(),
+    why: text(300, 0).optional(),
+  }),
+} as const;
+
+export type ValidatedTool = keyof typeof INPUT_SCHEMAS;
+export const VALIDATED_TOOLS = Object.keys(INPUT_SCHEMAS) as ValidatedTool[];
+
+/** Parses one tool call's arguments into the domain call, or explains why it was refused. */
+export function parseCall(tool: LabeoMcpToolName, args: unknown): { ok: true; call: LabeoMcpCall } | { ok: false; detail: string } {
+  if (!(tool in INPUT_SCHEMAS)) return { ok: false, detail: `unknown tool ${tool}` };
+  const r = INPUT_SCHEMAS[tool as ValidatedTool].safeParse(args ?? {});
+  if (!r.success) {
+    const i = r.error.issues[0];
+    return { ok: false, detail: `${i?.path.join('.') || 'input'}: ${i?.message ?? 'invalid'}`.slice(0, 200) };
+  }
+  const v = r.data as Record<string, unknown>;
+  switch (tool) {
+    case 'labeo_get_rules': return { ok: true, call: { tool, input: { kinds: (v.kinds as never) ?? null } } };
+    case 'labeo_get_skill': return { ok: true, call: { tool, input: { name: v.name as string } } };
+    case 'labeo_report_progress': return { ok: true, call: { tool, input: { message: v.message as string, step: (v.step as never) ?? null, paths: (v.paths as never) ?? [] } } };
+    case 'labeo_request_decision': return { ok: true, call: { tool, input: { question: v.question as string, options: (v.options as never) ?? [], why: (v.why as string | undefined) ?? '' } } };
+    default: return { ok: false, detail: `tool ${tool} is not available` };
+  }
+}
+
+/** What `tools/list` advertises (JSON Schema, matching the zod schemas above). */
+export const TOOL_DEFINITIONS: Record<ValidatedTool, { description: string; inputSchema: Record<string, unknown> }> = {
+  labeo_get_rules: {
+    description: "Get the user's rules for this task (style, component, skill, prohibition). Optional filter by kind.",
+    inputSchema: { type: 'object', properties: { kinds: { type: 'array', items: { enum: ['style', 'component', 'skill', 'prohibition'] }, maxItems: 4 } }, additionalProperties: false },
+  },
+  labeo_get_skill: {
+    description: "Get the full instructions and files of one of the user's skills by name.",
+    inputSchema: { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,62}$' } }, required: ['name'], additionalProperties: false },
+  },
+  labeo_report_progress: {
+    description: 'Tell the user what you are doing now, in one short line (max 120 characters). Shown in Labeo as your progress.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['message'],
+      properties: {
+        message: { type: 'string', minLength: 1, maxLength: 120 },
+        step: { type: 'object', properties: { index: { type: 'integer', minimum: 1 }, total: { type: 'integer', minimum: 1 } }, required: ['index', 'total'], additionalProperties: false },
+        paths: { type: 'array', items: { type: 'string', maxLength: 260 }, maxItems: 20 },
+      },
+    },
+  },
+  labeo_request_decision: {
+    description: 'Ask the user a question, optionally with choices, and wait for the answer. If the answer is "pending", end your turn and say you are waiting; the answer will come as a new message.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['question'],
+      properties: {
+        question: { type: 'string', minLength: 1, maxLength: 500 },
+        options: { type: 'array', maxItems: 6, items: { type: 'object', properties: { id: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,40}$' }, label: { type: 'string', maxLength: 80 } }, required: ['id', 'label'], additionalProperties: false } },
+        why: { type: 'string', maxLength: 300 },
+      },
+    },
+  },
+};
