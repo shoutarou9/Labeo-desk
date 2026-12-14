@@ -1,7 +1,7 @@
 {
   "name": "labeo",
   "productName": "Labeo Desk",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Runs AI coding agents on your machine and keeps the work yours.",
   "private": true,
   "type": "module",
@@ -20,6 +20,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node scripts/vitest.mjs run",
     "test:e2e": "npm run build && playwright test",
+    "bench:latency": "node --import tsx scripts/bench-latency.ts",
     "lint:boundaries": "depcruise src --config .dependency-cruiser.cjs && node scripts/check-agent-ids.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
     "test:native": "cargo test --release --quiet --manifest-path native/labeo-supervisor/Cargo.toml",

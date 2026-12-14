@@ -121,12 +121,27 @@ export interface UsageStats {
   readonly currentStreak: number;
 }
 
+/** The model or project with the most tokens in the filtered range. Null when that range has no tokens. */
+export interface UsageLeader {
+  /**
+   * Model id as stored (`default` or `''` means the agent's default), or the project name.
+   * `''` for a project means the chat has no project.
+   */
+  readonly name: string;
+  /** Nearest whole percent of the filtered total tokens. */
+  readonly share: number;
+}
+
 export interface UsageSummary {
   /** True when nothing has been recorded at all (empty state), whatever the filters. */
   readonly empty: boolean;
   readonly totals: UsageTotals;
   /** The previous period of the same length; null for "All" or when nothing was recorded before the range. */
   readonly previous: UsageTotals | null;
+  /** Most tokens in the filtered range. Ties break by name. Null when the range has no tokens. */
+  readonly topModel: UsageLeader | null;
+  /** Same window as `projects`. `name` is `''` when that group has no project. */
+  readonly topProject: UsageLeader | null;
   readonly events: { readonly rows: readonly UsageEvent[]; readonly total: number; readonly page: number; readonly pageSize: number };
   /** Grouped totals over the range (search does not apply), most tokens first. */
   readonly chats: readonly UsageGroupRow[];

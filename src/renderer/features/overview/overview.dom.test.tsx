@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { AgentView } from '../../../core/types/task-view';
 import type { UsageEvent, UsageQuery, UsageSummary } from '../../../core/types/usage';
 import { installFakeApi, type FakeApi } from '../../fake-api.test-util';
-import { heatLevel, Overview, pageList, percentChange, sortGroups } from './Overview';
+import { chartTicks, heatLevel, heatmapDays, monotonePath, Overview, pageList, percentChange, sortGroups } from './Overview';
 
 const agent = (id: string, displayName: string, mark: AgentView['mark']): AgentView => ({ id: id as never, displayName, mark } as unknown as AgentView);
 const AGENTS = [agent('claude-code', 'Claude Code', 'claude'), agent('cursor-cli', 'Cursor', 'cursor')];
@@ -32,6 +32,8 @@ function summary(q: UsageQuery): UsageSummary {
       { id: 'chat-2', title: 'Old chat', exists: false, tokens: 1000, costUsd: null, runs: 1, lastUsed: '2026-11-24T10:00:00.000Z' },
     ],
     projects: [{ id: 'p1', title: 'Shop', exists: true, tokens: 10_000, costUsd: 2, runs: 10, lastUsed: '2026-11-25T10:00:00.000Z' }],
+    topModel: q.range === '7d' ? { name: 'claude-opus-4-5-20251101-very-long-name', share: 62 } : { name: 'default', share: 100 },
+    topProject: q.range === '7d' ? { name: 'A very long project name that must truncate', share: 80 } : { name: '', share: 100 },
     series: [{ date: '2026-11-24', byAgent: { 'cursor-cli': 1000 } }, { date: '2026-11-25', byAgent: { 'claude-code': 9000 } }],
     days: [day('2026-11-23'), day('2026-11-24', 1000, 1), day('2026-11-25', 4000, 2)],
     stats: { mostActiveDay: { date: '2026-11-25', tokens: 4000 }, longestStreak: 2, currentStreak: 1 },
@@ -53,22 +55,34 @@ describe('overview page', () => {
     expect((await screen.findByTestId('usage-total-value')).textContent).toBe('10K');
     expect(queries[0]).toEqual({ range: '7d', agentId: null, page: 1 });
     expect(screen.getByTestId('usage-cost-value').textContent).toBe('$2.00');
-    expect(screen.getByTestId('usage-runs-value').textContent).toBe('10');
-    expect(screen.getByTestId('usage-avg-value').textContent).toBe('1K');
+    const model = screen.getByTestId('usage-top-model-value');
+    expect(model.textContent).toBe('claude-opus-4-5-20251101-very-long-name');
+    expect(model.getAttribute('title')).toBe('claude-opus-4-5-20251101-very-long-name');
+    expect(model.className).toContain('ov-tile-name');
+    expect(screen.getByTestId('usage-top-model-share').textContent).toBe('62% of tokens');
+    expect(screen.getByTestId('usage-top-model').textContent).toContain('Top model');
+    const project = screen.getByTestId('usage-top-project-value');
+    expect(project.textContent).toBe('A very long project name that must truncate');
+    expect(project.getAttribute('title')).toBe('A very long project name that must truncate');
+    expect(screen.getByTestId('usage-top-project-share').textContent).toBe('80% of tokens');
     expect(screen.getByTestId('usage-total-change').textContent).toBe('100%');
-    // Cost went down: shown green.
-    expect(screen.getByTestId('usage-cost-change').className).toContain('ov-change-good');
+    expect(screen.getByTestId('usage-total-change').className).toContain('ov-change-up');
+    // Cost went down: muted red, with the magnitude only.
+    expect(screen.getByTestId('usage-cost-change').className).toContain('ov-change-down');
     expect(screen.getByTestId('usage-cost-change').textContent).toBe('50%');
   });
 
-  it('range filter queries again and changes totals; no previous data is neutral', async () => {
+  it('range filter queries again and changes totals; no previous data hides the change', async () => {
     render(<Overview agents={AGENTS} onOpenChat={() => {}} />);
     await screen.findByTestId('usage-total-value');
     await act(async () => { fireEvent.click(screen.getByTestId('usage-range-1m')); });
     await waitFor(() => expect(screen.getByTestId('usage-total-value').textContent).toBe('50K'));
     expect(queries.at(-1)).toMatchObject({ range: '1m', agentId: null });
-    expect(screen.getByTestId('usage-total-change').textContent).toBe('—');
-    expect(screen.getByTestId('usage-total-change').className).toContain('ov-change-none');
+    expect(screen.queryByTestId('usage-total-change')).toBeNull();
+    expect(screen.getByTestId('usage-top-model-value').textContent).toBe('Default');
+    expect(screen.getByTestId('usage-top-project-value').textContent).toBe('No project');
+    expect(screen.getByTestId('usage-top-project-value').getAttribute('title')).toBe('No project');
+    await act(async () => { fireEvent.click(screen.getByTestId('usage-agent-menu')); });
     await act(async () => { fireEvent.click(screen.getByTestId('usage-agent-cursor-cli')); });
     await waitFor(() => expect(queries.at(-1)).toMatchObject({ range: '1m', agentId: 'cursor-cli', page: 1 }));
   });
@@ -121,6 +135,8 @@ describe('overview page', () => {
     await screen.findByTestId('usage-chart');
     expect(screen.getByTestId('usage-line-claude-code').getAttribute('stroke')).toBe('var(--usage-claude)');
     expect(screen.getByTestId('usage-line-cursor-cli').getAttribute('stroke')).toBe('var(--accent-solid)');
+    // Smooth curves, not straight segments.
+    expect(screen.getByTestId('usage-line-claude-code').getAttribute('d')).toContain('C');
     fireEvent.mouseEnter(screen.getByTestId('usage-chart-day-2026-11-25'));
     expect(screen.getByTestId('usage-chart-tip').textContent).toContain('Claude Code: 9,000');
     expect(screen.getByTestId('usage-day-2026-11-25').getAttribute('data-level')).toBe('4');
@@ -133,6 +149,7 @@ describe('overview page', () => {
     api.respond('usage:summary', {
       empty: true, totals: totals(0, null, 0), previous: null, events: { rows: [], total: 0, page: 1, pageSize: 10 }, chats: [], projects: [],
       series: [{ date: '2026-11-24', byAgent: {} }, { date: '2026-11-25', byAgent: {} }], days,
+      topModel: null, topProject: null,
       stats: { mostActiveDay: null, longestStreak: 0, currentStreak: 0 },
     });
     api.respond('agents:open-usage', true);
@@ -141,17 +158,24 @@ describe('overview page', () => {
     expect(screen.queryByTestId('usage-empty')).toBeNull();
     expect(screen.getByTestId('usage-total-value').textContent).toBe('0');
     expect(screen.getByTestId('usage-cost-value').textContent).toBe('—');
-    expect(screen.getByTestId('usage-runs-value').textContent).toBe('0');
-    expect(screen.getByTestId('usage-total-change').textContent).toBe('—');
+    expect(screen.getByTestId('usage-top-model-value').textContent).toBe('—');
+    expect(screen.getByTestId('usage-top-project-value').textContent).toBe('—');
+    expect(screen.queryByTestId('usage-top-model-share')).toBeNull();
+    expect(screen.queryByTestId('usage-total-change')).toBeNull();
     // Chart: axes, flat zero line, muted caption.
     expect(screen.getByTestId('usage-chart')).toBeTruthy();
     expect(screen.getByTestId('usage-line-zero')).toBeTruthy();
     expect(screen.getByTestId('usage-chart-empty').textContent).toBe('No usage in this range');
-    // Heatmap: every day grey, month labels, legend, zero streaks.
+    // Heatmap: every day grey, legend, zero streaks; 7d shows the last 12 weeks only.
     const heat = screen.getByTestId('usage-heatmap');
-    const cells = heat.querySelectorAll('[data-testid^="usage-day-"]');
-    expect(cells).toHaveLength(365);
-    expect([...cells].every((c) => c.getAttribute('data-level') === '0')).toBe(true);
+    const cells = () => heat.querySelectorAll('[data-testid^="usage-day-"]');
+    expect(cells().length).toBeLessThanOrEqual(12 * 7);
+    expect(cells().length).toBeGreaterThan(11 * 7);
+    expect([...cells()].every((c) => c.getAttribute('data-level') === '0')).toBe(true);
+    expect(screen.getByTestId(`usage-day-${days.at(-1)!.date}`)).toBeTruthy();
+    // 1y: the whole year with month labels.
+    await act(async () => { fireEvent.click(screen.getByTestId('usage-range-1y')); });
+    expect(cells()).toHaveLength(365);
     expect(heat.querySelector('.usage-heatmap-months')!.children.length).toBeGreaterThanOrEqual(12);
     expect(heat.textContent).toContain('Fewer');
     expect(heat.textContent).toContain('More');
@@ -181,6 +205,28 @@ describe('overview helpers', () => {
     expect(percentChange(null, 1)).toBeNull();
     expect(percentChange(1, 0)).toBeNull();
     expect(pageList(1, 1)).toEqual([1]);
+    // Heatmap trim: whole weeks from the end, Monday-aligned; 1y and all keep everything.
+    const year = Array.from({ length: 365 }, (_, k) => ({ date: String(k), tokens: 0, runs: 0, costUsd: null }));
+    expect(heatmapDays(year, '7d')).toHaveLength(365 - 41 * 7);
+    expect(heatmapDays(year, '7d')[0]!.date).toBe(String(41 * 7));
+    expect(heatmapDays(year, '1m')).toEqual(heatmapDays(year, '7d'));
+    expect(heatmapDays(year, '6m').length).toBeGreaterThan(26 * 7);
+    expect(heatmapDays(year, '1y')).toBe(year);
+    expect(heatmapDays(year, 'all')).toBe(year);
+    expect(heatmapDays(year.slice(0, 20), '7d')).toHaveLength(20);
+    // Chart gridlines: round steps, 2-4 lines covering the max.
+    expect(chartTicks(9000)).toEqual([2500, 5000, 7500, 10000]);
+    expect(chartTicks(1000)).toEqual([250, 500, 750, 1000]);
+    for (const m of [7, 99, 1234, 87_654, 3_210_000]) { const t = chartTicks(m); expect(t.length).toBeGreaterThanOrEqual(2); expect(t.length).toBeLessThanOrEqual(4); expect(t.at(-1)!).toBeGreaterThanOrEqual(m); }
+    // Monotone curve: passes through every point, and never overshoots (no dip below the baseline between equal points).
+    expect(monotonePath([])).toBe('');
+    expect(monotonePath([[0, 5]])).toBe('M0,5');
+    const d = monotonePath([[0, 180], [10, 180], [20, 20], [30, 180]]);
+    expect(d.startsWith('M0,180')).toBe(true);
+    expect(d).toContain(',20,20C');
+    const ys = [...d.matchAll(/-?[\d.]+,(-?[\d.]+)/g)].map((x) => Number(x[1]));
+    expect(Math.max(...ys)).toBeLessThanOrEqual(180);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(20);
     expect(pageList(1, 21)).toEqual([1, 2, null, 21]);
     expect(pageList(10, 21)).toEqual([1, null, 9, 10, 11, null, 21]);
     const g = (id: string, tokens: number, costUsd: number | null) => ({ id, title: id, exists: true, tokens, costUsd, runs: 1, lastUsed: '' });

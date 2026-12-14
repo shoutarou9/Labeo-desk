@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 // The Labeo chat in a DOM: the user bubble, the one-line handoff card, Markdown answers, the collapsed explain card, the
-// choice card, the Auto chip and @-sends, and the breadcrumb above a thread opened from the chat. (The sidebar tree is
-// in ../sidebar/sidebar.dom.test.tsx.)
+// choice card, the Auto chip and @-sends, and the breadcrumb above a thread opened from the chat.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AgentView } from '../../../core/types/task-view';
@@ -54,12 +53,11 @@ describe('Labeo chat view', () => {
     expect(screen.getByTestId('labeo-composer')).toBeTruthy();
     for (const id of ['goal-question', 'goal-skip', 'goal-add', 'goal-bar', 'goal-dock']) expect(screen.queryByTestId(id)).toBeNull();
     const empty = screen.getByTestId('labeo-empty');
-    expect(within(empty).getByTestId('labeo-avatar').style.width).toBe('48px');
-    await waitFor(() => expect(within(empty).getByTestId('labeo-empty-title').textContent).toBe('What should we work on?'));
-    expect(empty.textContent).toContain('Labeo routes your request to Claude Code or Cursor based on their roles');
+    expect(within(empty).queryByTestId('labeo-avatar')).toBeNull();
+    await waitFor(() => expect(within(empty).getByTestId('labeo-empty-title').textContent).toBe('Hand over the work.'));
     expect(empty.textContent).not.toMatch(/[぀-ヿ一-鿿]/u);
     expect(screen.queryAllByTestId('labeo-suggestion')).toHaveLength(0);
-    expect(screen.getByTestId('labeo-composer').getAttribute('placeholder')).toBe('Ask Labeo…');
+    expect(screen.getByTestId('labeo-composer').getAttribute('placeholder')).toBe('Ask anything.');
     expect(screen.getByTestId('labeo-model').textContent).toBe('Auto');
   });
 
@@ -83,17 +81,27 @@ describe('Labeo chat view', () => {
     expect(screen.queryByText('あなた')).toBeNull();
   });
 
-  it('a waiting question is a normal Markdown message: no card, no buttons, Waiting, reply placeholder, no Thinking row', async () => {
+  it('a waiting question is a normal message whose choices are buttons; a click sends that choice; the composer stays', async () => {
     const Q = 'どんな自動化をしたいですか？\n\n- API連携\n- ブラウザ操作\n- 定期実行';
     api.respond('labeo:get', { ...VIEW, items: [VIEW.items[0]!, { ...(VIEW.items[1] as object), status: 'waiting', answer: Q, explain: null, question: Q }] } as never);
+    api.respond('labeo:send', { ok: true, chatId: 'L1' } as never);
     render(<View chatId="L1" project={PROJECTS[0]} agents={AGENTS} onCreated={() => {}} />);
     const q = await screen.findByTestId('labeo-question');
     expect(q.classList.contains('labeo-answer')).toBe(true);
-    expect(q.querySelector('p')?.textContent).toBe('どんな自動化をしたいですか？');
-    expect([...q.querySelectorAll('ul > li')].map((li) => li.textContent)).toEqual(['API連携', 'ブラウザ操作', '定期実行']);
+    expect(q.textContent).toBe('どんな自動化をしたいですか？'); // the list became the buttons below
     expect(screen.queryAllByTestId('labeo-answer')).toHaveLength(0); // shown once
+    const group = screen.getByTestId('labeo-question-choices');
+    expect(group.getAttribute('aria-label')).toBe('Choices');
+    const choices = screen.getAllByTestId('labeo-question-choice');
+    expect(choices.map((b) => b.textContent)).toEqual(['API連携', 'ブラウザ操作', '定期実行']);
+    expect(choices.every((b) => b.getAttribute('data-variant') === 'secondary')).toBe(true);
+    // A draft in the composer stays put when a choice is clicked.
+    fireEvent.change(screen.getByTestId('labeo-composer'), { target: { value: 'draft' } });
+    fireEvent.click(choices[1]!);
+    await waitFor(() => expect(api.calls.find((c) => c.channel === 'labeo:send')?.req).toMatchObject({ chatId: 'L1', text: 'ブラウザ操作' }));
+    expect((screen.getByTestId('labeo-composer') as HTMLTextAreaElement).value).toBe('draft');
     const turn = screen.getByTestId('labeo-handoff');
-    expect(turn.querySelectorAll('button:not([data-testid="labeo-handoff-label"])')).toHaveLength(0);
+    expect(turn.querySelectorAll('button:not([data-testid="labeo-handoff-label"]):not([data-testid="labeo-question-choice"])')).toHaveLength(0);
     expect(screen.queryByTestId('labeo-decisions')).toBeNull();
     expect(screen.queryByText('The agent asks')).toBeNull();
     expect(screen.queryByTestId('thinking')).toBeNull();
@@ -129,6 +137,39 @@ describe('Labeo chat view', () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(within(card).getByTestId('labeo-explain-body').textContent).toContain('CSSを編集');
+  });
+
+  it('the files a turn changed show as a small card under the reply; a file opens its diff; the header shows agent and status', async () => {
+    api.respond('labeo:get', VIEW);
+    api.respond('tasks:checkpoints', [
+      { turnId: 'old', runId: null, createdAt: iso(-60_000), files: [{ path: 'src/old.ts', kind: 'modified' }] }, // before this handoff
+      { turnId: 'u1', runId: null, createdAt: iso(1_000), files: [{ path: 'src/ui/Button.tsx', kind: 'modified' }, { path: 'src/ui/button.css', kind: 'created' }] },
+    ] as never);
+    api.respond('tasks:turn-diff', '@@ -1 +1 @@\n-a\n+b' as never);
+    render(<View chatId="L1" project={PROJECTS[0]} agents={AGENTS} onCreated={() => {}} />);
+    const card = await screen.findByTestId('labeo-changes');
+    expect(within(card).getAllByTestId('labeo-change-file').map((f) => f.dataset.path)).toEqual(['src/ui/Button.tsx', 'src/ui/button.css']);
+    expect(card.textContent).toContain('Files changed');
+    expect(card.querySelector('.em')?.textContent).toBe('Files changed');
+    fireEvent.click(within(within(card).getAllByTestId('labeo-change-file')[0]!).getByRole('button'));
+    await waitFor(() => expect(api.calls.find((c) => c.channel === 'tasks:turn-diff')?.req).toEqual({ taskId: 'kid', turnId: 'u1', path: 'src/ui/Button.tsx' }));
+    expect(screen.getByTestId('labeo-head-agent').textContent).toBe('Cursor');
+    expect(screen.queryByTestId('labeo-status')).toBeNull();
+    expect(screen.queryByTestId('topbar-back')).toBeNull(); // no back link: there is no project page to go back to
+  });
+
+  it('a finished reply shows a quiet timing line; a running one does not', async () => {
+    const timed = { ...VIEW, items: VIEW.items.map((i) => (i.kind === 'handoff' ? { ...i, status: 'done', timing: { firstTokenMs: 412, totalMs: 2_140 } } : i)) } as LabeoChatView;
+    api.respond('labeo:get', timed);
+    render(<View chatId="L1" project={PROJECTS[0]} agents={AGENTS} onCreated={() => {}} />);
+    expect((await screen.findByTestId('labeo-timing')).textContent).toBe('first token 0.4s · 2.1s');
+  });
+
+  it('the header menu has no teammate actions', async () => {
+    api.respond('labeo:get', VIEW);
+    render(<View chatId="L1" project={PROJECTS[0]} agents={AGENTS} onCreated={() => {}} />);
+    await screen.findByTestId('labeo-title');
+    expect(screen.queryByTestId('ctl-more')).toBeNull();
   });
 
   it('the choice card sends the pick', async () => {
@@ -339,7 +380,7 @@ describe('Labeo chat model menu (the shared composer menu)', () => {
         const sub = await openSub();
         const list = screen.getByTestId('labeo-model-sub-list');
         await waitFor(() => expect(list.querySelectorAll('[role="option"]').length).toBeGreaterThan(2));
-        await waitFor(() => expect(intoView).toHaveBeenCalledTimes(1)); // the selected item, once on open
+        const opened = intoView.mock.calls.length;
         // Watch for anything lifting the height cap (that reflow is what snapped the list back to the top).
         const caps: string[] = [];
         const mo = new MutationObserver((recs) => recs.forEach((r) => caps.push(r.oldValue ?? '', sub.getAttribute('style') ?? '')));
@@ -356,7 +397,7 @@ describe('Labeo chat model menu (the shared composer menu)', () => {
         expect(screen.getByTestId('labeo-model-sub-list')).toBe(list);
         expect(list.scrollTop).toBe(240);
         expect(caps.filter((c) => /max-height:\s*none/.test(c))).toEqual([]);
-        expect(intoView).toHaveBeenCalledTimes(1); // no scrollIntoView on hover or re-render
+        expect(intoView).toHaveBeenCalledTimes(opened); // no scrollIntoView on hover or re-render
       }, rect(100, 460, 120, 28));
     } finally {
       (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView = orig;

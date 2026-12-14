@@ -67,26 +67,28 @@ export const NO_ORGANIZATION: TaskOrganization = { pinned: false, snoozedUntil: 
 /** Workspace preferences (Rev 16). Stored by main (settings key `ui-prefs`). */
 export interface UiPreferences {
   readonly theme: 'dark' | 'light' | 'system';
-  /** Active chats in one folder per project. */
-  readonly groupByProject: boolean;
-  readonly sidebarWidth: number;
-  readonly sidebarCollapsed: boolean;
-  /** Sidebar sections the user closed: 'snoozed', 'settled', 'pinned', 'active' or 'project:<id>'. */
-  readonly closedSections: readonly string[];
+  /** Kept so older saved preferences still validate. The chat now fills the space beside the agent list. */
+  readonly chatWidth: number;
+  /** Ctrl+B: the chat is hidden. */
+  readonly chatHidden: boolean;
   /** Most recently used project (for Home / New chat). Null until the user opens a project. */
   readonly lastProjectId: string | null;
   /** Per agent: the model last picked, the default for that agent's new chats. */
   readonly lastModelByAgent?: Readonly<Record<string, string | null>> | undefined;
   /** Per agent: the effort last picked, the default for that agent's new chats (when the model offers it). */
   readonly lastEffortByAgent?: Readonly<Record<string, string | null>> | undefined;
-  /** Settings → Agents: allow read-only actions inside the project without asking. Absent = on. */
-  readonly autoRunReadOnly?: boolean | undefined;
-  /** Settings → Agents: the approval mode for new chats in a project with no remembered mode. Absent = auto-edit. */
-  readonly defaultEditMode?: 'auto-edit' | 'ask' | undefined;
   /** Settings → Agents: the agent new chats start with (normal-tier work). Absent/not connected = the first connected agent. */
   readonly implementationAgent?: string | null | undefined;
+  /** Folders the chat should change, kept per project so they survive quitting the app. `active` is one of `paths`. */
+  readonly openFoldersByProject?: Readonly<Record<string, { readonly paths: readonly string[]; readonly active: string | null }>> | undefined;
+  /** Project folders shown in the sidebar, in the order they were added. Empty means the user closed them all. */
+  readonly openProjectIds?: readonly string[] | undefined;
 }
-export const DEFAULT_UI_PREFERENCES: UiPreferences = { theme: 'dark', groupByProject: false, sidebarWidth: 288, sidebarCollapsed: false, closedSections: [], lastProjectId: null };
+export const DEFAULT_UI_PREFERENCES: UiPreferences = { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null };
+/** The keys a stored preferences document may carry (older ones, e.g. the left sidebar's, are dropped on read). */
+export const UI_PREFERENCE_KEYS: readonly (keyof UiPreferences)[] = [
+  'theme', 'chatWidth', 'chatHidden', 'lastProjectId', 'lastModelByAgent', 'lastEffortByAgent', 'implementationAgent', 'openFoldersByProject', 'openProjectIds',
+];
 
 /** One turn's checkpointed files (restore / diff). */
 export interface CheckpointTurnView {
@@ -149,8 +151,6 @@ export interface NewTaskRequest {
   readonly effort?: string | null | undefined;
   /** Staged attachment tokens (main holds the files); they go with the first run. */
   readonly attachments?: readonly string[] | undefined;
-  /** A teammate's role: goes into the system prompt of every run of the new task. */
-  readonly teammate?: { readonly name: string; readonly role: string } | undefined;
 }
 
 export interface AgentView {

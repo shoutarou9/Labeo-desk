@@ -21,7 +21,6 @@ import { RunOrchestrator, type RunHostFactory, type RunPoint } from '../app/orch
 import { Recovery } from '../app/recovery/recovery-service';
 import type { AgentAdapter } from '../core/types/adapter';
 import type { AgentId, IsoTimestamp, RunId, SecretRef } from '../core/types/primitives';
-import type { ResolvedRuleBundle } from '../core/types/rules';
 import os from 'node:os';
 import type { VendorSignInState } from '../core/types/signin';
 import { createAgentAuthStore } from '../infra/db/agent-auth-store';
@@ -36,10 +35,10 @@ import { createTaskOrganizationStore, createUiPreferencesStore } from '../infra/
 import { createRecentFoldersStore } from '../infra/db/recent-folders-store';
 import { createUsageStore } from '../infra/db/usage-store';
 import { createChatApprovalsStore } from '../infra/db/chat-approvals-store';
-import { DEFAULT_EDIT_MODE, type EditMode } from '../core/policy/approvals';
 import { createActivityLog, type ActivityInput } from '../infra/activity/activity-log';
 import { createAttachmentStore } from '../infra/attachments/attachment-store';
 import { LabeoMcpService } from '../app/labeo-mcp/labeo-mcp-service';
+import { createSkillStore } from '../infra/skills/skill-store';
 import { createLabeoMcpGateway } from '../infra/mcp/gateway';
 import type { ActivityEntry } from '../core/types/events';
 import type { NotificationCounts } from '../core/types/notification';
@@ -48,7 +47,8 @@ import { createNotificationStore } from '../infra/db/notification-store';
 import { createNotificationRenderer } from '../infra/notify/render';
 import { NotificationService } from '../app/notify/notification-service';
 import { LabeoChatService } from '../app/labeo-chat/labeo-chat-service';
-import { createAgentRoleStore, createLabeoChatStore } from '../infra/db/labeo-chat-store';
+import { SkillReviewService } from '../app/skills/skill-review-service';
+import { createLabeoChatStore } from '../infra/db/labeo-chat-store';
 
 export interface HeadlessOptions {
   readonly dataRoot: string;
@@ -90,13 +90,12 @@ export interface NotifyShell {
 /** Context handed to adapter factories. Empty since the protection layer was removed; kept for call-site shape. */
 export type AdapterContext = Readonly<Record<string, never>>;
 
-const emptyBundle: ResolvedRuleBundle = { sources: [], rules: [], directives: [{ kind: 'explanation-block', formatVersion: 1, depth: 'brief' }], hash: 'empty' as never };
-
 export function composeHeadless(o: HeadlessOptions) {
   const paths = {
     db: path.join(o.dataRoot, 'data', 'labeo.db'),
     runs: path.join(o.dataRoot, 'runs'),
     checkpoints: path.join(o.dataRoot, 'checkpoints'),
+    skills: path.join(o.dataRoot, 'skills'),
   };
   const clock = { now: () => new Date().toISOString() as IsoTimestamp };
   const ids = { next: <T extends string>() => randomUUID() as T };
@@ -104,6 +103,8 @@ export function composeHeadless(o: HeadlessOptions) {
   const outbox = new SqliteOutbox(db);
   const uow = createUnitOfWork(db, clock, () => outbox.notify());
   const redactor = new Redactor();
+  // User-wide skills (not per project). Read again on every run; an empty vault is the same bundle as before.
+  const skills = createSkillStore({ root: paths.skills, now: clock.now, redact: (t) => redactor.redact(t) });
   const secrets = createSecretStore({ db, encryptor: o.encryptor, credentials: credentialManager, now: clock.now });
   const turns = new Map<string, string>();
   const checkpoints = createCheckpointStore({ root: paths.checkpoints, now: clock.now });
@@ -135,15 +136,20 @@ export function composeHeadless(o: HeadlessOptions) {
   const activity = createActivityLog({ runsDir: paths.runs, redact: (t) => redactor.redact(t), now: clock.now });
   const attachments = createAttachmentStore({ stagingDir: path.join(o.dataRoot, 'attachments-staging'), runsDir: paths.runs });
   attachments.clearStaging();
-  // Files a run edits also feed the Labeo chat's same-file warning (teammates running in parallel in one folder).
+  // Files a run edits also feed the Labeo chat's same-file warning (chats running in parallel in one folder).
   let onFiles: ((e: ActivityInput) => void) | null = null;
   const live = { publish: (e: ActivityInput) => { activity.append(e); if (e.kind === 'files' && e.paths.length > 0) onFiles?.(e); } };
   const transcriptLine = (runId: RunId, line: string) => {
     const f = path.join(paths.runs, runId, 'transcript.jsonl');
     try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, JSON.stringify({ t: clock.now(), stream: 'labeo-mcp', line: redactor.redact(line) }) + '\n'); } catch { /* best effort */ }
   };
+  const chatStore = createLabeoChatStore(db);
   const labeoMcpService = new LabeoMcpService({
-    uow, clock, ids, live, transcript: transcriptLine,
+    uow, clock, ids, live, transcript: transcriptLine, skills,
+    chatOf: (taskId) => {
+      const chat = chatStore.list().find((c) => c.entries.some((e) => e.kind === 'handoff' && e.childTaskId === taskId));
+      return chat ? { id: chat.id, title: chat.title } : null;
+    },
     // Same observation point as an agent's live approval: the run is awaiting input.
     onDecisionOpened: (_d, runId) => o.hooks?.reached?.('awaiting-input', runId), ...(o.decisionWaitMs !== undefined ? { decisionWaitMs: () => o.decisionWaitMs as number } : {}) });
   const gateway = o.labeoMcp === false ? null : createLabeoMcpGateway({
@@ -151,16 +157,13 @@ export function composeHeadless(o: HeadlessOptions) {
   });
   const uiPrefs = createUiPreferencesStore(db);
   const chatApprovals = createChatApprovalsStore(db);
-  const defaultEditMode = (): EditMode => uiPrefs.get().defaultEditMode ?? DEFAULT_EDIT_MODE;
   const usageLog = createUsageStore(db);
   const orchestrator = new RunOrchestrator({
-    uow, workspaces, adapters: { get: (id) => registry.get(id) ?? null }, hosts, rules: { resolve: () => emptyBundle }, clock, ids,
+    uow, workspaces, adapters: { get: (id) => registry.get(id) ?? null }, hosts, rules: { resolve: () => skills.bundle() }, clock, ids,
     transcriptFile: (runId) => path.join(paths.runs, runId, 'transcript.jsonl'),
     credentials: { authFor: (agentId) => auth.authFor(agentId) },
     allowPendingAuthModes: o.allowPendingAuthModes ?? false,
-    autoRunReadOnly: () => uiPrefs.get().autoRunReadOnly !== false,
     approvals: {
-      editMode: (taskId, projectId) => chatApprovals.modeFor(taskId, projectId, defaultEditMode()),
       commands: (taskId) => chatApprovals.commands(taskId),
       allowCommand: (taskId, command) => chatApprovals.allowCommand(taskId, command),
     },
@@ -210,8 +213,6 @@ export function composeHeadless(o: HeadlessOptions) {
     uow, clock, ids, adapters: { get: (id) => registry.get(id) ?? null }, orchestrator, review, activity, checkpoints, seen: createTaskSeenStore(db), org: createTaskOrganizationStore(db),
     capabilitiesOf: (id) => agentPanel.capabilitiesOf(id),
     currentBranch: readCurrentBranch,
-    // New chats take the Settings → Edit mode default; existing chats keep the mode they resolve to today.
-    onCreated: (taskId) => chatApprovals.pinMode(taskId, defaultEditMode()),
     release: async (taskId) => {
       const ws = uow.transaction((tx) => { const t = tx.tasks.get(taskId); const id = t?.runIds.at(-1) ? tx.runs.get(t.runIds.at(-1)!)?.workspaceId : null; return id ? tx.workspaces.get(id) : null; });
       if (!ws || ws.state.status === 'released') return;
@@ -221,10 +222,10 @@ export function composeHeadless(o: HeadlessOptions) {
     kick: () => scheduler.kick(),
     attachments,
   });
-  // Labeo chat (manager chat): routes each message to an agent by the user's role descriptions and runs it in the chat's
+  // Labeo chat: sends each message to the agent the user picked (Auto = the Implementation agent) and runs it in the chat's
   // agent session through the task view (same run/worker code). Not-yet-probed agents count as usable.
   const labeoChat = new LabeoChatService({
-    uow, clock, ids, store: createLabeoChatStore(db), roles: createAgentRoleStore(db),
+    uow, clock, ids, store: chatStore,
     adapters: () => [...registry.values()],
     usable: (id) => { const a = agentPanel.list().find((x) => x.id === id)?.availability; return !a || a.status === 'ready'; },
     // Per turn: a cached "not ready" is re-probed before Auto gives up on the agent (the cache is only refreshed when
@@ -235,9 +236,10 @@ export function composeHeadless(o: HeadlessOptions) {
       const a = now();
       return !a || a.status === 'ready' ? null : a.status === 'not-installed' ? 'not-installed' : 'not-ready';
     },
-    taskView, activity, ask: (id, prompt) => orchestrator.ask(id, prompt),
+    taskView, activity,
     answer: (decisionId, answer) => taskView.answer(decisionId, answer),
     implementationAgent: () => uiPrefs.get().implementationAgent ?? null,
+    redact: (text) => redactor.redact(text),
   });
   // Turns the user once wrote directly in a routed child chat move into the Labeo chat (idempotent, nothing deleted).
   // A failure leaves the data as it was; the next start tries again.
@@ -249,6 +251,25 @@ export function composeHeadless(o: HeadlessOptions) {
     if (env.event.type === 'run.transitioned') {
       await labeoChat.runEnded(env.event.taskId, env.event.runId, env.event.to);
     }
+  });
+  // A succeeded run may create or update a skill in the background. enqueue returns immediately, so this consumer
+  // does not wait on the model and does not block the chat. The outcome line never includes the conversation.
+  const skillReview = new SkillReviewService({
+    orchestrator, agents: { get: (id) => registry.get(id) ?? null }, labeoChat, skills, redactor, clock, activity, uow,
+    transcript: (runId) => {
+      try { return fs.readFileSync(path.join(paths.runs, runId, 'transcript.jsonl'), 'utf8'); } catch { return ''; }
+    },
+    append: (line) => {
+      try {
+        const file = path.join(o.dataRoot, 'logs', 'skill-review.log');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, `${line}\n`);
+      } catch { /* a log failure must not affect the review */ }
+    },
+  });
+  outbox.startAtEndIfNew('skill-review');
+  outbox.subscribe('skill-review', async (env) => {
+    if (env.event.type === 'run.transitioned' && env.event.to.status === 'succeeded') skillReview.enqueue(env.event.runId, env.event.taskId);
   });
   if (o.autoSchedule) {
     scheduler.start();
@@ -284,22 +305,12 @@ export function composeHeadless(o: HeadlessOptions) {
     /** The registered agents, and a probe through a supervised host (no run, no secrets). */
     agents: { list: () => [...registry.values()], probe: probeAgent },
     review, scheduler, taskView, agentPanel,
-    /** The Labeo chat: routing by role, handoffs to child chats, role descriptions. */
+    /** The Labeo chat: handoffs to the picked agent, per-reply timing. */
     labeoChat,
     /** Workspace preferences (Rev 16): theme, group by project, sidebar. */
     uiPrefs,
-    /** Approval mode per chat (remembered per project) and "Allow for this chat" commands. */
-    chatApprovals, defaultEditMode,
-    editModeOf(taskId: TaskId): EditMode {
-      const t = uow.transaction((tx) => tx.tasks.get(taskId));
-      return t ? chatApprovals.modeFor(taskId, t.projectId, defaultEditMode()) : defaultEditMode();
-    },
-    setEditMode(taskId: TaskId, mode: EditMode): boolean {
-      const t = uow.transaction((tx) => tx.tasks.get(taskId));
-      if (!t) return false;
-      chatApprovals.setMode(taskId, t.projectId, mode);
-      return true;
-    },
+    /** Per chat "Allow for this chat" commands (Claude Code session rules). */
+    chatApprovals,
     /** Usage log (Settings → Agents usage overview): counts and ids per run and model. */
     usageLog,
     /** File → Open recent (paths only). */

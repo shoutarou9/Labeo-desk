@@ -7,7 +7,7 @@ import type { ActivityEntry } from '../../../core/types/events';
 import type { AgentView, TaskDetail } from '../../../core/types/task-view';
 import { installFakeApi, type FakeApi } from '../../fake-api.test-util';
 import { TaskDetailView, workingLine } from './TaskDetailView';
-import { resetModelCache, splitModels } from './ModelPicker';
+import { catalogName, modelRowDetail, resetModelCache, splitModels } from './ModelPicker';
 import { ChatDraftView } from './ChatDraftView';
 
 let api: FakeApi;
@@ -133,6 +133,29 @@ describe('model menu (task chat)', () => {
   const radios = (menu: HTMLElement) => within(menu).getAllByRole('menuitemradio').map((o) => o.querySelector('.agent-picker-option-name')?.textContent);
   const optionNames = (list: HTMLElement) => within(list).getAllByRole('option').map((o) => o.textContent);
 
+  it('a bare name shows the SDK description; a name that already has a version does not', () => {
+    expect(modelRowDetail('Opus', 'Claude Opus 4.6')).toBe('Claude Opus 4.6');
+    expect(modelRowDetail('Sonnet', 'Best for everyday tasks')).toBe('Best for everyday tasks');
+    expect(modelRowDetail('Default model', 'Opus 4.6 · Most capable')).toBe('Opus 4.6 · Most capable');
+    expect(modelRowDetail('Opus 4.6', 'Most capable')).toBeUndefined();
+    expect(modelRowDetail('Haiku', 'Haiku')).toBeUndefined();
+    expect(modelRowDetail('Haiku', '  ')).toBeUndefined();
+    expect(catalogName('Opus', 'Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok')).toEqual({ label: 'Opus 5.5', detail: 'Best for everyday, complex tasks' });
+    expect(catalogName('Default model', 'Use the default model (currently Opus 5.5) · $4/$20 per Mtok')).toEqual({ label: 'Default model', detail: 'Opus 5.5' });
+    expect(catalogName('Opus 5.5', 'Best for everyday, complex tasks')).toEqual({ label: 'Opus 5.5' });
+  });
+
+  it('splitModels reads a version from the description when the name has none', () => {
+    const M = [
+      { id: null, label: 'Default' },
+      { id: 'o46', label: 'Opus', description: 'Claude Opus 4.6' },
+      { id: 'o45', label: 'Opus', description: 'Claude Opus 4.5' },
+      { id: 's46', label: 'Sonnet', description: 'Sonnet 4.6' },
+    ];
+    expect(splitModels(M).main.map((m) => m.id)).toEqual([null, 'o46', 's46']);
+    expect(splitModels(M).more.map((m) => m.id)).toEqual(['o45']);
+  });
+
   it('splits the SDK list: newest of each family up front, older versions after', () => {
     const { main, more } = splitModels(SDK_MODELS);
     expect(main.map((m) => m.label)).toEqual(['Default', 'Opus 9.1', 'Sonnet 9.0', 'Haiku 9.0']);
@@ -229,7 +252,7 @@ describe('model menu (task chat)', () => {
     const sub = await screen.findByTestId('model-picker-sub');
     expect(sub.parentElement).toBe(document.body); // portaled: nothing in the composer can clip or offset it
     expect(screen.getByTestId('model-picker-tab-model').getAttribute('aria-selected')).toBe('true');
-    expect(optionNames(screen.getByTestId('model-picker-sub-list'))).toEqual(['Default model', 'Opus 9.1', 'Sonnet 9.0', 'Haiku 9.0', 'Show more models']);
+    expect(optionNames(screen.getByTestId('model-picker-sub-list'))).toEqual(['Default modelRecommended', 'Opus 9.1', 'Sonnet 9.0', 'Haiku 9.0', 'Show more models']);
     expect(screen.getByTestId('model-picker-sub-option-opus').querySelector('.sel-dot')).toBeTruthy();
     fireEvent.click(screen.getByTestId('model-picker-sub-option-sonnet'));
     expect(screen.queryByTestId('model-picker-menu')).toBeNull();
@@ -264,6 +287,51 @@ describe('model menu (task chat)', () => {
     await show(chat('review', 'sonnet'), []);
     await waitFor(() => expect(api.calls.some((c) => c.channel === 'agents:models')).toBe(true));
     expect(screen.getByTestId('model-picker').textContent).toBe('Sonnet');
+  });
+
+  it('shows a version the SDK put in the description under a short model name', async () => {
+    const bare = [
+      { id: null, label: 'Default', description: 'Opus 4.6 · Most capable' },
+      { id: 'opus', label: 'Opus', description: 'Claude Opus 4.6' },
+      { id: 'sonnet', label: 'Sonnet', description: 'Sonnet 4.6' },
+      { id: 'haiku', label: 'Haiku', description: 'Haiku 4.5' },
+    ];
+    api.respond('agents:models', bare as never);
+    await show(chat('review', 'opus'), []);
+    fireEvent.click(screen.getByTestId('model-picker'));
+    fireEvent.click(screen.getByTestId('model-picker-agent-claude'));
+    const opus = await screen.findByTestId('model-picker-sub-option-opus');
+    expect(opus.querySelector('.agent-picker-option-name')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Claude Opus 4.6');
+    expect(screen.getByTestId('model-picker-sub-option-default').querySelector('.model-menu-detail')?.textContent).toBe('Opus 4.6');
+    expect(screen.getByTestId('model-picker-sub-option-sonnet').querySelector('.agent-picker-option-name')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Sonnet 4.6');
+  });
+
+  /** Let the in-flight `agents:models` reply settle, so a fallback is marked provisional before a retry. */
+  async function settleModels(): Promise<void> {
+    await waitFor(() => expect(api.calls.some((c) => c.channel === 'agents:models')).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  }
+
+  it('does not keep a built-in fallback list: opening the menu fetches again', async () => {
+    let n = 0;
+    api.respond('agents:models', (() => { n += 1; return n === 1 ? MODELS : SDK_MODELS; }) as never);
+    await show(chat('review', 'sonnet'), []);
+    await settleModels();
+    expect(screen.getByTestId('model-picker').textContent).toBe('Sonnet');
+    fireEvent.click(screen.getByTestId('model-picker'));
+    await waitFor(() => expect(screen.getByTestId('model-picker').textContent).toBe('Sonnet 9.0'));
+    expect(api.calls.filter((c) => c.channel === 'agents:models')).toHaveLength(2);
+  });
+
+  it('does not keep a built-in fallback list: coming back online fetches again', async () => {
+    let n = 0;
+    api.respond('agents:models', (() => { n += 1; return n === 1 ? MODELS : SDK_MODELS; }) as never);
+    await show(chat('review', 'sonnet'), []);
+    await settleModels();
+    expect(screen.getByTestId('model-picker').textContent).toBe('Sonnet');
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(screen.getByTestId('model-picker').textContent).toBe('Sonnet 9.0'));
+    expect(api.calls.filter((c) => c.channel === 'agents:models')).toHaveLength(2);
   });
 
   it('keyboard: ArrowDown opens; arrows move; → or Enter on an agent row opens its submenu and ← returns; Enter picks; Esc closes to the composer; outside click closes', async () => {

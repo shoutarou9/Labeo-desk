@@ -107,6 +107,30 @@ describe('claude-code adapter specifics (replayed CLI)', () => {
     expect(report?.usage?.costUsd).toBeGreaterThan(0); // api-key mode: the cost the CLI reported
   });
 
+  it('no Labeo permission rules: no permission mode passed, the user settings load, every CLI prompt is shown and a Deny keeps the file', async () => {
+    const work = real(tempDir('labeo own-perms-'));
+    fs.writeFileSync(path.join(work, 'README.md'), '# shop\n');
+    fs.writeFileSync(path.join(work, 'old-notes.md'), 'x');
+    const { h, session } = await startOn(work, { instruction: 'scenario:reads-then-delete' });
+    const asked: string[] = [];
+    await drain(session, async (e) => {
+      asked.push(e.prompt.kind === 'permission' ? e.prompt.detail : e.prompt.kind);
+      await session.answer(e.token, { kind: 'permission', allow: !(e.prompt.kind === 'permission' && e.prompt.detail.includes('rm ')) });
+    });
+    const s = h.spawns[0] as SpawnRecord;
+    expect(flag(s, '--permission-mode')).toBeNull();
+    expect(flag(s, '--setting-sources')).toBe('user,project,local');
+    expect(asked.some((d) => d.includes('rm old-notes.md'))).toBe(true);
+    expect(fs.existsSync(path.join(work, 'old-notes.md'))).toBe(true);
+  });
+
+  it('planning steps run in Claude Code plan mode', async () => {
+    const work = real(tempDir('labeo plan-'));
+    const { h, session } = await startOn(work, { instruction: 'scenario:simple', planOnly: true });
+    await drain(session);
+    expect(flag(h.spawns[0] as SpawnRecord, '--permission-mode')).toBe('plan');
+  });
+
   it('probe: version range, whitelisted auth fields only, raw auth output never logged', async () => {
     const h = host({});
     const p = await adapter().probe(h);

@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './icons';
-import { onAppBlur } from './overlay-registry';
 
 export interface MenuItem {
   readonly id: string;
@@ -30,9 +29,9 @@ export function Menu({ items, at, label, onClose, testId, header, placement = 'b
   items: readonly MenuItem[]; at: { x: number; y: number }; label: string; onClose: () => void; testId?: string; header?: ReactNode;
   /** 'above': `at` is the menu's bottom-left corner (see `above()`). */
   placement?: 'below' | 'above'; className?: string;
-  /** 'end': `at.x` is the menu's RIGHT edge, so it opens leftward (see `belowEnd()`), e.g. away from the browser panel. */
+  /** 'end': `at.x` is the menu's RIGHT edge, so it opens leftward (see `belowEnd()`). */
   align?: 'start' | 'end';
-  /** Keep the menu inside this element's box (e.g. the chat column, so it stays clear of the browser panel). */
+  /** Keep the menu inside this element's box (e.g. the chat column). */
   within?: Element | null | undefined;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -56,9 +55,9 @@ export function Menu({ items, at, label, onClose, testId, header, placement = 'b
   useEffect(() => {
     const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
     window.addEventListener('mousedown', down, true);
-    // Window blur closes the menu, except when focus only moved to the overlay layer drawing this menu above the browser.
-    const offBlur = onAppBlur(onClose);
-    return () => { window.removeEventListener('mousedown', down, true); offBlur(); };
+    // Losing the window closes the menu.
+    window.addEventListener('blur', onClose);
+    return () => { window.removeEventListener('mousedown', down, true); window.removeEventListener('blur', onClose); };
   }, [onClose]);
   useEffect(() => () => { (back.current as HTMLElement | null)?.focus?.(); }, []);
 
@@ -188,7 +187,7 @@ export function Submenu({ anchor, children, className, testId, surfaceRef, label
     return () => window.removeEventListener('resize', place);
   }, [place]);
   return createPortal(
-    <div ref={ref} className={className} style={style} role="dialog" aria-label={label} data-submenu="" data-overlay="" data-testid={testId}>{children}</div>,
+    <div ref={ref} className={className} style={style} role="dialog" aria-label={label} data-submenu="" data-testid={testId}>{children}</div>,
     document.body,
   );
 }

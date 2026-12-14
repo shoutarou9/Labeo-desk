@@ -36,7 +36,7 @@ const INSTRUCTION: Record<string, string> = {
     'Do these steps in order. Keep replies very short.',
     '1. Call the labeo_report_progress tool from the labeo MCP server with message "starting".',
     '2. Call the labeo_request_decision tool from the labeo MCP server to ask me which greeting to write, with the options {"id":"hi","label":"hi"} and {"id":"hello","label":"hello"}.',
-    '3. Create the file /workspace/greeting.txt containing only the greeting I chose.',
+    '3. Create the file greeting.txt containing only the greeting I chose.',
     'Then say done.',
   ].join('\n'),
 };

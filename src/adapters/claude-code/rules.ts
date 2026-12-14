@@ -1,8 +1,7 @@
 import type { AgentCapabilities } from '../../core/types/agent';
 import type { RelativePath } from '../../core/types/primitives';
 import type { LabeoDirective, ResolvedRuleBundle, Rule, RuleChannel, RuleMaterialization } from '../../core/types/rules';
-import { ASK_AS_CONVERSATION } from '../../core/policy/question-text';
-import { teammateRoleText } from '../../core/policy/teammate-role';
+import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION } from '../../core/policy/question-text';
 
 /** Start options this adapter stores in `RuleMaterialization.startOptions` and reads back in `start()`. */
 export interface ClaudeRuleOptions { readonly append: string; readonly ruleHash: string }
@@ -59,10 +58,11 @@ export function materializeClaudeRules(bundle: ResolvedRuleBundle, _caps?: Agent
   }
   for (const d of bundle.directives) {
     if (d.kind === 'explanation-block') { sections.push(explanationDirective(d)); channels.add('system-prompt-append'); }
-    else if (d.kind === 'teammate-role') { sections.unshift(teammateRoleText(d)); channels.add('system-prompt-append'); }
   }
   // Every run: questions to the user are plain conversation, never decision cards.
   sections.push(ASK_AS_CONVERSATION);
+  // Every run: putting a skill back goes through the Labeo tools, never by editing the vault files.
+  sections.push(RESTORE_SKILL_VERSION);
   channels.add('system-prompt-append');
   const startOptions: ClaudeRuleOptions = { append: sections.join('\n\n'), ruleHash: bundle.hash };
   return { channelsUsed: [...channels].sort(), files, startOptions: { ...startOptions }, undelivered };

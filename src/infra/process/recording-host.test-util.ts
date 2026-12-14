@@ -48,6 +48,7 @@ export class RecordingRunHost implements RecordingHost {
 
   resolveExecutable(names: readonly string[]) { return this.inner.resolveExecutable(names); }
   exec(spec: Parameters<AdapterHost['exec']>[0]) { return this.inner.exec(spec); }
+  openConsole(spec: Parameters<AdapterHost['openConsole']>[0]) { return this.inner.openConsole(spec); }
   log(stream: 'stdout' | 'stderr' | 'adapter', line: string) { this.inner.log(stream, line); }
   now() { return new Date().toISOString() as IsoTimestamp; }
 

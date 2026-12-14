@@ -16,7 +16,6 @@ beforeEach(() => {
   resetModelCache();
   api = installFakeApi(); api.respond('app:info', { version: '0', locale: 'ja-JP', testAgents: false });
   api.respond('agents:models', [{ id: null, label: 'Default' }] as never);
-  api.respond('labeo:roles', []);
   // Like main: every pushed line is also in the history, served after the caller's per-run cursors. The live view
   // subscribes in an effect that React may run after the Thinking row is already on screen; a line pushed before that
   // reaches no listener and must come back through this fetch, exactly as in the app. With an always-empty history the

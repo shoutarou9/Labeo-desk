@@ -56,8 +56,12 @@ describe('shared chat layout', () => {
     render(<LabeoChatView chatId={null} project={PROJECT} agents={AGENTS} onCreated={() => {}} />);
     const labeo = frame(screen.getByTestId('labeo-chat'));
     expect(agent.content).toBe('820px');
-    expect(labeo).toEqual(agent);
-    expect(labeo.header).toEqual([true, true]);
+    expect(labeo.content).toBe(agent.content);
+    expect(labeo.composerColumn).toBe(agent.composerColumn);
+    expect(labeo.composerParent).toBe(agent.composerParent);
+    expect(labeo.composer).toBe(true);
+    expect(agent.header).toEqual([false, true]);
+    expect(labeo.header).toEqual([false, false]);
   });
 
   it('a thread opened from the tree uses the same layout with the breadcrumb on top', async () => {

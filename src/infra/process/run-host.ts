@@ -7,6 +7,7 @@ import type { AbsolutePath, IsoTimestamp, RunId, SecretRef } from '../../core/ty
 import type { SecretStore } from '../../core/types/ports';
 import type { Redactor } from '../log/redactor';
 import { sanitizedEnv } from './env';
+import { consoleLaunch, openConsoleWindow } from './open-console';
 import { resolveExecutable } from './resolve';
 
 /** How JS entry points (npm shims, the Cursor worker) are run: Labeo's bundled Node (Electron with ELECTRON_RUN_AS_NODE). */
@@ -158,6 +159,12 @@ export function createRunHost(opts: RunHostOptions): RunHost {
       return { exitCode, stdout: out.join('\n'), stderr: err.join('\n') };
     },
     log,
+    async openConsole(spec) {
+      const launch = consoleLaunch(spec.executable, spec.args);
+      if (!launch) return false;
+      // Not a supervised run process: the window stays up after this host is dropped, and its output is never read.
+      return openConsoleWindow(launch, { cwd: spec.cwd, env: baseEnv });
+    },
     spawnNodeWorker(spec) {
       return start({ executable: spec.module, args: spec.args, cwd: spec.cwd, env: spec.env, secretEnv: spec.secretEnv, ...(spec.scrubLine ? { scrubLine: spec.scrubLine } : {}) });
     },

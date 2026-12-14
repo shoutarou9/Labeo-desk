@@ -23,7 +23,7 @@ export default defineConfig({
     build: {
       externalizeDeps: true,
       // Sandboxed preloads must be CommonJS scripts.
-      rollupOptions: { input: { index: resolve(root, 'src/preload/index.ts'), browser: resolve(root, 'src/preload/browser.ts'), overlay: resolve(root, 'src/preload/overlay.ts') }, output: { format: 'cjs', entryFileNames: '[name].cjs' } },
+      rollupOptions: { input: { index: resolve(root, 'src/preload/index.ts') }, output: { format: 'cjs', entryFileNames: '[name].cjs' } },
     },
   },
   renderer: {
@@ -38,6 +38,6 @@ export default defineConfig({
         transformIndexHtml: (html: string) => html.replace("script-src 'self';", "script-src 'self' 'unsafe-inline';"),
       },
     ],
-    build: { rollupOptions: { input: { index: resolve(root, 'src/renderer/index.html'), overlay: resolve(root, 'src/renderer/overlay.html') } } },
+    build: { rollupOptions: { input: { index: resolve(root, 'src/renderer/index.html') } } },
   },
 });

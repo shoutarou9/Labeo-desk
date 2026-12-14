@@ -3,8 +3,6 @@
 import type { ActivityEntry } from '../core/types/events';
 import type { Channel, IpcReply, LabeoApi, MenuCommand, NavigatePush, PushedEvent, RendererErrorReport, RequestOf, Responses, SignInPush, UpdateStatus } from '../shared/ipc/contract';
 import type { NotificationCounts } from '../core/types/notification';
-import type { BrowserCommand, BrowserQuote, BrowserState } from '../shared/browser';
-import type { OverlayAction, OverlayPayload } from '../shared/overlay';
 
 export interface FakeApi extends LabeoApi {
   readonly calls: { channel: Channel; req: unknown }[];
@@ -18,14 +16,6 @@ export interface FakeApi extends LabeoApi {
   listenerCount(): { counts: number; navigate: number };
   pushNavigate(e: NavigatePush): void;
   pushMenuCommand(e: MenuCommand): void;
-  readonly browserCommands: BrowserCommand[];
-  /** Every payload sent to the overlay layer (null = hidden). */
-  readonly overlayPayloads: (OverlayPayload | null)[];
-  pushOverlayAction(a: OverlayAction): void;
-  pushBrowserState(s: BrowserState): void;
-  pushBrowserQuote(q: BrowserQuote): void;
-  pushBrowserToggle(): void;
-  pushBrowserCleared(ok: boolean): void;
 }
 
 /** The reply's value, or null on an error reply (same as the preload's unwrap, without throwing). */
@@ -42,13 +32,6 @@ export function installFakeApi(): FakeApi {
   const menuCmds = new Set<(e: MenuCommand) => void>();
   const calls: { channel: Channel; req: unknown }[] = [];
   const errorReports: RendererErrorReport[] = [];
-  const browserCommands: BrowserCommand[] = [];
-  const overlayPayloads: (OverlayPayload | null)[] = [];
-  const oAction = new Set<(a: OverlayAction) => void>();
-  const bState = new Set<(e: BrowserState) => void>();
-  const bQuote = new Set<(e: BrowserQuote) => void>();
-  const bCleared = new Set<(ok: boolean) => void>();
-  const bToggle = new Set<(e: undefined) => void>();
   const sub = <T>(set: Set<(e: T) => void>) => (l: (e: T) => void) => { set.add(l); return () => { set.delete(l); }; };
   const api: FakeApi = {
     calls,
@@ -84,15 +67,6 @@ export function installFakeApi(): FakeApi {
       pdfState: async (token) => valueOf(await api.invoke('attachments:pdf-state', { token })) ?? 'ready',
       preview: async (ref) => valueOf(await api.invoke('attachments:preview', ref)) ?? null,
     },
-    browserCommands,
-    overlayPayloads,
-    overlay: { show: (p) => { overlayPayloads.push(p); }, onAction: sub(oAction) },
-    pushOverlayAction(a) { for (const l of oAction) l(a); },
-    browser: { send: (cmd) => { browserCommands.push(cmd); }, onState: sub(bState), onQuote: sub(bQuote), onToggle: sub(bToggle), onCleared: sub(bCleared) },
-    pushBrowserState(s) { for (const l of bState) l(s); },
-    pushBrowserQuote(q) { for (const l of bQuote) l(q); },
-    pushBrowserToggle() { for (const l of bToggle) l(undefined); },
-    pushBrowserCleared(ok) { for (const l of bCleared) l(ok); },
     respond(channel, value) { table.set(channel, value); },
     pushEvent(e) { for (const l of events) l(e); },
     pushActivity(e) { for (const l of activity) l(e); },

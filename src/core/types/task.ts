@@ -46,8 +46,6 @@ export interface Task {
    * `agentId`, seeded with the failover handoff (task, summary, files changed, request). Cleared when that run starts.
    */
   readonly agentSwitch?: { readonly from: AgentId } | undefined;
-  /** Set on a teammate's agent session: the role that goes into the system prompt of every run of this task. */
-  readonly teammate?: { readonly name: string; readonly role: string } | undefined;
   /** Who created the task. Agent-created subtasks start in `proposed` and need the user's OK. */
   readonly origin: TaskOrigin;
   /** The branch the project was on when the task was created (info only). */

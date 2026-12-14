@@ -1,6 +1,6 @@
 // Cursor adapter against the shared contract suite (docs/05), at zero cost: the real adapter starts the real worker
 // through labeo-supervisor.exe; the worker loads a fake SDK whose networked parts are scripted from the Phase 0
-// recordings while Labeo's local.fs tree and the SDK's unionFs/errors are the real ones. Real runs: cursor.live.test.ts.
+// recordings; files are the real project folder. Real runs: cursor.live.test.ts.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,12 +39,12 @@ beforeAll(async () => {
 afterAll(async () => { await realGateway.close('contract-cursor' as RunId); await cleanupTemp(); });
 
 defineAdapterContract({
-  name: 'cursor-cli (worker + fake SDK, real local.fs tree)',
+  name: "cursor-cli (worker + fake SDK, Cursor's own filesystem)",
   adapter,
   host: (secrets) => host(secrets, { redact: [gw.token] }),
   scenario: (name) => `scenario:${name}`,
-  unconfinedAdapter: null, // virtual-fs confines every v1 policy
-  shellOf: (s) => (s.spec.args[s.spec.args.indexOf('--shell') + 1] === 'off' ? 'off' : 'on'),
+  unconfinedAdapter: null,
+  shellOf: () => 'on', // Cursor's own shell (sandboxed, Auto-review)
   mcpAttached: (s, e) => s.spec.args.includes('--mcp') && s.spec.args[s.spec.args.indexOf('--mcp') + 1] === e.command,
   mcpEndpoint: () => gw.endpoint,
   cancelWithinMs: 6000,
@@ -63,17 +63,37 @@ const finalOf = (ev: AgentEvent[]) => { const f = ev.at(-1); return f?.kind === 
 
 describe('cursor adapter specifics', () => {
 
-  it('what the SDK receives: the key explicitly (not left in the environment), shell disallowed, no sandboxOptions, the tree at /workspace', async () => {
+  it("what the SDK receives: the key explicitly (not left in the environment), Cursor's own filesystem and shell, user and project settings, Auto-review and the sandbox on", async () => {
     const work = real(tempDir('labeo opts-'));
     const { session } = await startOn(work, { instruction: 'scenario:options', labeoMcp: gw.endpoint });
     const seen = JSON.parse(finalOf(await drain(session))?.finalMessage ?? '{}') as Record<string, unknown>;
-    expect(seen).toMatchObject({ apiKeyPassed: true, envKeyLeft: false, sandbox: false, reported: '/workspace', settingSources: ['project'], model: 'composer-2', hasTree: true, mcpEnvLeft: false });
-    expect(seen.disallowed).toEqual(['shell']);
-    expect(seen.prompt).toEqual([
-      "Your workspace is /workspace (this task's folder).",
-      'Nothing else on this computer is reachable. You cannot run shell commands in this task.',
-      'Follow the rules in /workspace/.cursor/rules/labeo-rules.mdc.',
-    ]);
+    expect(seen).toMatchObject({
+      apiKeyPassed: true, envKeyLeft: false, sandbox: true, autoReview: true, reported: null, settingSources: ['project', 'user'],
+      model: 'composer-2', hasTree: false, cwd: work, mcpEnvLeft: false,
+    });
+    expect(seen.disallowed).toEqual([]);
+    expect(seen.prompt).toEqual(['Follow the rules in .cursor/rules/labeo-rules.mdc.', '', 'scenario:options']);
+  });
+
+  it("Labeo adds no file rules: reads, writes and deletes go straight through Cursor's own tools on the project folder", async () => {
+    const work = real(tempDir('labeo cursor own-fs-'));
+    fs.writeFileSync(path.join(work, 'a.txt'), 'a');
+    fs.writeFileSync(path.join(work, 'old.txt'), 'old');
+    const ops = `ops=${JSON.stringify([{ op: 'read', path: 'a.txt' }, { op: 'write', path: 'b.txt' }, { op: 'delete', path: 'old.txt' }])}`;
+    const r = finalOf(await drain((await startOn(work, { instruction: `scenario:writes ${ops}` })).session));
+    expect(r?.finalMessage).toBe('ok,ok,ok');
+    expect(fs.existsSync(path.join(work, 'b.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(work, 'old.txt'))).toBe(false);
+  });
+
+  it('where the sandbox is unsupported the run fails with the SDK message; it never runs unsandboxed', async () => {
+    const work = real(tempDir('labeo nosandbox-'));
+    const ops = `ops=${JSON.stringify([{ op: 'write', path: 'b.txt' }])}`;
+    const ev = await drain((await startOn(work, { instruction: `scenario:writes ${ops}` })).session);
+    const r = finalOf(ev);
+    expect(r?.outcome.kind).not.toBe('completed');
+    expect(JSON.stringify(ev)).toContain('sandboxing is not supported in this environment');
+    expect(fs.existsSync(path.join(work, 'b.txt'))).toBe(false);
   });
 
   it('usage and cost come from the SDK; an SDK error is an agent-error with its category', async () => {
@@ -102,7 +122,7 @@ describe('cursor adapter specifics', () => {
     expect(finalOf(ev)?.usage).toMatchObject({ inputTokens: 13, outputTokens: 5, costUsd: 0.015 });
   });
 
-  it('attachments: images go natively with the prompt; text files are listed by path and readable read-only at /extra/attachments', async () => {
+  it('attachments: images go natively with the prompt; text files are listed by their paths on disk', async () => {
     const work = real(tempDir('labeo attach-work-'));
     const dir = real(tempDir('labeo attach-run-'));
     const att = path.join(dir, 'attachments');
@@ -118,7 +138,7 @@ describe('cursor adapter specifics', () => {
     });
     const seen = JSON.parse(finalOf(await drain(session))?.finalMessage ?? '{}') as { images: unknown[]; prompt: string; files: string[]; firstFile: string };
     expect(seen.images).toEqual([{ mimeType: 'image/png', bytes: 7 }]);
-    expect(seen.prompt).toContain('/extra/attachments/notes.md (notes.md)');
+    expect(seen.prompt).toContain(`${path.join(att, 'notes.md')} (notes.md)`);
     expect(seen.prompt).toContain('scenario:attachments');
     expect(seen.files.some((f) => f.endsWith('notes.md'))).toBe(true);
     expect(seen.firstFile).toContain('hello notes');
@@ -140,8 +160,8 @@ describe('cursor adapter specifics', () => {
       }],
     });
     const seen = JSON.parse(finalOf(await drain(session))?.finalMessage ?? '{}') as { images: unknown[]; prompt: string };
-    expect(seen.prompt).toContain('/extra/attachments/spec.pdf.txt (spec.pdf) — This is the extracted text of the attached PDF. Read this file instead of the .pdf.');
-    expect(seen.prompt).not.toContain('/extra/attachments/spec.pdf (');
+    expect(seen.prompt).toContain(`${path.join(att, 'spec.pdf.txt')} (spec.pdf) — This is the extracted text of the attached PDF. Read this file instead of the .pdf.`);
+    expect(seen.prompt).not.toContain(`${path.join(att, 'spec.pdf')} (`);
     expect(seen.prompt).toContain('Scanned pages 2 have no text');
     expect(seen.prompt).toContain('Pages 30 are scanned and were skipped');
     expect(seen.images).toEqual([{ mimeType: 'image/png', bytes: 5 }]);

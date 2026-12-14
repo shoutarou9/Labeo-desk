@@ -9,6 +9,12 @@ const relPath = z.string().min(1).max(260).refine((p) => !p.includes('\0') && !p
 export const INPUT_SCHEMAS = {
   labeo_get_rules: z.strictObject({ kinds: z.array(z.enum(['style', 'component', 'skill', 'prohibition'])).max(4).optional() }),
   labeo_get_skill: z.strictObject({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }),
+  labeo_skill_history: z.strictObject({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }),
+  // A history version is only a file name of the form 日時-連番.md. Slashes and `..` cannot match, so the name cannot leave history/.
+  labeo_restore_skill: z.strictObject({
+    name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+    version: z.string().regex(/^\d{8}-\d{6}-\d{3}\.md$/),
+  }),
   labeo_report_progress: z.strictObject({
     message: text(120),
     step: z.strictObject({ index: z.number().int().min(1).max(1000), total: z.number().int().min(1).max(1000) }).refine((s) => s.index <= s.total, 'index ≤ total').optional(),
@@ -37,6 +43,8 @@ export function parseCall(tool: LabeoMcpToolName, args: unknown): { ok: true; ca
   switch (tool) {
     case 'labeo_get_rules': return { ok: true, call: { tool, input: { kinds: (v.kinds as never) ?? null } } };
     case 'labeo_get_skill': return { ok: true, call: { tool, input: { name: v.name as string } } };
+    case 'labeo_skill_history': return { ok: true, call: { tool, input: { name: v.name as string } } };
+    case 'labeo_restore_skill': return { ok: true, call: { tool, input: { name: v.name as string, version: v.version as string } } };
     case 'labeo_report_progress': return { ok: true, call: { tool, input: { message: v.message as string, step: (v.step as never) ?? null, paths: (v.paths as never) ?? [] } } };
     case 'labeo_request_decision': return { ok: true, call: { tool, input: { question: v.question as string, options: (v.options as never) ?? [], why: (v.why as string | undefined) ?? '' } } };
     default: return { ok: false, detail: `tool ${tool} is not available` };
@@ -52,6 +60,20 @@ export const TOOL_DEFINITIONS: Record<ValidatedTool, { description: string; inpu
   labeo_get_skill: {
     description: "Get the full instructions and files of one of the user's skills by name.",
     inputSchema: { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,62}$' } }, required: ['name'], additionalProperties: false },
+  },
+  labeo_skill_history: {
+    description: "Read one saved skill's changelog and the list of earlier versions (file name and time) from disk. Use this before restoring. Does not return the old file contents.",
+    inputSchema: { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,62}$' } }, required: ['name'], additionalProperties: false },
+  },
+  labeo_restore_skill: {
+    description: 'Restore a saved skill to an earlier version when the user asked for that version. Pass the version file name from labeo_skill_history. Writes the skill vault on disk.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['name', 'version'],
+      properties: {
+        name: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,62}$' },
+        version: { type: 'string', pattern: '^\\d{8}-\\d{6}-\\d{3}\\.md$' },
+      },
+    },
   },
   labeo_report_progress: {
     description: 'Tell the user what you are doing now, in one short line (max 120 characters). Shown in Labeo as your progress.',

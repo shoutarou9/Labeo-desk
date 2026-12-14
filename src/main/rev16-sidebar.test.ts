@@ -17,7 +17,7 @@ const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'labeo 
 afterAll(async () => { for (let i = 0; i < 40; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 250)); } } });
 const enc = { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s, 'utf8').reverse(), decryptString: (b: Buffer) => Buffer.from(b).reverse().toString('utf8') };
 const FAKE = 'fake-live' as AgentId;
-const UI: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickCreateParent: async () => null, pickFiles: async () => [], openPath: async () => true, openExternal: async () => true };
+const UI: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickCreateParent: async () => null, pickFiles: async () => [], pickProjectFiles: async () => [], openPath: async () => true, openExternal: async () => true };
 
 function open(dataRoot: string) {
   const a = composeHeadless({
@@ -92,13 +92,24 @@ describe('Rev 16: sidebar organisation and workspace preferences', () => {
   it('workspace preferences: dark by default, saved and read back; out-of-range values refused', async () => {
     const data = path.join(tmp, 'prefs');
     let { a, ipc } = open(data);
-    expect(await ipc('ui:prefs', {})).toMatchObject({ ok: true, value: { theme: 'dark', groupByProject: false, sidebarCollapsed: false, closedSections: [] } });
-    const next = { theme: 'light' as const, groupByProject: true, sidebarWidth: 320, sidebarCollapsed: true, closedSections: ['settled', 'project:p1'], lastProjectId: null };
+    expect(await ipc('ui:prefs', {})).toMatchObject({ ok: true, value: { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null } });
+    const next = { theme: 'light' as const, chatWidth: 420, chatHidden: true, lastProjectId: null };
     expect(await ipc('ui:set-prefs', next)).toMatchObject({ ok: true, value: true });
-    expect(await ipc('ui:set-prefs', { ...next, sidebarWidth: 5000 })).toMatchObject({ ok: false, error: { kind: 'invalid-request' } });
+    expect(await ipc('ui:set-prefs', { ...next, chatWidth: 100 })).toMatchObject({ ok: false, error: { kind: 'invalid-request' } });
     a.close();
     ({ a, ipc } = open(data));
     expect(await ipc('ui:prefs', {})).toMatchObject({ ok: true, value: next });
+    a.close();
+  });
+
+  it('preferences saved by an older version (the removed left sidebar) still read, and save again', async () => {
+    const data = path.join(tmp, 'prefs-legacy');
+    const { a, ipc } = open(data);
+    a.uiPrefs.set({ theme: 'light', groupByProject: true, sidebarWidth: 300, sidebarCollapsed: true, closedSections: ['settled'], lastProjectId: null } as never);
+    const r = await ipc('ui:prefs', {});
+    expect(r).toEqual({ ok: true, value: { theme: 'light', chatWidth: 380, chatHidden: false, lastProjectId: null } });
+    // What the window sends back (the read value plus a change) passes the strict schema.
+    expect(await ipc('ui:set-prefs', { ...(r as { value: { theme: 'light'; chatWidth: number; chatHidden: boolean; lastProjectId: null } }).value, chatHidden: true })).toMatchObject({ ok: true });
     a.close();
   });
 });

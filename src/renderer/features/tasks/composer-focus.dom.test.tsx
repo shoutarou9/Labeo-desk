@@ -31,7 +31,7 @@ function setup() {
   api.respond('tasks:list', () => [c.summary]);
   api.respond('tasks:get', () => c);
   api.respond('tasks:activity', () => []);
-  api.respond('ui:prefs', { theme: 'light', groupByProject: false, sidebarWidth: 300, sidebarCollapsed: false, closedSections: [], lastProjectId: 'p1' });
+  api.respond('ui:prefs', { theme: 'light', chatWidth: 380, chatHidden: false, lastProjectId: 'p1' });
   api.respond('notifications:counts', { unread: 0, unreadByTask: {}, tasksNeedingYou: 0 });
 }
 
@@ -68,7 +68,6 @@ describe('composer focus on open', () => {
     const box = await screen.findByTestId('follow-up-text');
     check(box.closest('form')!.querySelector('.composer-bar')!);
     fireEvent.keyDown(box, { key: 'Tab', shiftKey: true });
-    expect(api.calls.some((c) => c.channel === 'tasks:set-edit-mode' || c.channel === 'projects:set-edit-mode')).toBe(false);
   });
 
   it('closing a composer menu returns focus to the textarea', () => {

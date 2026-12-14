@@ -1,5 +1,5 @@
 // Labeo chat end to end below the UI: a real database, the real TaskViewService (child chats are ordinary tasks) and
-// the real activity log. Only the agent processes and the routing model are fakes.
+// the real activity log. Only the agent processes are fakes.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,13 +10,13 @@ import { createActivityLog } from '../../infra/activity/activity-log';
 import { createCheckpointStore } from '../../infra/checkpoints/checkpoint-store';
 import { createTaskOrganizationStore } from '../../infra/db/task-organization-store';
 import { createTaskSeenStore } from '../../infra/db/task-seen-store';
-import { createAgentRoleStore, createLabeoChatStore } from '../../infra/db/labeo-chat-store';
+import { createLabeoChatStore } from '../../infra/db/labeo-chat-store';
 import { ReviewService } from '../review/review-service';
 import { TaskViewService } from '../task-view/task-view-service';
 import { LabeoChatService } from './labeo-chat-service';
 import type { AgentAdapter } from '../../core/types/adapter';
 import type { Project } from '../../core/types/project';
-import type { AbsolutePath, AgentId, BranchName, IsoTimestamp, ProjectId, RunId, TaskId, WorkspaceId } from '../../core/types/primitives';
+import type { AbsolutePath, AgentId, BranchName, ChangeSetId, IsoTimestamp, ProjectId, RunId, TaskId, WorkspaceId } from '../../core/types/primitives';
 import type { Failure, Run, RunState } from '../../core/types/task';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'labeo-chat-'));
@@ -30,9 +30,9 @@ const P = 'p1' as ProjectId;
 let n = 0;
 
 const adapter = (id: AgentId, name: string, extra: Partial<AgentAdapter> = {}): AgentAdapter =>
-  ({ id, displayName: name, mark: 'generic', defaultRole: `${name} default role`, mentions: [name.toLowerCase()], ...extra }) as unknown as AgentAdapter;
+  ({ id, displayName: name, mark: 'generic', mentions: [name.toLowerCase()], ...extra }) as unknown as AgentAdapter;
 
-function setup(dbFile: string, opts: { reply?: string | null; usable?: (id: AgentId) => boolean; unavailable?: (id: AgentId) => Promise<'not-installed' | 'not-ready' | null>; implementationAgent?: string | null } = {}) {
+function setup(dbFile: string, opts: { usable?: (id: AgentId) => boolean; unavailable?: (id: AgentId) => Promise<'not-installed' | 'not-ready' | null>; implementationAgent?: string | null; redact?: (text: string) => string } = {}) {
   const db: Db = openDatabase(dbFile);
   opened.push(db);
   migrate(db);
@@ -42,7 +42,7 @@ function setup(dbFile: string, opts: { reply?: string | null; usable?: (id: Agen
   const uow = createUnitOfWork(db, clock);
   const data = path.dirname(dbFile);
   const activity = createActivityLog({ runsDir: path.join(data, 'runs'), redact: (s) => s, now: clock.now });
-  const agents = [adapter(A, 'Claude', { ask: async () => '' }), adapter(B, 'Cursor')];
+  const agents = [adapter(A, 'Claude'), adapter(B, 'Cursor')];
   const taskView = new TaskViewService({
     uow: uow as never, clock, ids, adapters: { get: (id: AgentId) => agents.find((a) => a.id === id) ?? null },
     orchestrator: { answer: async () => false, stop: async () => true, cancel: async () => {}, isLive: () => false },
@@ -50,12 +50,11 @@ function setup(dbFile: string, opts: { reply?: string | null; usable?: (id: Agen
     activity, checkpoints: createCheckpointStore({ root: path.join(data, 'checkpoints'), now: clock.now }),
     seen: createTaskSeenStore(db), org: createTaskOrganizationStore(db), capabilitiesOf: () => null, release: async () => {}, kick: () => {},
   } as never);
-  const prompts: string[] = [];
   const labeo = new LabeoChatService({
-    uow: uow as never, clock, ids, store: createLabeoChatStore(db), roles: createAgentRoleStore(db),
+    uow: uow as never, clock, ids, store: createLabeoChatStore(db),
     adapters: () => agents, usable: opts.usable ?? (() => true), ...(opts.unavailable ? { unavailable: opts.unavailable } : {}), taskView, activity,
-    ...(opts.implementationAgent !== undefined ? { implementationAgent: () => opts.implementationAgent ?? null } : {}),
-    ask: async (_id, prompt) => { prompts.push(prompt); return opts.reply === undefined ? `{"agent":"${B}","reason":"UIの修正だから"}` : opts.reply; },
+    implementationAgent: () => (opts.implementationAgent === undefined ? B : opts.implementationAgent),
+    ...(opts.redact ? { redact: opts.redact } : {}),
   });
   if (!uow.transaction((tx) => tx.projects.get(P))) {
     const project: Project = {
@@ -65,13 +64,15 @@ function setup(dbFile: string, opts: { reply?: string | null; usable?: (id: Agen
     uow.transaction((tx) => { tx.projects.put(project, null); });
   }
   /** Plays an agent turn: the queued child runs, replies, and finishes (what the orchestrator would record). */
-  const finishTurn = (taskId: TaskId, reply: string) => {
+  const finishTurn = (taskId: TaskId, reply: string, changed?: readonly { readonly kind: 'modified' | 'renamed'; readonly path: string; readonly to?: string }[]) => {
     const runId = `run-${++n}` as RunId;
     const ws = 'ws-1' as WorkspaceId;
+    const changeSetId = changed && changed.length > 0 ? `cs-${n}` as ChangeSetId : null;
     uow.transaction((tx) => {
       const t = tx.tasks.get(taskId)!;
-      const run = { id: runId, taskId, agentId: t.agentId, sequence: t.runIds.length + 1, purpose: 'first', workspaceId: ws, startedWith: { capabilities: { resumeSession: 'no' } }, transcriptFile: '', state: { status: 'succeeded', since: at, result: { kind: 'no-changes' }, sessionRef: null, usage: null } } as unknown as Run;
+      const run = { id: runId, taskId, agentId: t.agentId, sequence: t.runIds.length + 1, purpose: 'first', workspaceId: ws, startedWith: { capabilities: { resumeSession: 'no' } }, transcriptFile: '', state: { status: 'succeeded', since: at, result: changeSetId ? { kind: 'changes', changeSetId } : { kind: 'no-changes' }, sessionRef: null, usage: null } } as unknown as Run;
       tx.runs.put(run, null);
+      if (changeSetId && changed) tx.changeSets.put({ id: changeSetId, files: changed.map((f) => (f.kind === 'renamed' ? { kind: 'renamed', from: f.path, to: f.to ?? f.path } : { kind: 'modified', path: f.path })) } as never, null);
       tx.tasks.put({ ...t, runIds: [...t.runIds, runId], state: { status: 'review', since: at, workspaceId: ws } }, tx.tasks.revisionOf(taskId));
     });
     activity.append({ runId, taskId, kind: 'message', source: 'agent-stream', text: reply, paths: [], step: null });
@@ -89,7 +90,7 @@ function setup(dbFile: string, opts: { reply?: string | null; usable?: (id: Agen
     await labeo.runEnded(taskId, runId, state);
     return { runId, state };
   };
-  return { db, uow, labeo, taskView, prompts, finishTurn, failTurn, activity, clock };
+  return { db, uow, labeo, taskView, finishTurn, failTurn, activity, clock };
 }
 
 const send = async (s: ReturnType<typeof setup>, chatId: string | null, text: string, agent: 'auto' | AgentId = 'auto') => {
@@ -100,19 +101,35 @@ const send = async (s: ReturnType<typeof setup>, chatId: string | null, text: st
 };
 
 describe('Labeo chat', () => {
-  it('routes by role, creates a child chat listed under the parent, and shows the reason', async () => {
+  it('Auto sends to the Implementation agent with no routing call and creates its agent session', async () => {
     const s = setup(path.join(tmp, `a-${++n}.db`));
     const chatId = await send(s, null, 'ボタンの色を直して');
     const view = s.labeo.get(chatId)!;
     const h = view.items.find((i) => i.kind === 'handoff');
-    expect(h).toMatchObject({ agentId: B, agentName: 'Cursor', reason: 'UIの修正だから', by: 'model', status: 'running', reused: false });
-    // The routing prompt carried the role descriptions (defaults here), not rules from code.
-    expect(s.prompts[0]).toContain('Cursor default role');
+    expect(h).toMatchObject({ agentId: B, agentName: 'Cursor', reason: '', by: 'implementation-agent', status: 'running', reused: false });
     // The child is an ordinary chat of that agent, and the sidebar lists it under its Labeo chat.
     const childId = (h as { childTaskId: TaskId }).childTaskId;
     expect(s.taskView.get(childId)?.task.agentId).toBe(B);
     expect(s.labeo.list()).toEqual([expect.objectContaining({ id: chatId, childTaskIds: [childId] })]);
     expect(s.taskView.list().map((t) => t.id)).toContain(childId);
+  });
+
+  it('names the sidebar files in the agent instruction and keeps the typed message', async () => {
+    const s = setup(path.join(tmp, `f-${++n}.db`));
+    const r = s.labeo.send({
+      chatId: null, projectId: P, text: '色を変えて', attachments: [], attachmentNames: [], agent: 'auto',
+      files: ['src/Button.tsx', '../secret', 'src/button.css'],
+    });
+    if (!r.ok) throw new Error(r.error);
+    await r.value.done;
+    const view = s.labeo.get(r.value.chatId)!;
+    expect(view.items.find((i) => i.kind === 'user')).toMatchObject({ text: '色を変えて' });
+    const childId = (view.items.find((i) => i.kind === 'handoff') as { childTaskId: TaskId }).childTaskId;
+    const instruction = s.taskView.get(childId)?.task.instruction ?? '';
+    expect(instruction.startsWith('色を変えて')).toBe(true);
+    expect(instruction).toContain('- src/Button.tsx');
+    expect(instruction).toContain('- src/button.css');
+    expect(instruction).not.toContain('secret');
   });
 
   it('a manual model pick (agent selected) is remembered on the chat, passed to the child, and applied to a reused child', async () => {
@@ -135,7 +152,7 @@ describe('Labeo chat', () => {
 
   it('Auto ignores a model picked earlier: a new child runs on the default, and a reused child drops the old pick', async () => {
     const s = setup(path.join(tmp, `ma-${++n}.db`));
-    // Auto with a remembered Cursor pick (as the composer sends it): routing picks Cursor, which runs on its default.
+    // Auto with a remembered Cursor pick (as the composer sends it): Auto's agent is Cursor, which runs on its default.
     const r = s.labeo.send({ chatId: null, projectId: P, text: 'ボタンの色を直して', attachments: [], attachmentNames: [], agent: 'auto', models: { [B]: { model: 'grok-4.7', effort: null } } });
     if (!r.ok) throw new Error(r.error);
     await r.value.done;
@@ -151,7 +168,7 @@ describe('Labeo chat', () => {
     s.finishTurn(childId, 'Done.');
     await send(s, chatId, '影も付けて');
     expect(s.taskView.get(childId)!.task.model ?? null).toBeNull();
-    expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).toMatchObject({ reused: true, by: 'model' });
+    expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).toMatchObject({ reused: true, by: 'implementation-agent' });
     expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).not.toHaveProperty('model');
   });
 
@@ -175,6 +192,71 @@ describe('Labeo chat', () => {
     const msg = (s.taskView.get(childId)!.task.state as { next: { message: string } }).next.message;
     expect(msg).toContain('ついでに枠線も');
     expect(msg).toContain('Cursor: Changed the colour.');
+    expect(msg).not.toContain('Continue from this handoff note.');
+  });
+
+  it('switching AI passes a handoff note and the recent lines, and redacts both', async () => {
+    const s = setup(path.join(tmp, `hn-${++n}.db`), { redact: (t) => t.replaceAll('sk-ant-SECRET', '«redacted»') });
+    const chatId = await send(s, null, '色を直す。枠線は残す。sk-ant-SECRET は書かない。');
+    const cursorId = s.labeo.list()[0]!.childTaskIds[0]!;
+    const long = 'R'.repeat(500);
+    s.finishTurn(cursorId, `${long}\n\n\`\`\`labeo-explain\n{"what":"Button colour updated","why":"Contrast","steps":["Edit CSS"],"watchOut":"Check dark mode"}\n\`\`\``, [
+      { kind: 'modified', path: 'src/Button.tsx' },
+      { kind: 'renamed', path: 'src/Old.tsx', to: 'src/Button2.tsx' },
+    ]);
+    await send(s, chatId, '影も付けて', A);
+    const claude = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { childTaskId: TaskId; reused: boolean };
+    expect(claude.reused).toBe(false);
+    const instruction = s.taskView.get(claude.childTaskId)!.task.instruction;
+    expect(instruction.startsWith('影も付けて\n\n---\nContext from the Labeo chat so far (for reference):\n')).toBe(true);
+    expect(instruction).toContain('This chat was worked on by another AI before you. Continue from this handoff note.');
+    expect(instruction).toContain('Goal\n色を直す。枠線は残す。');
+    expect(instruction).toContain('Cursor: Button colour updated');
+    expect(instruction).toContain('Cursor: Contrast');
+    expect(instruction).toContain('Check dark mode');
+    expect(instruction).toContain('- src/Button.tsx');
+    expect(instruction).toContain('- src/Button2.tsx');
+    expect(instruction).not.toContain('src/Old.tsx');
+    expect(instruction).toContain('Recent messages:');
+    expect(instruction).not.toContain('sk-ant-SECRET');
+    expect(instruction).toContain('«redacted»');
+    const recent = instruction.split('Recent messages:\n')[1] ?? '';
+    expect(recent).toContain('R'.repeat(399));
+    expect(recent).not.toContain('R'.repeat(400));
+  });
+
+  it('coming back to an AI that already has a session still gets the note, as a follow-up', async () => {
+    const s = setup(path.join(tmp, `hb-${++n}.db`));
+    const chatId = await send(s, null, '最初の依頼。', A);
+    const claudeId = s.labeo.list()[0]!.childTaskIds[0]!;
+    s.finishTurn(claudeId, 'Done.\n\n```labeo-explain\n{"what":"Started","why":null,"steps":[],"watchOut":null}\n```');
+    await send(s, chatId, '枠線も', B);
+    const cursorId = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { childTaskId: TaskId };
+    s.finishTurn(cursorId.childTaskId, 'Border.\n\n```labeo-explain\n{"what":"Border added","why":null,"steps":[],"watchOut":null}\n```');
+    await send(s, chatId, '影も', A);
+    const back = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { childTaskId: TaskId; reused: boolean };
+    expect(back).toMatchObject({ childTaskId: claudeId, reused: true });
+    const msg = (s.taskView.get(claudeId)!.task.state as { next: { message: string } }).next.message;
+    expect(msg).toContain('Continue from this handoff note.');
+    expect(msg).toContain('Cursor: Border added');
+    expect(msg).toContain('Recent messages:');
+  });
+
+  it('an automatic retry does not put the failed turn into the note', async () => {
+    const s = setup(path.join(tmp, `hf-${++n}.db`));
+    const chatId = await send(s, null, '色を直す。');
+    const first = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff') as { childTaskId: TaskId };
+    s.finishTurn(first.childTaskId, 'Done.\n\n```labeo-explain\n{"what":"Button colour updated","why":null,"steps":[],"watchOut":null}\n```');
+    await send(s, chatId, 'もう一つ直して');
+    const second = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { childTaskId: TaskId };
+    await s.failTurn(second.childTaskId, { kind: 'quota-exhausted' });
+    const retry = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { agentId: AgentId; childTaskId: TaskId };
+    expect(retry.agentId).toBe(A);
+    const instruction = s.taskView.get(retry.childTaskId)!.task.instruction;
+    expect(instruction.startsWith('もう一つ直して')).toBe(true);
+    expect(instruction).toContain('Cursor: Button colour updated');
+    expect(instruction).not.toContain('The last turn failed.');
+    expect(instruction).not.toContain('(no reply)');
   });
 
   it('a different agent gets its own child chat', async () => {
@@ -182,55 +264,44 @@ describe('Labeo chat', () => {
     const chatId = await send(s, null, 'fix the button');
     await send(s, chatId, '@claude explain the design');
     const hs = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff') as { agentId: AgentId; by: string; childTaskId: TaskId }[];
-    expect(hs.map((x) => [x.agentId, x.by])).toEqual([[B, 'model'], [A, 'mention']]);
+    expect(hs.map((x) => [x.agentId, x.by])).toEqual([[B, 'implementation-agent'], [A, 'mention']]);
     expect(new Set(hs.map((x) => x.childTaskId)).size).toBe(2);
     expect(s.labeo.list()[0]!.childTaskIds).toHaveLength(2);
   });
 
-  it('unclear → a choice card; picking an agent hands off, and nothing is remembered', async () => {
-    const s = setup(path.join(tmp, `d-${++n}.db`), { reply: '{"agent":"unclear","reason":"どちらとも"}' });
-    const chatId = await send(s, null, 'hmm');
-    const card = s.labeo.get(chatId)!.items.find((i) => i.kind === 'choice') as unknown as { id: string; resolved: unknown; options: AgentId[]; reason: string };
-    expect(card).toMatchObject({ resolved: null, options: [A, B], reason: 'どちらとも' });
+  it('a choice card left in an older chat still works: picking an agent hands off once', async () => {
+    const s = setup(path.join(tmp, `d-${++n}.db`));
+    const store = createLabeoChatStore(s.db);
+    store.put({ id: 'old', projectId: P, title: 'hmm', createdAt: at, updatedAt: at, entries: [
+      { kind: 'user', id: 'u1', at, text: 'hmm', attachmentNames: [] },
+      { kind: 'choice', id: 'c1', at, userEntryId: 'u1', reason: 'どちらとも', text: 'hmm', attachments: [], options: [A, B], resolved: null },
+    ] });
     expect(s.labeo.list()[0]!.needsYou).toBe(true);
-    expect(await s.labeo.choose(chatId, card.id, A)).toBe(true);
-    expect(await s.labeo.choose(chatId, card.id, B)).toBe(false); // answered once
-    const v = s.labeo.get(chatId)!;
-    expect(v.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: A, by: 'choice' });
-    // The next unclear message asks again (no remembered preference).
-    await send(s, chatId, 'hmm again');
-    expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'choice')).toHaveLength(2);
+    expect(await s.labeo.choose('old', 'c1', A)).toBe(true);
+    expect(await s.labeo.choose('old', 'c1', B)).toBe(false); // answered once
+    expect(s.labeo.get('old')!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: A, by: 'choice' });
   });
 
-  describe('unclear in Auto → the Implementation agent, no card', () => {
-    const unclear = '{"agent":"unclear","reason":"どちらとも"}';
-    it('goes to the saved Implementation agent and says so on the turn', async () => {
-      const s = setup(path.join(tmp, `ia-${++n}.db`), { reply: unclear, implementationAgent: A });
+  describe('Auto → the Implementation agent', () => {
+    it('goes to the saved agent', async () => {
+      const s = setup(path.join(tmp, `ia-${++n}.db`), { implementationAgent: A });
       const chatId = await send(s, null, 'hmm');
       const items = s.labeo.get(chatId)!.items;
       expect(items.some((i) => i.kind === 'choice')).toBe(false);
       expect(items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: A, by: 'implementation-agent' });
       expect(s.labeo.list()[0]!.needsYou).toBe(false);
     });
-    it('saved agent not connected → the connected one', async () => {
-      const s = setup(path.join(tmp, `ib-${++n}.db`), { reply: unclear, implementationAgent: A, usable: (id) => id === B });
-      const chatId = await send(s, null, 'hmm');
-      expect(s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: B, by: 'implementation-agent' });
-    });
-    it('setting empty, one agent connected → that agent', async () => {
-      const s = setup(path.join(tmp, `ic-${++n}.db`), { reply: unclear, implementationAgent: null, usable: (id) => id === A });
+    it('setting empty → the first agent', async () => {
+      const s = setup(path.join(tmp, `ic-${++n}.db`), { implementationAgent: null });
       const chatId = await send(s, null, 'hmm');
       expect(s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: A, by: 'implementation-agent' });
     });
-    it('setting empty and both connected → the card stays', async () => {
-      const s = setup(path.join(tmp, `id-${++n}.db`), { reply: unclear, implementationAgent: null });
+    it('no agent can run → a notice, no card', async () => {
+      const s = setup(path.join(tmp, `ie-${++n}.db`), { unavailable: async () => 'not-ready' });
       const chatId = await send(s, null, 'hmm');
-      expect(s.labeo.get(chatId)!.items.some((i) => i.kind === 'choice')).toBe(true);
-    });
-    it('no agent connected → the card stays', async () => {
-      const s = setup(path.join(tmp, `ie-${++n}.db`), { reply: unclear, implementationAgent: A, usable: () => false });
-      const chatId = await send(s, null, 'hmm');
-      expect(s.labeo.get(chatId)!.items.some((i) => i.kind === 'choice')).toBe(true);
+      const items = s.labeo.get(chatId)!.items;
+      expect(items.some((i) => i.kind === 'choice')).toBe(false);
+      expect(items.at(-1)).toMatchObject({ kind: 'notice', code: 'no-agent' });
     });
   });
 
@@ -257,7 +328,7 @@ describe('Labeo chat', () => {
     });
 
     it("the user's reply goes to the waiting thread and resumes it with the original question as context", async () => {
-      const s = setup(path.join(tmp, `q2-${++n}.db`), { reply: '{"agent":"unclear","reason":"x"}' }); // routing would ask; a reply must not
+      const s = setup(path.join(tmp, `q2-${++n}.db`));
       const chatId = await send(s, null, '@cursor 自動化したい');
       const childId = s.labeo.list()[0]!.childTaskIds[0]!;
       s.finishTurn(childId, Q);
@@ -278,23 +349,21 @@ describe('Labeo chat', () => {
       const chatId = await send(s, null, '自動化したい');
       const childId = s.labeo.list()[0]!.childTaskIds[0]!;
       s.finishTurn(childId, Q);
-      const routed = s.prompts.length;
       await send(s, chatId, 'その前に、料金はかかりますか？');
-      expect(s.prompts.length).toBe(routed + 1); // Auto still routes the turn; routing picked the waiting agent
       expect(handoffs(s, chatId).at(-1)).toMatchObject({ childTaskId: childId, by: 'reply' });
       const msg = nextMessage(s, childId);
       expect(msg).toContain('その前に、料金はかかりますか？');
       expect(msg).toContain('If it is a different question or request, handle that first');
     });
 
-    it('in Auto, a waiting question does not capture the chat: a turn routed to the other agent goes there', async () => {
-      const s = setup(path.join(tmp, `q6-${++n}.db`), { reply: `{"agent":"${A}","reason":"explain"}` });
-      const chatId = await send(s, null, '@cursor ボタンを直して');
+    it('a different pick in the composer goes to that agent instead of the waiting thread', async () => {
+      const s = setup(path.join(tmp, `q6-${++n}.db`));
+      const chatId = await send(s, null, 'ボタンを直して');
       const childId = s.labeo.list()[0]!.childTaskIds[0]!;
       s.finishTurn(childId, '直しました。テストも追加しますか？');
-      await send(s, chatId, '変更点を説明して');
+      await send(s, chatId, '変更点を説明して', A);
       const last = handoffs(s, chatId).at(-1)!;
-      expect(last).toMatchObject({ agentId: A, by: 'model' });
+      expect(last).toMatchObject({ agentId: A, by: 'chip' });
       expect(last.childTaskId).not.toBe(childId);
     });
 
@@ -326,14 +395,14 @@ describe('Labeo chat', () => {
     const s = setup(path.join(tmp, `fb-${++n}.db`), { unavailable: async (id: AgentId) => (id === B ? 'not-ready' : null) });
     const chatId = await send(s, null, 'ボタンの色を直して');
     const h = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff');
-    expect(h).toMatchObject({ agentId: A, by: 'model', fallback: { from: B, reason: 'not-ready' } });
+    expect(h).toMatchObject({ agentId: A, by: 'implementation-agent', fallback: { from: B, reason: 'not-ready' } });
   });
 
   it('a stale "not usable" no longer drops the agent from Auto when the fresh check says it can run', async () => {
     const s = setup(path.join(tmp, `st-${++n}.db`), { usable: (id: AgentId) => id !== B, unavailable: async () => null });
     const chatId = await send(s, null, 'ボタンの色を直して');
     const h = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff');
-    expect(h).toMatchObject({ agentId: B, by: 'model' });
+    expect(h).toMatchObject({ agentId: B, by: 'implementation-agent' });
     expect(h).not.toHaveProperty('fallback');
   });
 
@@ -343,13 +412,13 @@ describe('Labeo chat', () => {
 
     it('Auto: a run that hits the usage limit shows it on that turn and the turn goes to the other agent with the fallback note', async () => {
       const s = setup(path.join(tmp, `ul-${++n}.db`));
-      const chatId = await send(s, null, 'ボタンの色を直して'); // the model picks B
+      const chatId = await send(s, null, 'ボタンの色を直して'); // Auto's agent is B
       const first = handoffs(s, chatId)[0]!;
-      expect(first).toMatchObject({ agentId: B, by: 'model' });
+      expect(first).toMatchObject({ agentId: B, by: 'implementation-agent' });
       await s.failTurn(first.childTaskId, { kind: 'quota-exhausted' });
       const [failed, retry] = handoffs(s, chatId);
       expect(failed).toMatchObject({ agentId: B, status: 'failed', blocked: 'usage-limit' });
-      expect(retry).toMatchObject({ agentId: A, by: 'model', userEntryId: first.userEntryId, fallback: { from: B, reason: 'usage-limit' } });
+      expect(retry).toMatchObject({ agentId: A, by: 'implementation-agent', userEntryId: first.userEntryId, fallback: { from: B, reason: 'usage-limit' } });
       // The next Auto turn that picks B goes straight to A, with the same note.
       await send(s, chatId, 'もう一つ直して');
       expect(handoffs(s, chatId).at(-1)).toMatchObject({ agentId: A, fallback: { from: B, reason: 'usage-limit' } });
@@ -417,28 +486,44 @@ describe('Labeo chat', () => {
     });
   });
 
-  it('roles: defaults are editable, saved, and reset', () => {
-    const s = setup(path.join(tmp, `f-${++n}.db`));
-    expect(s.labeo.roles().find((r) => r.agentId === B)).toMatchObject({ role: 'Cursor default role', custom: false });
-    expect(s.labeo.setRole(B, 'テストを書く')).toBe(true);
-    expect(s.labeo.roles().find((r) => r.agentId === B)).toMatchObject({ role: 'テストを書く', defaultRole: 'Cursor default role', custom: true });
-    s.labeo.setRole(B, null);
-    expect(s.labeo.roles().find((r) => r.agentId === B)).toMatchObject({ role: 'Cursor default role', custom: false });
-    expect(s.labeo.setRole('nobody' as AgentId, 'x')).toBe(false);
+  it('records how fast each reply came, from send to the first streamed chunk and to the end of the run', async () => {
+    const s = setup(path.join(tmp, `tm-${++n}.db`));
+    const chatId = await send(s, null, 'ボタンの色を直して');
+    const child = s.labeo.list()[0]!.childTaskIds[0]!;
+    const sent = Date.parse(s.labeo.get(chatId)!.items.find((i) => i.kind === 'user')!.at);
+    s.finishTurn(child, 'Done.');
+    const runId = s.uow.transaction((tx) => tx.tasks.get(child)!.runIds.at(-1)!);
+    const ended = new Date(sent + 2100).toISOString() as IsoTimestamp;
+    await s.labeo.runEnded(child, runId, { status: 'succeeded', since: ended, result: { kind: 'no-changes' }, sessionRef: null, usage: null } as never);
+    const h = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff') as { timing?: { firstTokenMs: number | null; totalMs: number } };
+    expect(h.timing?.totalMs).toBe(2100);
+    expect(h.timing?.firstTokenMs).toBeGreaterThan(0);
+    expect(h.timing!.firstTokenMs!).toBeLessThanOrEqual(10_000);
+    // Stored on the chat: still there after a reload from the database.
+    expect(createLabeoChatStore(s.db).get(chatId)!.entries.find((e) => e.kind === 'handoff')).toHaveProperty('timing.totalMs', 2100);
   });
 
-  it('the Labeo chat, its child links and the roles survive a restart', async () => {
+  it('a reply that never streamed text records the total only', async () => {
+    const s = setup(path.join(tmp, `tn-${++n}.db`));
+    const chatId = await send(s, null, 'ボタンの色を直して');
+    const child = s.labeo.list()[0]!.childTaskIds[0]!;
+    const { runId, state } = await s.failTurn(child, { kind: 'agent-crashed', exitCode: 1 });
+    await s.labeo.runEnded(child, runId, state);
+    const h = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff') as { timing?: { firstTokenMs: number | null; totalMs: number } };
+    expect(h.timing).toMatchObject({ firstTokenMs: null });
+    expect(h.timing!.totalMs).toBeGreaterThan(0);
+  });
+
+  it('the Labeo chat and its child links survive a restart', async () => {
     const file = path.join(tmp, `g-${++n}.db`);
     const s1 = setup(file);
     const chatId = await send(s1, null, 'ボタンの色を直して');
-    s1.labeo.setRole(A, '調べもの担当');
     const before = s1.labeo.get(chatId);
     s1.db.close();
 
     const s2 = setup(file);
     expect(s2.labeo.get(chatId)).toEqual(before);
     expect(s2.labeo.list()[0]).toMatchObject({ id: chatId, childTaskIds: before!.items.filter((i) => i.kind === 'handoff').map((i) => (i as { childTaskId: TaskId }).childTaskId) });
-    expect(s2.labeo.roles().find((r) => r.agentId === A)?.role).toBe('調べもの担当');
     s2.db.close();
   });
 });

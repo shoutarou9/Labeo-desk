@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk';
 import type { AdapterHost } from '../core/types/adapter';
-import { claudeModelOptions, listClaudeModels } from './claude-code/models';
+import { claudeModelListDegraded, claudeModelOptions, claudeShownModel, listClaudeModels } from './claude-code/models';
 import { cursorModelOptions } from './cursor-cli/models';
 
 const SDK_ROWS: ModelInfo[] = [
@@ -50,6 +50,48 @@ describe('Claude Code models (Agent SDK supportedModels)', () => {
     expect(seen.spawned?.secretEnv).toEqual([{ envVar: 'ANTHROPIC_API_KEY', secret: 'ref:anthropic' }]);
     expect(Object.keys(seen.spawned?.env ?? {})).not.toContain('ANTHROPIC_API_KEY');
     expect(seen.killed).toBe(true);
+  });
+
+  it('puts the catalog name from the description on the row (the CLI label is only the family)', () => {
+    const live: ModelInfo[] = [
+      { value: 'default', displayName: 'Default (recommended)', description: 'Use the default model (currently Opus 5.5) · $4/$20 per Mtok', resolvedModel: 'claude-opus-5-5' },
+      { value: 'opus', displayName: 'Opus', description: 'Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok', resolvedModel: 'claude-opus-5-5' },
+      { value: 'sonnet', displayName: 'Sonnet', description: 'Sonnet 5.5 · Efficient for routine tasks · $2/$10 per Mtok', resolvedModel: 'claude-sonnet-5-5' },
+      { value: 'haiku', displayName: 'Haiku', description: 'Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok', resolvedModel: 'claude-haiku-5-5' },
+      { value: 'claude-fable-5-2[1m]', displayName: 'Fable', description: 'Fable 5.2 · Most capable for your hardest tasks', resolvedModel: 'claude-fable-5-2' },
+    ];
+    expect(claudeShownModel('Opus', live[1]!.description, live[1]!.resolvedModel)).toEqual({ label: 'Opus 5.5', description: 'Best for everyday, complex tasks' });
+    const m = claudeModelOptions(live);
+    expect(m.map((x) => [x.id, x.label, x.description])).toEqual([
+      [null, 'Default', 'Opus 5.5'],
+      ['opus', 'Opus 5.5', 'Best for everyday, complex tasks'],
+      ['sonnet', 'Sonnet 5.5', 'Efficient for routine tasks'],
+      ['haiku', 'Haiku 5.5', 'Fastest for quick answers'],
+      ['claude-fable-5-2[1m]', 'Fable 5.2', 'Most capable for your hardest tasks'],
+    ]);
+    expect(claudeModelListDegraded([
+      { value: 'default', displayName: 'Default', description: 'Opus 4.6 · Most capable' },
+      { value: 'opus', displayName: 'Opus', description: 'Claude Opus 4.6' },
+    ])).toBe(false);
+  });
+
+  it('a version-less alias list is not a live menu (offline stub); a list with descriptions is', async () => {
+    const bare: ModelInfo[] = [
+      { value: 'default', displayName: 'Default', description: '' },
+      { value: 'opus', displayName: 'Opus', description: '' },
+      { value: 'sonnet', displayName: 'Sonnet', description: '' },
+      { value: 'haiku', displayName: 'Haiku', description: '' },
+    ];
+    expect(claudeModelListDegraded(bare)).toBe(true);
+    const host = { resolveExecutable: async () => 'C:\\claude.exe', spawn: () => { throw new Error('unused'); }, log: () => {} } as unknown as AdapterHost;
+    const ctx = { auth: { mode: 'subscription-login' as const }, secretEnv: [] };
+    await expect(listClaudeModels(host, ctx, (() => ({ supportedModels: async () => bare })) as never)).rejects.toThrow(/version/i);
+    const detailed: ModelInfo[] = [
+      { value: 'default', displayName: 'Default', description: 'Opus 4.6 · Most capable' },
+      { value: 'opus', displayName: 'Opus', description: 'Claude Opus 4.6' },
+    ];
+    const list = await listClaudeModels(host, ctx, (() => ({ supportedModels: async () => detailed })) as never);
+    expect(list.map((x) => [x.label, x.description])).toEqual([['Default', 'Opus 4.6'], ['Claude Opus 4.6', undefined]]);
   });
 
   it('a failing SDK call rejects (the caller falls back to the built-in list)', async () => {

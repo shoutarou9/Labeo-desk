@@ -28,6 +28,8 @@ export type LabeoMcpToolName =
   | 'labeo_get_skill'
   | 'labeo_report_progress'
   | 'labeo_request_decision'
+  | 'labeo_skill_history'
+  | 'labeo_restore_skill'
   | 'labeo_create_subtask'
   | 'labeo_delegate_subtask'
   | 'labeo_get_subtask_status';
@@ -74,6 +76,19 @@ export type LabeoMcpCall =
       readonly input: { readonly name: string };
     }
   | {
+      /**
+       * Changelog text and history file names for one skill, read from disk at call time (not the run's rule snapshot).
+       * History file contents are not returned.
+       */
+      readonly tool: 'labeo_skill_history';
+      readonly input: { readonly name: string };
+    }
+  | {
+      /** Puts one history snapshot back as the skill's current text. Writes the vault on disk, not the run snapshot. */
+      readonly tool: 'labeo_restore_skill';
+      readonly input: { readonly name: string; readonly version: string };
+    }
+  | {
       /** Live progress line for the board and the task view. Not persisted to the outbox; kept in the transcript. */
       readonly tool: 'labeo_report_progress';
       readonly input: {
@@ -118,6 +133,8 @@ export interface SubtaskInput {
 export type LabeoMcpResult =
   | { readonly tool: 'labeo_get_rules'; readonly bundleHash: ResolvedRuleBundle['hash']; readonly rules: readonly Rule[] }
   | { readonly tool: 'labeo_get_skill'; readonly name: string; readonly body: string; readonly files: readonly SkillFile[] }
+  | { readonly tool: 'labeo_skill_history'; readonly name: string; readonly changelog: string; readonly versions: readonly { readonly name: string; readonly at: string }[] }
+  | { readonly tool: 'labeo_restore_skill'; readonly name: string; readonly version: string }
   | { readonly tool: 'labeo_report_progress'; readonly accepted: boolean } // false when rate-limited (coalesced)
   | {
       readonly tool: 'labeo_request_decision';

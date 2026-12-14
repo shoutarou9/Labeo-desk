@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import type { AgentAccountInfo } from '../../../core/types/account';
-import type { AgentRoleView } from '../../../core/types/labeo-chat';
 import type { AgentView } from '../../../core/types/task-view';
 import type { VendorSignInState } from '../../../core/types/signin';
 import { t, type CopyKey } from '../../../shared/copy/catalogue';
@@ -11,7 +10,6 @@ import { call } from '../../api';
 import { Button } from '../../design-system/Button';
 import { AgentMark, LucideIcon } from '../../design-system/icons';
 import { Menu, type MenuItem } from '../../design-system/Menu';
-import { roleText, useLocale } from '../labeo/hooks';
 
 export type Connection = 'connected' | 'not-connected' | 'attention';
 
@@ -46,7 +44,7 @@ function signInLine(a: AgentView, signIn: VendorSignInState, account: AgentAccou
   if (s === 'failed') return `${t('signIn.failed')} ${t(`signInFailure.${signIn.reason}` as CopyKey)}`;
   if (s === 'waiting-for-browser' || s === 'verifying' || s === 'expired') return t(`signIn.${s}` as CopyKey);
   if (conn !== 'connected') {
-    if (a.auth.offersAccountSession && account?.kind === 'signed-out') return t('settings.cliLoginCommand', { command: a.auth.subscriptionLoginCommand ?? 'claude auth login' });
+    if (a.auth.offersAccountSession && account?.kind === 'signed-out') return t('settings.cliLoginButton');
     return t('settings.notSignedIn');
   }
   const method = a.auth.mode === 'subscription-login' ? t('settings.methodCli')
@@ -55,44 +53,9 @@ function signInLine(a: AgentView, signIn: VendorSignInState, account: AgentAccou
   return plan ? `${method} · ${plan}` : method;
 }
 
-function RoleRow({ role, onSaved }: { role: AgentRoleView; onSaved: () => void }) {
-  const locale = useLocale();
-  const shown = roleText(role, locale);
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(shown);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (!editing) setText(shown); }, [shown, editing]);
-  const save = async (next: string | null) => {
-    setBusy(true);
-    const ok = await call('labeo:set-role', { agentId: role.agentId, role: next }).catch(() => false);
-    setBusy(false);
-    if (ok) { setEditing(false); onSaved(); }
-  };
-  const id = `role-${role.agentId}`;
-  return (
-    <div className="agent-card-row agent-card-role" data-testid={`agent-role-${role.agentId}`}>
-      <div className="agent-card-row-text">
-        <label className="agent-card-row-title" htmlFor={editing ? id : undefined}>{t('settings.roleRow')}</label>
-        {editing ? (
-          <>
-            <textarea id={id} rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} data-testid="agent-role-text" />
-            <div className="row agent-card-role-actions">
-              <Button variant="secondary" size="sm" disabled={busy} onClick={() => { if (text.trim() === shown.trim()) setEditing(false); else void save(text.trim() ? text : null); }} data-testid="agent-role-save">{t('common.save')}</Button>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEditing(false); setText(shown); }} data-testid="agent-role-cancel">{t('common.cancel')}</Button>
-              <span className="grow" />
-              {role.custom ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => void save(null)} data-testid="agent-role-reset">{t('labeo.roleReset')}</Button> : null}
-            </div>
-          </>
-        ) : <p className="agent-card-row-desc agent-card-oneline" title={shown} data-testid="agent-role-display">{shown}</p>}
-      </div>
-      {editing ? null : <Button variant="ghost" size="sm" onClick={() => setEditing(true)} data-testid="agent-role-edit">{t('settings.edit')}</Button>}
-    </div>
-  );
-}
-
-export function AgentCard({ a, signIn, account, role, onChange, onAccountRefresh, onRolesChanged, onViewUsage }: {
-  a: AgentView; signIn: VendorSignInState; account: AgentAccountInfo | null | undefined; role: AgentRoleView | undefined;
-  onChange: () => void; onAccountRefresh: (agentId: string) => void; onRolesChanged: () => void; onViewUsage: () => void;
+export function AgentCard({ a, signIn, account, onChange, onAccountRefresh, onViewUsage }: {
+  a: AgentView; signIn: VendorSignInState; account: AgentAccountInfo | null | undefined;
+  onChange: () => void; onAccountRefresh: (agentId: string) => void; onViewUsage: () => void;
 }) {
   const [key, setKey] = useState('');
   const [editingKey, setEditingKey] = useState(false);
@@ -131,12 +94,26 @@ export function AgentCard({ a, signIn, account, role, onChange, onAccountRefresh
         ? () => act(() => call('agents:sign-out', { agentId: a.id }), true)
         : a.auth.hasPastedKey ? () => act(() => call('agents:remove-key', { agentId: a.id })) : null;
     if (signOut) primary = <Button variant="secondary" size="sm" disabled={busy} onClick={() => void signOut()} data-testid="sign-out">{t('settings.signOut')}</Button>;
+  } else if (a.auth.offersAccountSession && account?.kind === 'signed-out' && !availabilityProblem(a)) {
+    primary = (
+      <Button variant="secondary" size="sm" disabled={busy} data-testid="sign-in" onClick={() => void (async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          const ok = await call('agents:account-sign-in', { agentId: a.id });
+          if (!ok) setError(t('settings.cliLoginFailed'));
+        } catch { setError(t('settings.cliLoginFailed')); } finally {
+          setBusy(false);
+          onChange();
+          onAccountRefresh(a.id);
+        }
+      })()}>{t('settings.signInShort')}</Button>
+    );
   } else if (a.auth.offersSignIn && !availabilityProblem(a)) {
     primary = <Button variant="secondary" size="sm" disabled={busy} onClick={() => void act(() => call('agents:sign-in', { agentId: a.id }), true)} data-testid="sign-in">{t('settings.signInShort')}</Button>;
   } else if (usingKey && !availabilityProblem(a)) {
     primary = <Button variant="secondary" size="sm" disabled={busy} onClick={() => setEditingKey(true)} data-testid="sign-in">{t('settings.signInShort')}</Button>;
   }
-  // Claude Code signed out: no button; Labeo never starts a Claude.ai login itself (the line says which command to run).
 
   const items: MenuItem[] = [];
   items.push({
@@ -152,7 +129,6 @@ export function AgentCard({ a, signIn, account, role, onChange, onAccountRefresh
     <section className="agent-card" data-testid={`agent-${a.id}`} aria-label={a.displayName}>
       <header className="agent-card-head">
         <span className="agent-card-name"><AgentMark mark={a.mark} size={16} />{a.displayName}</span>
-        {role && role.mentions.length > 0 ? <span className="agent-card-chip" data-testid={`agent-mention-${a.id}`}>{role.mentions.map((m) => `@${m}`).join(' ')}</span> : null}
         {version ? <span className="agent-card-version">v{version}</span> : null}
         <span className="grow" />
         <span className={`agent-card-status is-${conn}`} data-testid={`agent-status-${a.id}`} data-status={conn} title={availabilityProblem(a) ?? undefined}>
@@ -165,7 +141,7 @@ export function AgentCard({ a, signIn, account, role, onChange, onAccountRefresh
       <div className="agent-card-row" data-testid={`signin-${a.id}`} data-state={a.auth.offersSignIn ? s : account?.kind ?? 'unknown'}>
         <div className="agent-card-row-text">
           <span className="agent-card-row-title">{t('settings.signInRow')}</span>
-          <p className="agent-card-row-desc" data-testid={`signin-line-${a.id}`}>{signInLine(a, signIn, account, conn)}</p>
+          <p className="agent-card-row-desc" data-testid={`signin-line-${a.id}`}>{busy && a.auth.offersAccountSession && account?.kind === 'signed-out' ? t('settings.cliLoginWaiting') : signInLine(a, signIn, account, conn)}</p>
         </div>
         {primary ? <div className="row">{primary}</div> : null}
       </div>
@@ -188,7 +164,6 @@ export function AgentCard({ a, signIn, account, role, onChange, onAccountRefresh
           <LucideIcon name="triangleAlert" size={14} /><span>{error}</span>
         </p>
       ) : null}
-      {role ? <RoleRow role={role} onSaved={onRolesChanged} /> : null}
     </section>
   );
 }

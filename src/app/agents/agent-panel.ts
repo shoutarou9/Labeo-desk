@@ -16,6 +16,7 @@ export class AgentPanel {
   /** Session-only CLI account snapshots. Cleared only by process exit; never persisted. */
   private readonly accounts = new Map<AgentId, AgentAccountInfo>();
   private readonly accountInflight = new Map<AgentId, Promise<AgentAccountInfo>>();
+  private readonly accountSignInFlight = new Map<AgentId, Promise<boolean>>();
 
   constructor(private readonly d: {
     readonly adapters: () => readonly AgentAdapter[];
@@ -58,7 +59,32 @@ export class AgentPanel {
     }));
   }
 
-  /** Runs the adapter's official CLI sign-out, then refreshes that agent's account snapshot. No sign-in (docs/07). */
+  /**
+   * Opens the adapter's official CLI login (a console the user finishes), then refreshes the account snapshot.
+   * A second click while that window is open waits on the same login.
+   */
+  accountSignIn(id: AgentId): Promise<boolean> {
+    const existing = this.accountSignInFlight.get(id);
+    if (existing) return existing;
+    const p = this.runAccountSignIn(id).finally(() => this.accountSignInFlight.delete(id));
+    this.accountSignInFlight.set(id, p);
+    return p;
+  }
+
+  private async runAccountSignIn(id: AgentId): Promise<boolean> {
+    const a = this.d.adapters().find((x) => x.id === id);
+    if (!a?.accountSession?.signIn) return false;
+    const host = await this.d.host();
+    let ok = false;
+    try {
+      ok = await a.accountSession.signIn(host);
+    } finally {
+      await this.refreshAccounts(id);
+    }
+    return ok;
+  }
+
+  /** Runs the adapter's official CLI sign-out, then refreshes that agent's account snapshot. */
   async accountSignOut(id: AgentId): Promise<boolean> {
     const a = this.d.adapters().find((x) => x.id === id);
     if (!a?.accountSession) return false;

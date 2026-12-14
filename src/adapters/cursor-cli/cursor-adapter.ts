@@ -25,25 +25,19 @@ export interface CursorAdapterOptions {
   readonly mintedKeyTtlMs?: number;
 }
 
-/** Tells the agent where things are (it sees virtual paths) and what it can't do. Shown in the run's transcript too. */
-export function promptPrefix(mounts: readonly { mountName: string; mode: string }[], rulesPrefix: string): string {
-  const lines = ['Your workspace is /workspace (this task\'s folder).'];
-  if (mounts.length > 0) lines.push(`Extra folders you can use: ${mounts.map((m) => `/extra/${m.mountName} (${m.mode})`).join(', ')}.`);
-  lines.push('Nothing else on this computer is reachable. You cannot run shell commands in this task.');
-  if (rulesPrefix) lines.push(rulesPrefix);
-  return `${lines.join('\n')}\n\n`;
+/** Rules pointer for the prompt (the agent works in the real project folder with Cursor's own tools). */
+export function promptPrefix(rulesPrefix: string): string {
+  return rulesPrefix ? `${rulesPrefix}\n\n` : '';
 }
 
 /**
  * Attachments for Cursor: `@cursor/sdk` 1.4 takes images natively (`SDKUserMessage.images`), so images go with the
- * prompt. Text files and PDFs are not accepted as message content, so the run's attachments folder is mounted
- * read-only at `/extra/attachments` and their paths are listed in the prompt for the agent to read. A PDF's raw bytes
- * are unreadable to the agent, so it is pointed at the `.pdf.txt` extracted when the PDF was attached, and scanned
- * pages rendered to PNG go along as images.
+ * prompt. Text files and PDFs are not accepted as message content, so their paths on disk are listed in the prompt
+ * for the agent to read with its own tools. A PDF's raw bytes are unreadable to the agent, so it is pointed at the
+ * `.pdf.txt` extracted when the PDF was attached, and scanned pages rendered to PNG go along as images.
  */
 export function cursorAttachments(list: readonly RunAttachment[]): {
   readonly images: { path: string; mime: string }[];
-  readonly mount: { mountName: string; path: string; mode: 'read-only' } | null;
   readonly note: string;
 } {
   const images = list.filter((a) => a.kind === 'image').map((a) => ({ path: a.absPath, mime: a.mime }));
@@ -51,33 +45,25 @@ export function cursorAttachments(list: readonly RunAttachment[]): {
   const files = list.filter((a) => a.kind !== 'image');
   const lines: string[] = [];
   for (const a of files) {
-    const at = `/extra/attachments/${path.basename(a.absPath)}`;
-    if (a.kind !== 'pdf') { lines.push(`- ${at} (${a.name})`); continue; }
-    if (!a.pdf?.ok) { lines.push(`- ${at} (${a.name}) — a PDF whose text could not be extracted.`); continue; }
-    lines.push(`- /extra/attachments/${path.basename(a.pdf.textPath)} (${a.name}) — This is the extracted text of the attached PDF. Read this file instead of the .pdf.`);
+    if (a.kind !== 'pdf') { lines.push(`- ${a.absPath} (${a.name})`); continue; }
+    if (!a.pdf?.ok) { lines.push(`- ${a.absPath} (${a.name}) — a PDF whose text could not be extracted.`); continue; }
+    lines.push(`- ${a.pdf.textPath} (${a.name}) — This is the extracted text of the attached PDF. Read this file instead of the .pdf.`);
     for (const im of a.pdf.pageImages) images.push({ path: im.absPath, mime: 'image/png' });
     if (a.pdf.pageImages.length > 0) lines.push(`  Scanned pages ${a.pdf.pageImages.map((p) => p.page).join(', ')} have no text; they are attached to this message as images, in that order.`);
     if (a.pdf.skippedPages.length > 0) lines.push(`  Pages ${a.pdf.skippedPages.join(', ')} are scanned and were skipped (not included as text or images). Tell the user if you need them.`);
   }
   const imageNote = userImages > 0 ? `The user attached ${userImages === 1 ? 'an image' : `${userImages} images`} to this message.\n\n` : '';
-  if (files.length === 0) return { images, mount: null, note: imageNote };
-  const dir = path.dirname(files[0]!.absPath);
-  return {
-    images,
-    mount: { mountName: 'attachments', path: dir, mode: 'read-only' as const },
-    note: `${imageNote}The user attached these files to this message. Read them before you answer:\n${lines.join('\n')}\n\n`,
-  };
+  if (files.length === 0) return { images, note: imageNote };
+  return { images, note: `${imageNote}The user attached these files to this message. Read them before you answer:\n${lines.join('\n')}\n\n` };
 }
 
-/** Virtual path → Windows path (grants) or task-folder-relative path (`touched`). */
-function mapPath(p: string, workdir: string, mounts: readonly { mountName: string; path: string }[]): { label: string; touched: string | null } {
-  const v = path.posix.normalize(`/${p.replace(/\\/g, '/')}`);
-  if (v === '/workspace' || v.startsWith('/workspace/')) { const rel = v.slice('/workspace/'.length); return { label: rel || '.', touched: rel || null }; }
-  for (const m of mounts) {
-    const pre = `/extra/${m.mountName}`;
-    if (v === pre || v.startsWith(`${pre}/`)) return { label: path.win32.join(m.path, ...v.slice(pre.length).split('/').filter(Boolean)), touched: null };
-  }
-  return { label: p, touched: null };
+/** A tool path (absolute, or relative to the project) → its label and, inside the project, the project-relative path. */
+function mapPath(p: string, workdir: string): { label: string; touched: string | null } {
+  const abs = path.win32.resolve(workdir, p);
+  const rel = path.win32.relative(workdir, abs);
+  if (rel === '' || rel.startsWith('..') || path.win32.isAbsolute(rel)) return { label: rel === '' ? '.' : p, touched: null };
+  const posix = rel.replace(/\\/g, '/');
+  return { label: posix, touched: posix };
 }
 const WRITE_TOOLS = new Set(['edit', 'write', 'delete', 'applyAgentDiff', 'edit_file', 'write_file']);
 function activityLabel(name: string, shown: string): string {
@@ -120,9 +106,7 @@ export function createCursorAdapter(opts: CursorAdapterOptions): AgentAdapter {
     id: CURSOR_AGENT_ID,
     displayName: 'Cursor',
     mark: 'cursor',
-    // Labeo chat: editable default role (Settings → Agents) and the @mention that picks this agent.
-    defaultRole: 'Write code, fix UI, run tests',
-    defaultRoleKey: 'agentRole.writeCode',
+    // Labeo chat: the @mention that picks this agent.
     mentions: ['cursor'],
     // Fallback only: the real list comes from `Cursor.models.list()` at runtime (`listModels`). Default lets the worker
     // pick the best available (composer-2 → composer-1 → auto).
@@ -151,34 +135,28 @@ export function createCursorAdapter(opts: CursorAdapterOptions): AgentAdapter {
     async start(spec: RunSpec, host: AdapterHost): Promise<Result<AgentSession, AdapterError>> {
       const caps = CURSOR_CAPABILITIES;
       if (spec.mode.kind === 'resume' && !spec.mode.sessionRef) return { ok: false, error: { kind: 'unsupported', operation: 'resume' } };
-      // No Labeo folder grants any more: the agent sees only the project folder.
-      const mounts: { mountName: string; path: string; mode: 'read-only' | 'read-write' }[] = [];
       const rules = cursorRuleOptionsOf(spec.rules);
       const text = spec.mode.kind === 'fresh' ? spec.mode.instruction : spec.mode.message;
       const att = cursorAttachments(spec.attachments ?? []);
-      if (att.mount) mounts.push(att.mount);
       const config: RunConfig = {
-        t: 'run', workdir: spec.workdir, mounts, prompt: promptPrefix(mounts, rules.promptPrefix) + att.note + text,
+        t: 'run', workdir: spec.workdir, prompt: promptPrefix(rules.promptPrefix) + att.note + text,
         ...(att.images.length > 0 ? { images: att.images } : {}),
         resumeAgentId: spec.mode.kind === 'resume' ? spec.mode.sessionRef : null, model: spec.model, effort: spec.effort ?? null,
-        disallow: [],
         labeoMcp: spec.labeoMcp ? { serverName: spec.labeoMcp.serverName, command: spec.labeoMcp.command, args: spec.labeoMcp.args, envNames: Object.keys(spec.labeoMcp.env) } : null,
-        readOnly: false,
-        checkpointDir: spec.checkpointDir ?? null,
       };
       const secretEnv = spec.secretEnv.filter((s) => s.envVar === CURSOR_API_KEY);
       let proc: SupervisedProcess;
       try {
         proc = host.spawnNodeWorker({
           module: opts.workerModule as AbsolutePath,
-          args: ['--mode', 'run', '--shell', 'off', ...(spec.labeoMcp ? ['--mcp', spec.labeoMcp.command] : [])],
+          args: ['--mode', 'run', ...(spec.labeoMcp ? ['--mcp', spec.labeoMcp.command] : [])],
           cwd: spec.workdir, env: { ...(spec.labeoMcp?.env ?? {}), ...testEnv }, secretEnv, scrubLine: scrubWorkerLine,
         });
         await proc.write(`${JSON.stringify(config)}\n`);
       } catch (e) {
         return { ok: false, error: { kind: 'spawn-failed', message: e instanceof Error ? e.message : String(e) } };
       }
-      host.log('adapter', `cursor worker started (pid ${proc.pid}, ${mounts.length} grants, shell off, ${spec.mode.kind})`);
+      host.log('adapter', `cursor worker started (pid ${proc.pid}, ${spec.mode.kind})`);
 
       let finished = false;
       let cancelRequested = false;
@@ -214,7 +192,7 @@ export function createCursorAdapter(opts: CursorAdapterOptions): AgentAdapter {
               textOpen = false;
               produced = true;
               if (l.name.toLowerCase() === 'mcp') break; // Labeo MCP calls show up through Labeo MCP itself
-              const mapped = l.paths.map((p) => mapPath(p, spec.workdir, mounts));
+              const mapped = l.paths.map((p) => mapPath(p, spec.workdir));
               const isWrite = WRITE_TOOLS.has(l.name) || /edit|write|delete/i.test(l.name);
               const t = l.status === 'completed' && isWrite ? mapped.map((m) => m.touched).filter((x): x is string => x !== null) : [];
               for (const p of t) touched.add(p);

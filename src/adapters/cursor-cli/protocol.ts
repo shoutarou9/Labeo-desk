@@ -5,23 +5,16 @@
  */
 export interface RunConfig {
   readonly t: 'run';
-  /** Real path of the task folder, mounted at `/workspace`. */
+  /** Real path of the project folder: the agent's working folder (Cursor's own filesystem and shell). */
   readonly workdir: string;
-  readonly mounts: readonly { readonly mountName: string; readonly path: string; readonly mode: 'read-only' | 'read-write' }[];
   readonly prompt: string;
   /** Continue this Cursor agent (`Agent.resume`). */
   readonly resumeAgentId: string | null;
   readonly model: string | null;
   /** Reasoning effort as `<parameterId>=<value>` (from `cursorModelOptions`); sent as `model.params`. Null = the model's default. */
   readonly effort?: string | null | undefined;
-  /** Agent tools removed besides the shell (e.g. `webFetch`, `webSearch` when network is denied). */
-  readonly disallow: readonly string[];
   /** Labeo MCP: command and args only; the pipe name and token are read from the worker's own environment. */
   readonly labeoMcp: { readonly serverName: string; readonly command: string; readonly args: readonly string[]; readonly envNames: readonly string[] } | null;
-  /** Read-only files: the mounts become read-only (`fileWrites: 'none'`). */
-  readonly readOnly: boolean;
-  /** Labeo turn checkpoint dir: originals saved here before the first write (workspace mount only). */
-  readonly checkpointDir: string | null;
   /** Attached images, sent natively with the prompt (`agent.send({ text, images })`). Read by the worker from disk. */
   readonly images?: readonly { readonly path: string; readonly mime: string }[];
 }

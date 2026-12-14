@@ -11,12 +11,12 @@ const READY = { status: 'ready', version: '2.1.0', executable: 'C:\\bin\\claude.
 const MODELS: ModelOption[] = [{ id: null, label: 'Default' }, { id: 'claude-haiku-5-5', label: 'Haiku' }, { id: 'claude-sonnet-5-5', label: 'Sonnet' }, { id: 'claude-opus-5-5', label: 'Opus' }];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function setup(o: { probeMs?: number; askMs?: number; ask?: () => Promise<string>; listModels?: () => Promise<readonly ModelOption[]> } = {}) {
+function setup(o: { probeMs?: number; askMs?: number; ask?: () => Promise<string>; listModels?: () => Promise<readonly ModelOption[]>; models?: readonly ModelOption[]; auth?: { kind: string; loginHint?: string; method?: string } } = {}) {
   let choice: unknown = null; // nothing chosen in Labeo + CLI signed in → runs with the CLI login
-  const probe = vi.fn(async () => { if (o.probeMs) await sleep(o.probeMs); return READY; });
+  const probe = vi.fn(async () => { if (o.probeMs) await sleep(o.probeMs); return { ...READY, ...(o.auth ? { auth: o.auth } : {}) }; });
   const ask = vi.fn(o.ask ?? (async () => { if (o.askMs) await sleep(o.askMs); return '{"tier":"light","reason":"question"}'; }));
   const listModels = vi.fn(o.listModels ?? (async () => MODELS));
-  const adapter = { id: CLAUDE_ID, authModes: CLAUDE_AUTH_MODES, models: [], probe, ask, listModels } as unknown as AgentAdapter;
+  const adapter = { id: CLAUDE_ID, authModes: CLAUDE_AUTH_MODES, models: o.models ?? [], probe, ask, listModels } as unknown as AgentAdapter;
   const orch = new RunOrchestrator({
     adapters: { get: (id: AgentId) => (id === CLAUDE_ID ? adapter : null) },
     hosts: { create: async () => ({ log: () => {} }) },
@@ -105,6 +105,29 @@ describe('model list off the hot path', () => {
     expect(orch.cachedModels(CLAUDE_ID)).toBeNull();
     expect(planTurn(CLAUDE_ID, 'heavy', null, orch.cachedModels(CLAUDE_ID))).toEqual({ model: 'sonnet', planModel: 'opus', routed: true });
   });
+  it('a failed fetch is not cached as a fresh list, and the next call tries again', async () => {
+    const builtin: ModelOption[] = [{ id: null, label: 'Default' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }];
+    let n = 0;
+    const { orch, listModels } = setup({
+      models: builtin,
+      listModels: async () => { n += 1; if (n === 1) throw new Error('timed out listing Claude models'); return MODELS; },
+    });
+    await orch.warmUp(CLAUDE_ID);
+    expect(await orch.listModels(CLAUDE_ID)).toEqual(builtin);
+    expect(orch.cachedModels(CLAUDE_ID)).toBeNull();
+    const afterFail = listModels.mock.calls.length;
+    expect(await orch.listModels(CLAUDE_ID)).toEqual(MODELS);
+    expect(listModels.mock.calls.length).toBe(afterFail + 1);
+    expect(orch.cachedModels(CLAUDE_ID)).toEqual(MODELS);
+  });
+
+  it('lists models when the CLI is installed but Labeo has no login (auth status says signed out)', async () => {
+    const { orch, listModels } = setup({ auth: { kind: 'signed-out', loginHint: 'claude auth login' } });
+    expect(await orch.warmUp(CLAUDE_ID)).toBeNull();
+    expect(await orch.listModels(CLAUDE_ID)).toEqual(MODELS);
+    expect(listModels).toHaveBeenCalled();
+  });
+
   it('routing uses the cached list once the warm-up fetched it', async () => {
     const { orch, listModels } = setup();
     await orch.warmUp(CLAUDE_ID);

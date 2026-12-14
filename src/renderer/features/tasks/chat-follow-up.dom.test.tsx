@@ -33,7 +33,7 @@ const line = (runId: string, seq: number, text: string, source: ActivityEntry['s
   ({ runId, taskId: 't1', seq, at: T1, kind: 'message', source, text, paths: [], step: null }) as unknown as ActivityEntry;
 
 describe('chat follow-up in the app', () => {
-  it('open chat → first turn finished → second message continues the SAME chat; sidebar unchanged; turns in order', async () => {
+  it('open chat → first turn finished → second message continues the SAME chat; chat list unchanged; turns in order', async () => {
     let current = chat('review', ['r1'], T1);
     let history: ActivityEntry[] = [line('r1', 1, 'First reply.')];
     api.respond('projects:list', [{ id: 'p1', name: 'shop', repoRoot: 'C:\\shop', folderGrants: [] } as never]);
@@ -42,7 +42,7 @@ describe('chat follow-up in the app', () => {
     api.respond('tasks:get', () => current);
     // Persisted turns: history after the view's per-run cursors (what reopening the chat loads).
     api.respond('tasks:activity', (r) => history.filter((e) => e.seq > (r.after[e.runId] ?? 0)));
-    api.respond('ui:prefs', { theme: 'light', groupByProject: false, sidebarWidth: 300, sidebarCollapsed: false, closedSections: [], lastProjectId: 'p1' });
+    api.respond('ui:prefs', { theme: 'light', chatWidth: 380, chatHidden: false, lastProjectId: 'p1' });
     api.respond('notifications:counts', { unread: 0, unreadByTask: {}, tasksNeedingYou: 0 });
     api.respond('tasks:follow-up', () => {
       // Main appends a follow-up turn to t1: queued with the stored session → resumes; the user line is persisted.
@@ -53,9 +53,10 @@ describe('chat follow-up in the app', () => {
     });
     render(<App />);
 
-    // Open the existing chat from the sidebar.
+    // Open the existing chat (the chat dropdown lists it once).
     await screen.findByTestId('chat-draft');
-    const rowsBefore = (await screen.findAllByTestId('tree-chat')).length;
+    const rows = async () => { fireEvent.click(screen.getByTestId('chat-switch')); const r = (await screen.findAllByTestId('switch-chat')).map((x) => x.getAttribute('data-id')); fireEvent.click(screen.getByTestId('chat-switch')); return r; };
+    expect(await rows()).toEqual(['t1']);
     act(() => api.pushNavigate({ taskId: 't1', focus: null } as never));
     await screen.findByTestId('task-detail');
 
@@ -77,10 +78,9 @@ describe('chat follow-up in the app', () => {
     act(() => { api.pushActivity(history.at(-1)!); api.pushEvent({ sequence: 9, at: T2, event: { type: 'task.transitioned', taskId: 't1' } } as never); });
     await waitFor(() => expect(screen.getByTestId('timeline').textContent).toContain('Second reply.'));
 
-    // Same chat id, same single sidebar entry, its time moved forward.
+    // Same chat id, still a single entry in the chat dropdown.
     expect(screen.getByTestId('task-detail')).toBeTruthy();
-    await waitFor(() => expect(screen.getAllByTestId('tree-chat')).toHaveLength(rowsBefore));
-    expect(screen.getAllByTestId('tree-chat').map((r) => r.getAttribute('data-id'))).toEqual(['t1']);
+    expect(await rows()).toEqual(['t1']);
 
     const text = screen.getByTestId('timeline').textContent ?? '';
     const order = ['Add a flag.', 'First reply.', 'Make it blue', 'Second reply.'].map((x) => text.indexOf(x));

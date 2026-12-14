@@ -10,9 +10,9 @@ import { ModelMenu, type ModelChoice } from './ModelPicker';
 import { implementationAgent } from '../../../shared/routing/implementation-agent';
 
 
-export function NewTask({ projects, agents, onCreated, onCancel, initialProjectId = null, sidebarCollapsed = false, onExpandSidebar = () => {}, implementationAgentId = null }: {
+export function NewTask({ projects, agents, onCreated, onCancel, initialProjectId = null, implementationAgentId = null }: {
   implementationAgentId?: string | null;
-  projects: readonly Project[]; agents: readonly AgentView[]; onCreated: (id: string) => void; onCancel: () => void; initialProjectId?: string | null; sidebarCollapsed?: boolean; onExpandSidebar?: () => void;
+  projects: readonly Project[]; agents: readonly AgentView[]; onCreated: (id: string) => void; onCancel: () => void; initialProjectId?: string | null;
 }) {
   const [projectId, setProjectId] = useState(initialProjectId && projects.some((p) => p.id === initialProjectId) ? initialProjectId : projects[0]?.id ?? '');
   const readyAgents = agents.filter((a) => agentReady(a).ok);
@@ -44,7 +44,6 @@ export function NewTask({ projects, agents, onCreated, onCancel, initialProjectI
     <form className="task-view new-task" onSubmit={(e) => { e.preventDefault(); void submit(true); }} aria-labelledby="new-task-title" data-testid="new-task-form"
       onKeyDown={(e) => { if (e.key === 'Escape' && !(e.target instanceof HTMLSelectElement) && !instruction.trim() && !title.trim()) { e.preventDefault(); e.stopPropagation(); onCancel(); } }}>
       <header className="topbar">
-        {sidebarCollapsed ? <Button variant="ghost" size="icon" onClick={onExpandSidebar} aria-label={t('ws.expand')} data-testid="sidebar-expand"><Icon name="sidebar" /></Button> : null}
         <h1 id="new-task-title" className="topbar-title">{t('newTask.title')}</h1>
         <label className="topbar-select">
           <span className="sr-only">{t('newTask.project')}</span>

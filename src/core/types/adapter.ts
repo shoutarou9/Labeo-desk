@@ -81,13 +81,6 @@ export interface AgentAdapter {
    * `Cursor.models.list()`). Spends no tokens (no prompt is sent). Throws on failure; the caller falls back to `models`.
    */
   listModels?(host: AdapterHost, ctx: ModelListContext): Promise<readonly ModelOption[]>;
-  /**
-   * Labeo chat: the role description routing uses for this agent until the user writes their own (Settings → Agents).
-   * Plain language, editable; never a routing rule in code.
-   */
-  readonly defaultRole?: string;
-  /** Copy-catalogue key (e.g. `agentRole.explainPlan`) the UI shows `defaultRole` through, so it follows the UI language. */
-  readonly defaultRoleKey?: string;
   /** Labeo chat: `@word`s at the start of a message that send it straight to this agent ("claude", "cursor"). */
   readonly mentions?: readonly string[];
   /**
@@ -117,12 +110,13 @@ export interface AgentAdapter {
   account?(host: AdapterHost): Promise<AgentAccountInfo>;
 
   /**
-   * Optional sign-out of the agent's own CLI login for the Settings Account row (Claude Code: `claude auth logout`).
-   * There is deliberately no sign-in: Labeo never starts a vendor account login (Claude.ai OAuth) itself; the user runs
-   * the CLI's own login in a terminal (docs/07, Claude auth policy). Never reads or copies credential files; raw output
-   * is not logged. Resolves true when the command exited 0.
+   * Optional official CLI login for the Settings row (Claude Code: `claude auth login` / `claude auth logout`).
+   * Sign-in opens the unmodified CLI in a console the user can see and finishes in Anthropic's own flow. Labeo does not
+   * implement a Claude.ai login, and does not read, copy, or store credential files or the console's output (docs/07).
+   * Resolves true when the command exited 0.
    */
   readonly accountSession?: {
+    signIn?(host: AdapterHost): Promise<boolean>;
     signOut(host: AdapterHost): Promise<boolean>;
   };
 
@@ -180,24 +174,12 @@ export interface RunSpec {
   readonly planOnly?: boolean;
   /** Secrets resolved by the host and put into the child environment only. Never in argv. */
   readonly secretEnv: readonly { readonly envVar: string; readonly secret: SecretRef }[];
-  /**
-   * Where this turn's pre-write checkpoints go, for adapters that run the agent's writes themselves (Cursor's
-   * `local.fs` worker saves each file before its first change). Absent: Labeo's own write hook checkpoints.
-   */
-  readonly checkpointDir?: AbsolutePath;
   readonly limits: { readonly wallClockMs: number; readonly idleMs: number };
   /**
    * Files the user attached to this turn's message, saved under `runs/<runId>/attachments/`. Sent with the first
    * message of the run: natively where the agent's SDK supports it, otherwise referenced by path in the prompt.
    */
   readonly attachments?: readonly RunAttachment[];
-  /**
-   * Settings → Agents "Auto-run read-only commands". When not false, an adapter whose SDK asks Labeo for permission
-   * may allow read-only actions inside `workdir` without asking (see the Claude adapter's read-only policy).
-   */
-  readonly autoRunReadOnly?: boolean;
-  /** The chat's approval mode (composer chip). Absent = `ask` (the agent's own default checks). */
-  readonly editMode?: 'auto-edit' | 'ask';
   /** "Allow for this chat" command prefixes (see core/policy/approvals). */
   readonly chatAllowedCommands?: readonly string[];
   /** Checkpoint hooks: called before the agent writes or deletes a file inside `workdir` (path relative to it). */
@@ -315,6 +297,11 @@ export interface AdapterHost {
    * status --json` prints the email); the adapter then keeps only whitelisted fields.
    */
   exec(spec: SpawnSpec & { readonly timeoutMs: number; readonly quiet?: boolean }): Promise<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>;
+  /**
+   * Open a console window the user can see and wait until it exits. Output is not read or logged.
+   * For the official CLI login only (`claude auth login`).
+   */
+  openConsole(spec: { readonly executable: AbsolutePath; readonly args: readonly string[]; readonly cwd: AbsolutePath }): Promise<boolean>;
   /** Raw line logger for the run transcript. Secrets are redacted before writing. */
   log(stream: 'stdout' | 'stderr' | 'adapter', line: string): void;
   /**

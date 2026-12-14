@@ -41,8 +41,11 @@ describe('rules', () => {
     expect(append).toContain('No new UI library');
     expect(append).toContain('labeo-make-card');
     expect(append).toContain('one line of why, at most one concept.');
-    expect(append.trim().endsWith('then ask your original question again if it is still relevant.')).toBe(true); // the ask-as-conversation section comes last
+    expect(append).toContain('then ask your original question again if it is still relevant.');
     expect(append).toContain('ask in plain conversational text in Japanese');
+    expect(append).toContain('labeo_skill_history');
+    expect(append).toContain('labeo_restore_skill');
+    expect(append.trim().endsWith('Do not edit CHANGELOG.md or files in history directly.')).toBe(true); // same always-on section as the ask instruction, after it
     expect(a.channelsUsed).toEqual(['skill-directory', 'system-prompt-append']);
   });
 });
@@ -97,12 +100,19 @@ describe('scrubbing and events', () => {
   });
 });
 
-describe('Claude account session (no in-app Claude.ai login)', () => {
-  it('offers sign-out only: Labeo never starts `claude auth login` itself', async () => {
+describe('Claude account session', () => {
+  it('sign-in opens the official CLI login in a console and does not read its output', async () => {
     const { createClaudeCodeAdapter } = await import('./claude-adapter');
-    const session = createClaudeCodeAdapter().accountSession as Record<string, unknown> | undefined;
-    expect(session && typeof session.signOut).toBe('function');
-    expect(session).not.toHaveProperty('signIn');
+    const session = createClaudeCodeAdapter().accountSession;
+    expect(typeof session?.signOut).toBe('function');
+    const opened: { args?: readonly string[] } = {};
+    const host = {
+      resolveExecutable: async () => 'C:\\claude.exe',
+      openConsole: async (spec: { args: readonly string[] }) => { opened.args = spec.args; return true; },
+      exec: async () => { throw new Error('login output must not be collected'); },
+    };
+    expect(await session?.signIn?.(host as never)).toBe(true);
+    expect(opened.args).toEqual(['auth', 'login']);
   });
 });
 

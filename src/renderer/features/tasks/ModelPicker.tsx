@@ -8,6 +8,8 @@
 //   width and look.
 // - Locked (disabled, with a tooltip saying why) while a reply is queued, running or waiting on a decision.
 // The model lists come from each agent's SDK at runtime (`agents:models`), with the adapter's small list as fallback.
+// A fallback (offline / timeout — the same rows as the built-in menu) is shown but not kept: opening this menu, or
+// the window coming back online, asks the SDK again.
 // Keyboard: Enter/Space/ArrowDown on the trigger opens; Up/Down/Home/End move; Enter/Space pick; ArrowRight/Enter on
 // an agent row opens its submenu (ArrowLeft/Esc there go back, ArrowRight switches tabs); Esc closes and refocuses
 // the trigger; Tab closes; a click outside closes.
@@ -30,31 +32,97 @@ type Tab = 'model' | 'effort';
 const HINT: Record<string, string> = { low: 'faster', max: 'deepest' };
 const hintOf = (id: string) => HINT[id.slice(id.indexOf('=') + 1).toLowerCase()];
 
-// ---- SDK list (fetched once per agent per window, shared by every composer) --------------------------------------
-const cache = new Map<string, Promise<readonly ModelOption[]>>();
+// ---- SDK list (one live list per agent per window, shared by every composer) ------------------------------------
+interface Slot {
+  promise: Promise<readonly ModelOption[]>;
+  builtin: readonly ModelOption[] | undefined;
+  settled: boolean;
+  /** Resolved to the adapter's built-in menu. Shown for now; the next menu open or `online` fetches again. */
+  provisional: boolean;
+}
+const cache = new Map<string, Slot>();
+/** Agents whose last fetch failed or came back empty, so there is nothing in `cache` to retry from. */
+const misses = new Map<string, readonly ModelOption[] | undefined>();
 let lastTab: Tab = 'model'; // the submenu tab opened last time (per window)
-/** Test hook: forget the fetched lists and the remembered tab. */
-export function resetModelCache(): void { cache.clear(); lastTab = 'model'; }
+let listRevision = 0;
+const listWatchers = new Set<() => void>();
+let onlineWired = false;
 
-function fetchModels(agentId: string): Promise<readonly ModelOption[]> {
-  let p = cache.get(agentId);
-  if (!p) {
-    p = call('agents:models', { agentId }).then((l) => (l && l.length > 0 ? l : Promise.reject(new Error('empty'))));
-    p.catch(() => cache.delete(agentId));
-    cache.set(agentId, p);
-  }
-  return p;
+/** Test hook: forget the fetched lists and the remembered tab. */
+export function resetModelCache(): void { cache.clear(); misses.clear(); lastTab = 'model'; }
+
+/** The built-in menu and a fetched list are the same rows (no added description or effort levels). */
+function sameModelList(list: readonly ModelOption[], builtin: readonly ModelOption[] | undefined): boolean {
+  if (!builtin || builtin.length === 0 || list.length !== builtin.length) return false;
+  return list.every((m, i) => {
+    const b = builtin[i]!;
+    return m.id === b.id && m.label === b.label && (m.description ?? '') === (b.description ?? '') && (m.efforts?.length ?? 0) === (b.efforts?.length ?? 0);
+  });
+}
+
+function bumpModelLists(): void {
+  listRevision += 1;
+  for (const fn of listWatchers) fn();
+}
+
+function useModelListRevision(): number {
+  const [n, setN] = useState(listRevision);
+  useEffect(() => {
+    const fn = () => setN(listRevision);
+    listWatchers.add(fn);
+    return () => { listWatchers.delete(fn); };
+  }, []);
+  return n;
+}
+
+/** Drop provisional and failed entries and fetch them again. No-op when every cached list is a live SDK result. */
+function retryProvisional(): void {
+  const jobs: { id: string; builtin: readonly ModelOption[] | undefined }[] = [];
+  for (const [id, slot] of cache) if (slot.settled && slot.provisional) jobs.push({ id, builtin: slot.builtin });
+  for (const [id, builtin] of misses) if (!jobs.some((j) => j.id === id)) jobs.push({ id, builtin });
+  if (jobs.length === 0) return;
+  for (const j of jobs) { cache.delete(j.id); misses.delete(j.id); void fetchModels(j.id, j.builtin); }
+  bumpModelLists();
+}
+
+function watchOnline(): void {
+  if (onlineWired || typeof window === 'undefined') return;
+  onlineWired = true;
+  window.addEventListener('online', () => { retryProvisional(); });
+}
+
+function fetchModels(agentId: string, builtin: readonly ModelOption[] | undefined): Promise<readonly ModelOption[]> {
+  watchOnline();
+  const hit = cache.get(agentId);
+  if (hit) return hit.promise;
+  const slot: Slot = { promise: Promise.resolve([]), builtin, settled: false, provisional: false };
+  const promise = call('agents:models', { agentId }).then((l) => {
+    if (!l || l.length === 0) throw new Error('empty');
+    slot.settled = true;
+    slot.provisional = sameModelList(l, builtin);
+    if (!slot.provisional) misses.delete(agentId);
+    return l;
+  });
+  promise.catch(() => {
+    misses.set(agentId, builtin);
+    if (cache.get(agentId)?.promise === promise) cache.delete(agentId);
+  });
+  slot.promise = promise;
+  cache.set(agentId, slot);
+  return promise;
 }
 
 /** The agent's model menu from its SDK; `fallback` until it arrives (or if it cannot be fetched). */
 export function useAgentModels(agentId: string | undefined, fallback: readonly ModelOption[] | undefined): readonly ModelOption[] {
   const [models, setModels] = useState<readonly ModelOption[] | null>(null);
+  const revision = useModelListRevision();
+  const fallbackKey = fallback?.map((m) => `${m.id ?? ''}\0${m.label}\0${m.description ?? ''}\0${m.efforts?.length ?? 0}`).join('\n') ?? '';
   useEffect(() => {
     if (!agentId) return;
     let alive = true;
-    fetchModels(agentId).then((l) => { if (alive) setModels(l); }, () => {});
+    fetchModels(agentId, fallback).then((l) => { if (alive) setModels(l); }, () => {});
     return () => { alive = false; };
-  }, [agentId]);
+  }, [agentId, fallbackKey, revision]); // eslint-disable-line react-hooks/exhaustive-deps
   return models ?? (fallback && fallback.length > 0 ? fallback : DEFAULT);
 }
 
@@ -65,11 +133,12 @@ export interface AgentModelGroup { readonly agentId: string; readonly name: stri
 export function useAgentModelGroups(agents: readonly Pick<AgentView, 'id' | 'displayName' | 'mark' | 'models'>[]): readonly AgentModelGroup[] {
   const [fetched, setFetched] = useState<Readonly<Record<string, readonly ModelOption[]>>>({});
   const ids = agents.map((a) => a.id).join('|');
+  const revision = useModelListRevision();
   useEffect(() => {
     let alive = true;
-    for (const a of agents) fetchModels(a.id).then((l) => { if (alive) setFetched((f) => ({ ...f, [a.id]: l })); }, () => {});
+    for (const a of agents) fetchModels(a.id, a.models).then((l) => { if (alive) setFetched((f) => ({ ...f, [a.id]: l })); }, () => {});
     return () => { alive = false; };
-  }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ids, revision]); // eslint-disable-line react-hooks/exhaustive-deps
   return agents.map((a) => ({ agentId: a.id, name: a.displayName, mark: a.mark, models: fetched[a.id] ?? (a.models && a.models.length > 0 ? a.models : DEFAULT) }));
 }
 
@@ -99,7 +168,11 @@ export function splitModels(models: readonly ModelOption[], keep: string | null 
     const head = l.split(/\d/)[0]!.replace(/[^a-z]+$/, '').trim();
     return head || l;
   };
-  const version = (m: ModelOption) => (m.label.match(/\d+(?:\.\d+)*/)?.[0] ?? '').split('.').filter(Boolean).map(Number);
+  // A bare name ("Opus") keeps its version in `description` ("Claude Opus 4.6"); a name that already has digits does not.
+  const version = (m: ModelOption) => {
+    const src = /\d/.test(m.label) ? m.label : `${m.label} ${m.description ?? ''}`;
+    return (src.match(/\d+(?:\.\d+)*/)?.[0] ?? '').split('.').filter(Boolean).map(Number);
+  };
   const newer = (a: number[], b: number[]) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? 0) - (b[i] ?? 0); if (d) return d > 0; } return false; };
   const isAutoModel = (m: ModelOption) => m.id?.toLowerCase() === 'auto' || m.label.trim().toLowerCase() === 'auto';
   const best = new Map<string, ModelOption>();
@@ -119,7 +192,41 @@ export interface ModelChoice { readonly agentId: string | null; readonly model: 
 type Row =
   | { readonly kind: 'auto'; readonly key: string }
   | { readonly kind: 'agent'; readonly key: string; readonly agentId: string; readonly label: string; readonly mark: Mark };
-type SubRow = { readonly key: string; readonly id: string | null; readonly label: string; readonly hint?: string | undefined; readonly toggle?: 'more' | 'fewer' };
+type SubRow = { readonly key: string; readonly id: string | null; readonly label: string; readonly hint?: string | undefined; readonly detail?: string | undefined; readonly toggle?: 'more' | 'fewer' };
+
+/**
+ * The SDK's `description` when the visible name has no version of its own: "Opus" / "Sonnet" / "Haiku" / "Default model".
+ * A name that already contains a version ("Opus 4.6") leaves the description off the row.
+ */
+export function modelRowDetail(label: string, description: string | undefined): string | undefined {
+  const d = description?.trim();
+  if (!d) return undefined;
+  if (/\d/.test(label)) return undefined;
+  if (d.toLowerCase() === label.trim().toLowerCase()) return undefined;
+  return d;
+}
+
+/**
+ * Claude's menu label is the family ("Opus") and the catalog name is the start of `description`
+ * ("Opus 5.5 · Best for everyday, complex tasks"). That catalog name is the row title.
+ */
+export function catalogName(label: string, description: string | undefined): { label: string; detail?: string } {
+  const name = label.trim();
+  const desc = description?.trim() ?? '';
+  const parts = desc.split(/\s·\s/).map((p) => p.trim()).filter(Boolean);
+  const head = parts[0] ?? '';
+  const rest = parts.slice(1).filter((p) => !p.startsWith('$')).join(' · ');
+  const bare = !/\d/.test(name);
+  const isDefault = /^(default\b|既定)/i.test(name);
+  if (bare && head && /\d/.test(head) && head.length <= 40 && !head.includes('(')) {
+    if (isDefault) return { label: name, detail: head };
+    return rest ? { label: head, detail: rest } : { label: head };
+  }
+  const current = desc.match(/currently\s+([^)·]+)/i)?.[1]?.trim();
+  if (bare && current && /\d/.test(current)) return { label: name, detail: current };
+  const detail = modelRowDetail(name, desc);
+  return detail ? { label: name, detail } : { label: name };
+}
 
 /** A model + effort per agent (Labeo keeps one per agent; other composers derive it from `value`). */
 export type AgentPicks = Readonly<Record<string, { readonly model: string | null; readonly effort: string | null }>>;
@@ -154,7 +261,11 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
     const p = picks?.[agentId];
     return { model: p?.model ?? null, effort: p?.effort ?? null, auto: false };
   };
-  const labelOf = (agentId: string, model: string | null) => (model ? modelsOf(agentId).find((m) => m.id === model)?.label ?? model : L('ws.defaultModel'));
+  const labelOf = (agentId: string, model: string | null) => {
+    if (!model) return L('ws.defaultModel');
+    const m = modelsOf(agentId).find((x) => x.id === model);
+    return m ? catalogName(m.label, m.description).label : model;
+  };
   const effortsFor = (agentId: string): readonly EffortOption[] => effortsOf(modelsOf(agentId), pickFor(agentId).model);
   const rowValue = (agentId: string) => {
     const p = pickFor(agentId);
@@ -195,7 +306,11 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
   const modelRows = (agentId: string): SubRow[] => {
     const all = modelsOf(agentId);
     const { main, more } = splitModels(all, pickFor(agentId).model);
-    const row = (m: ModelOption): SubRow => ({ key: m.id ?? 'default', id: m.id, label: m.id === null ? L('ws.defaultModel') : m.label });
+    const row = (m: ModelOption): SubRow => {
+      const raw = m.id === null ? L('ws.defaultModel') : m.label;
+      const shown = catalogName(raw, m.description);
+      return { key: m.id ?? 'default', id: m.id, label: shown.label, detail: shown.detail };
+    };
     if (more.length === 0) return all.map(row);
     return expanded.has(agentId)
       ? [...all.map(row), { key: '__fewer', id: null, label: L('ws.showFewerModels'), toggle: 'fewer' }]
@@ -207,7 +322,7 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
   const subSel = (r: SubRow) => (r.toggle ? false : tab === 'model' ? value.agentId === subFor && r.id === value.model : r.id === (subEffortSel?.id ?? null));
 
   const n = rows.length;
-  const show = () => { const s = rows.findIndex(isSel); setActive(s >= 0 ? s : 0); setSubFor(null); setOpen(true); };
+  const show = () => { retryProvisional(); const s = rows.findIndex(isSel); setActive(s >= 0 ? s : 0); setSubFor(null); setOpen(true); };
   const close = (refocus: boolean) => { setOpen(false); setSubFor(null); setExpanded(new Set()); if (refocus) restoreFocus(trigger.current); };
   const openSub = (agentId: string, focus: boolean) => {
     subAnchor.current = rowEls.current.get(agentId) ?? null;
@@ -337,7 +452,7 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
       {open ? (
         <div
           ref={menu} role="menu" tabIndex={-1} aria-label={L('ws.model')} aria-activedescendant={optId(active)} onKeyDown={onMenuKey}
-          className="agent-picker-menu model-menu" data-overlay="" data-opens={opensUp ? 'up' : 'down'} data-testid={`${testId}-menu`}
+          className="agent-picker-menu model-menu" data-opens={opensUp ? 'up' : 'down'} data-testid={`${testId}-menu`}
         >
           <div className="model-menu-list">
             {rows.map((r, i) => {
@@ -386,7 +501,7 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
                       return (
                         <div
                           key={r.key} id={subId(i)} role="option" aria-selected={sel}
-                          className={`agent-picker-option${i === subActive ? ' is-active' : ''}${sel ? ' is-selected' : ''}`}
+                          className={`agent-picker-option${i === subActive ? ' is-active' : ''}${sel ? ' is-selected' : ''}${r.detail ? ' has-detail' : ''}`}
                           onMouseMove={() => { if (i !== subActive) setSubActive(i); }}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => chooseSub(i)} data-testid={r.toggle ? `${testId}-show-${r.toggle}` : `${testId}-sub-option-${r.id ?? 'default'}`}
@@ -394,7 +509,10 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
                         >
                           {r.toggle ? <LucideIcon name="chevronDown" size={14} className={`agent-picker-chevron${r.toggle === 'fewer' ? ' is-open' : ''}`} />
                             : tab === 'model' ? <AgentMark mark={subGroup.mark} size={14} /> : null}
-                          <span className="agent-picker-option-name">{r.label}</span>
+                          <span className="agent-picker-option-name">
+                            {r.label}
+                            {r.detail ? <span className="model-menu-detail">{r.detail}</span> : null}
+                          </span>
                           {r.hint ? <span className="agent-picker-reason">{r.hint}</span> : null}
                           {sel ? <span className="sel-dot" aria-hidden="true" /> : null}
                         </div>

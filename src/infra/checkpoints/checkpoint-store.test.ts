@@ -2,13 +2,48 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createCheckpointStore } from './checkpoint-store';
+import { execFileSync } from 'node:child_process';
+import { createCheckpointStore, snapshotRef } from './checkpoint-store';
 import type { AbsolutePath, RunId, TaskId } from '../../core/types/primitives';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'labeo-ckpt-'));
 afterEach(() => { /* keep for parallel; cleaned at process end */ });
 
 describe('CheckpointStore', () => {
+  it('git project: changes made without write hooks (Cursor, shell) are restored from a hidden-ref snapshot; branch, index and HEAD untouched', async () => {
+    const root = fs.mkdtempSync(path.join(tmp, 'gitproj-'));
+    const g = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    g('init', '-q'); g('config', 'user.name', 't'); g('config', 'user.email', 't@example.invalid'); g('config', 'core.autocrlf', 'false');
+    fs.writeFileSync(path.join(root, 'kept.txt'), 'original\n');
+    fs.writeFileSync(path.join(root, 'gone.txt'), 'will be deleted\n');
+    g('add', '-A'); g('commit', '-q', '-m', 'init');
+    fs.writeFileSync(path.join(root, 'untracked.txt'), 'not committed\n');
+    const head = g('rev-parse', 'HEAD');
+    const branches = g('branch', '--list');
+    const status = g('status', '--porcelain');
+    const store = createCheckpointStore({ root: path.join(tmp, 'ckpt-git') });
+    const taskId = 'tg' as TaskId;
+    const turnId = await store.beginTurn(taskId, 'rg' as RunId, root as AbsolutePath);
+    expect(g('rev-parse', snapshotRef(taskId, turnId))).toMatch(/^[0-9a-f]{40}$/);
+    expect([g('rev-parse', 'HEAD'), g('branch', '--list'), g('status', '--porcelain')]).toEqual([head, branches, status]);
+    // The agent changes files with no hook at all.
+    fs.writeFileSync(path.join(root, 'kept.txt'), 'changed\n');
+    fs.writeFileSync(path.join(root, 'untracked.txt'), 'changed too\n');
+    fs.rmSync(path.join(root, 'gone.txt'));
+    const turn = await store.endTurn(taskId, turnId, root as AbsolutePath);
+    const kinds = Object.fromEntries((turn?.files ?? []).map((f) => [f.path, f.kind]));
+    expect(kinds).toEqual({ 'kept.txt': 'modified', 'untracked.txt': 'modified', 'gone.txt': 'deleted' });
+    expect(store.fileDiff(taskId, turnId, root as AbsolutePath, 'kept.txt')).toContain('-original');
+    const r = await store.restoreFrom(taskId, turnId, root as AbsolutePath);
+    expect(r.skipped).toEqual([]);
+    expect(fs.readFileSync(path.join(root, 'kept.txt'), 'utf8')).toBe('original\n');
+    expect(fs.readFileSync(path.join(root, 'untracked.txt'), 'utf8')).toBe('not committed\n');
+    expect(fs.readFileSync(path.join(root, 'gone.txt'), 'utf8')).toBe('will be deleted\n');
+    expect([g('rev-parse', 'HEAD'), g('branch', '--list'), g('status', '--porcelain')]).toEqual([head, branches, status]);
+    store.removeTask(taskId);
+    expect(g('for-each-ref', 'refs/labeo')).toBe('');
+  });
+
   it('saves originals before write, lists changes, restores a created file by deleting it', async () => {
     const root = fs.mkdtempSync(path.join(tmp, 'proj-'));
     const store = createCheckpointStore({ root: path.join(tmp, 'ckpt') });

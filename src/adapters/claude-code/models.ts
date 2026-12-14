@@ -14,15 +14,66 @@ import { claudeChildEnv } from './child-env';
 const EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 const TIMEOUT_MS = 30_000;
 
+/**
+ * True when every row is an unversioned alias (`Opus`, `Sonnet`, `Haiku`, `Default`) with no description and no
+ * effort levels. That is the offline/stub catalogue, the same menu as `CLAUDE_FALLBACK_MODELS` — not a live list.
+ * A version or any other detail in `description` (or in the display name) keeps the row.
+ */
+export function claudeModelListDegraded(rows: readonly ModelInfo[]): boolean {
+  if (rows.length === 0) return true;
+  return rows.every((m) => {
+    if (m.supportsEffort && m.supportedEffortLevels && m.supportedEffortLevels.length > 0) return false;
+    const name = (m.displayName || m.value).trim();
+    const desc = (m.description || '').trim();
+    if (/\d/.test(name) || /\d/.test(desc)) return false;
+    if (desc && desc.toLowerCase() !== name.toLowerCase()) return false;
+    return true;
+  });
+}
+
+/** `claude-opus-5-5` → `5.5`. A 4-digit second group is a date stamp, not a minor version. */
+function versionFromResolved(id: string | undefined): string | undefined {
+  const m = id?.match(/claude-(?:opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?/i);
+  if (!m) return undefined;
+  if (m[2] && m[2].length >= 4) return m[1];
+  return m[2] ? `${m[1]}.${m[2]}` : m[1];
+}
+
+/**
+ * The CLI's menu label is the family ("Opus") and the catalog name lives in `description`
+ * ("Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok"). The row's name is that catalog name.
+ * Default keeps the word Default; the current model ("currently Opus 5.5") becomes its description.
+ */
+export function claudeShownModel(displayName: string, description: string | undefined, resolvedModel?: string): { label: string; description?: string } {
+  const name = displayName.trim();
+  const desc = (description ?? '').trim();
+  const parts = desc.split(/\s·\s/).map((p) => p.trim()).filter(Boolean);
+  const head = parts[0] ?? '';
+  const rest = parts.slice(1).filter((p) => !p.startsWith('$')).join(' · ');
+  const bare = !/\d/.test(name);
+  const isDefault = /^default\b/i.test(name);
+  if (bare && head && /\d/.test(head) && head.length <= 40 && !head.includes('(')) {
+    if (isDefault) return { label: 'Default', description: head };
+    return { label: head, description: rest || undefined };
+  }
+  const current = desc.match(/currently\s+([^)·]+)/i)?.[1]?.trim();
+  if (bare && current && /\d/.test(current)) return { label: isDefault ? 'Default' : name, description: current };
+  const ver = bare && !isDefault ? versionFromResolved(resolvedModel) : undefined;
+  if (ver) return { label: `${name} ${ver}`.trim(), description: rest || (desc && desc !== name ? desc : undefined) };
+  return { label: name || 'Model', description: desc || undefined };
+}
+
 /** SDK rows → menu rows. "Default" first (the CLI's own choice); the SDK's own default row is folded into it. */
 export function claudeModelOptions(rows: readonly ModelInfo[]): ModelOption[] {
   const efforts = (m: ModelInfo): EffortOption[] | undefined =>
     m.supportsEffort === false || !m.supportedEffortLevels?.length ? undefined : m.supportedEffortLevels.map((e) => ({ id: e, label: EFFORT_LABEL[e] ?? e }));
   const def = rows.find((m) => m.value === 'default');
-  const out: ModelOption[] = [{ id: null, label: 'Default', description: def?.description, efforts: def ? efforts(def) : undefined }];
+  const defShown = def ? claudeShownModel(def.displayName, def.description, def.resolvedModel) : undefined;
+  const out: ModelOption[] = [{ id: null, label: 'Default', description: defShown?.description, efforts: def ? efforts(def) : undefined }];
   for (const m of rows) {
     if (m.value === 'default' || out.some((o) => o.id === m.value)) continue;
-    out.push({ id: m.value, label: m.displayName || m.value, description: m.description || undefined, efforts: efforts(m) });
+    const shown = claudeShownModel(m.displayName || m.value, m.description, m.resolvedModel);
+    out.push({ id: m.value, label: shown.label, description: shown.description, efforts: efforts(m) });
   }
   return out;
 }
@@ -54,6 +105,7 @@ export async function listClaudeModels(host: AdapterHost, ctx: ModelListContext,
       session.supportedModels(),
       new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('timed out listing Claude models')), TIMEOUT_MS); }),
     ]);
+    if (claudeModelListDegraded(rows)) throw new Error('Claude model list has no version detail');
     return claudeModelOptions(rows);
   } finally {
     if (timer) clearTimeout(timer);

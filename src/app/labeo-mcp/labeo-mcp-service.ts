@@ -5,11 +5,20 @@ import type { AnyDecisionRequest, DecisionAnswer } from '../../core/types/decisi
 import { questionMarkdown } from '../../core/policy/question-text';
 
 import type { Clock, IdFactory } from '../../core/types/ports';
-import type { DecisionId, McpCallId, Result, RunId } from '../../core/types/primitives';
+import type { DecisionId, McpCallId, Result, RunId, TaskId } from '../../core/types/primitives';
 import { applyRun, applyTask, type ActivityInput, type Uow } from '../orchestrator/run-orchestrator';
 
 type Answer = Extract<DecisionAnswer, { kind: 'question' | 'choice' }>;
 type Live = ActivityInput;
+
+function skillError(name: string, version: string, error: string): Result<LabeoMcpResult, LabeoMcpError> {
+  if (error === 'not-found') return { ok: false, error: { kind: 'not-found', detail: `skill ${name}` } };
+  if (error === 'version-not-found') return { ok: false, error: { kind: 'not-found', detail: `version ${version}` } };
+  const detail = error === 'invalid-version' ? 'version is outside history'
+    : error === 'body-too-long' || error === 'description-too-long' ? error
+      : 'could not write the skill';
+  return { ok: false, error: { kind: 'invalid-input', detail } };
+}
 
 /** What the agent's MCP client will wait, minus a margin: `pending` must come before the client gives up. */
 export function decisionWaitMs(mcpToolTimeoutMs: number | null): number {
@@ -36,6 +45,16 @@ export class LabeoMcpService implements LabeoMcpHandler {
     readonly progressEveryMs?: number;
     /** A decision from `labeo_request_decision` is open and the run waits (the inbox and notifications listen here). */
     readonly onDecisionOpened?: (decisionId: DecisionId, runId: RunId) => void | Promise<void>;
+    /**
+     * The skill vault on disk. `labeo_skill_history` and `labeo_restore_skill` use this, not the rule snapshot stored
+     * on the run (that snapshot is what `labeo_get_rules` / `labeo_get_skill` return).
+     */
+    readonly skills: {
+      history(name: string): { readonly changelog: string; readonly versions: readonly { readonly name: string; readonly at: string }[] } | null;
+      restore(name: string, version: string, chat: { readonly id: string; readonly title: string }): { readonly ok: true } | { readonly ok: false; readonly error: string };
+    };
+    /** The Labeo chat this task belongs to. Null when the run is not a chat handoff (the task title is used instead). */
+    readonly chatOf: (taskId: TaskId) => { readonly id: string; readonly title: string } | null;
   }) {}
 
   async handle(ctx: LabeoMcpCallContext, call: LabeoMcpCall): Promise<Result<LabeoMcpResult, LabeoMcpError>> {
@@ -43,17 +62,30 @@ export class LabeoMcpService implements LabeoMcpHandler {
     if (!run || run.taskId !== ctx.taskId) return { ok: false, error: { kind: 'not-found', detail: 'run' } };
     const active = run.state.status === 'running' || run.state.status === 'awaiting-input';
     if (!active) return { ok: false, error: { kind: 'run-ended' } };
-    const bundle = run.startedWith.rules;
     switch (call.tool) {
       case 'labeo_get_rules': {
+        const bundle = run.startedWith.rules;
         const kinds = call.input.kinds;
         return { ok: true, value: { tool: call.tool, bundleHash: bundle.hash, rules: kinds ? bundle.rules.filter((r) => kinds.includes(r.kind)) : bundle.rules } };
       }
       case 'labeo_get_skill': {
+        const bundle = run.startedWith.rules;
         const s = bundle.rules.find((r) => r.kind === 'skill' && r.name === call.input.name);
         if (!s || s.kind !== 'skill') return { ok: false, error: { kind: 'not-found', detail: `skill ${call.input.name}` } };
         this.d.transcript?.(ctx.runId, `labeo_get_skill ${s.name}`); // the "rules used" view shows which skills were opened
         return { ok: true, value: { tool: call.tool, name: s.name, body: s.body, files: s.files } };
+      }
+      case 'labeo_skill_history': {
+        const h = this.d.skills.history(call.input.name);
+        if (!h) return { ok: false, error: { kind: 'not-found', detail: `skill ${call.input.name}` } };
+        this.d.transcript?.(ctx.runId, `labeo_skill_history ${call.input.name}`);
+        return { ok: true, value: { tool: call.tool, name: call.input.name, changelog: h.changelog, versions: h.versions } };
+      }
+      case 'labeo_restore_skill': {
+        const restored = this.d.skills.restore(call.input.name, call.input.version, this.chatFor(ctx.taskId));
+        if (!restored.ok) return skillError(call.input.name, call.input.version, restored.error);
+        this.d.transcript?.(ctx.runId, `labeo_restore_skill ${call.input.name} ${call.input.version}`);
+        return { ok: true, value: { tool: call.tool, name: call.input.name, version: call.input.version } };
       }
       case 'labeo_report_progress': {
         const now = Date.parse(this.d.clock.now());
@@ -110,6 +142,14 @@ export class LabeoMcpService implements LabeoMcpHandler {
     });
     this.d.live.publish({ runId: ctx.runId, taskId: ctx.taskId, kind: 'status', source: 'labeo', text: 'No answer yet. Your answer will start a new run that continues from here.', paths: [], step: null });
     return { ok: true, value: { tool: 'labeo_request_decision', status: { kind: 'pending' } } };
+  }
+
+  /** Chat name and id for the changelog. A handoff uses the Labeo chat; anything else uses the task. */
+  private chatFor(taskId: TaskId): { id: string; title: string } {
+    const chat = this.d.chatOf(taskId);
+    if (chat && chat.id.trim() && chat.title.trim()) return { id: chat.id, title: chat.title };
+    const task = this.d.uow.transaction((tx) => tx.tasks.get(taskId));
+    return { id: taskId, title: task?.title?.trim() || 'chat' };
   }
 
   /** The orchestrator delivers the user's answer here; the blocked tool call returns it to the agent. */

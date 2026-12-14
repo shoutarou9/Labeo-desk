@@ -1,22 +1,7 @@
 /**
- * Approval modes and "Allow for this chat" command prefixes. Pure: shared by main (stores the chat's allowlist) and the
- * Claude adapter (applies it). Conservative: a prefix is only ever a plain command, never a whole shell.
+ * "Allow for this chat" command prefixes. Pure: shared by main (stores the chat's prefixes) and the Claude adapter
+ * (passes them to Claude Code as its own allow rules). Conservative: a prefix is only ever a plain command, never a whole shell.
  */
-
-/** `auto-edit`: file edits inside the project apply without a prompt (SDK `acceptEdits`). `ask`: every edit asks. */
-export type EditMode = 'auto-edit' | 'ask';
-export const EDIT_MODES: readonly EditMode[] = ['auto-edit', 'ask'];
-export const DEFAULT_EDIT_MODE: EditMode = 'auto-edit';
-
-/** Shift+Tab order, like Claude Code. */
-export function nextEditMode(m: EditMode): EditMode {
-  const i = EDIT_MODES.indexOf(m);
-  return EDIT_MODES[(i + 1) % EDIT_MODES.length]!;
-}
-
-export function isEditMode(v: unknown): v is EditMode {
-  return v === 'auto-edit' || v === 'ask';
-}
 
 /** Interpreters and shells: a prefix that is just one of these would allow anything. */
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'fish', 'dash', 'cmd', 'powershell', 'pwsh', 'node', 'python', 'python3', 'py', 'ruby', 'perl', 'php', 'deno', 'bun', 'npx', 'env', 'sudo', 'xargs', 'eval', 'exec', 'source', 'iex', 'invoke-expression', 'start-process', 'wsl']);
@@ -41,10 +26,3 @@ export function chatCommandPrefix(cmd: string): string | null {
   return w.join(' ');
 }
 
-/** True when `cmd` is one of the chat's allowed prefixes, or that prefix followed by more plain arguments. */
-export function matchesChatPrefix(cmd: string, prefixes: readonly string[]): boolean {
-  if (UNSAFE.test(cmd)) return false;
-  const c = words(cmd).join(' ');
-  if (!c) return false;
-  return prefixes.some((p) => p.length > 0 && (c === p || c.startsWith(`${p} `)));
-}

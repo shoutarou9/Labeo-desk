@@ -49,7 +49,7 @@ test('sidebar organisation, keyboard and preferences', async () => {
   await page.keyboard.press('Control+l');
   await expect(page.getByTestId('follow-up-text')).toBeFocused();
 
-  // Right-click: rename, snooze (then wake), delete a finished task after confirming.
+  // Right-click: rename, snooze (then wake), delete a finished task (no confirmation).
   await row(page, 'Greeting').click({ button: 'right' });
   await page.getByTestId('menu-rename').click();
   await page.getByTestId('rename-input').fill('Greeting page');
@@ -60,7 +60,6 @@ test('sidebar organisation, keyboard and preferences', async () => {
   await expect.poll(() => section(page, 'Greeting page')).toBe('snoozed');
   await row(page, 'Throwaway').click({ button: 'right' });
   await page.getByTestId('menu-delete').click();
-  await page.getByTestId('delete-confirm').click();
   await expect(row(page, 'Throwaway')).toHaveCount(0);
 
   // Keyboard in the sidebar: Up/Down and Enter open a task; Esc from the main area goes back to its row.

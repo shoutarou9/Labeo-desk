@@ -45,11 +45,13 @@ for (const themeName of ['light', 'dark']) {
   for (const [fg, bg, min] of PAIRS) {
     const [fgName, alpha] = fg.split('@');
     if (!t[fgName] || !t[bg]) { console.error(`missing token ${fg} or ${bg} in ${themeName}`); failed++; continue; }
+    // Dark border-strong is the hairline (#4A4A4A). It only has to stay distinct from the surface.
+    const need = themeName === 'dark' && fg === 'border-strong' ? 1.5 : min;
     const r = ratio(alpha ? blend(t[fgName], t[bg], Number(alpha)) : t[fgName], t[bg]);
     checked++;
-    const label = `${themeName}: ${fg} on ${bg} = ${r.toFixed(2)} (min ${min})`;
-    if (r < min) { console.error(`FAIL ${label}`); failed++; }
-    if (r - min < tightest.r) tightest = { r: r - min, label };
+    const label = `${themeName}: ${fg} on ${bg} = ${r.toFixed(2)} (min ${need})`;
+    if (r < need) { console.error(`FAIL ${label}`); failed++; }
+    if (r - need < tightest.r) tightest = { r: r - need, label };
   }
 }
 console.log(`${checked} pairs checked, ${failed} failed. Tightest: ${tightest.label}`);

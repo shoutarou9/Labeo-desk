@@ -1,8 +1,8 @@
-/** Custom title bar (Windows window controls overlay). Dark and light match tokens.css canvas and secondary text. */
+/** Custom title bar (Windows window controls overlay). Dark matches the chat sidebar the buttons sit on, not the canvas token. */
 export const TITLE_BAR_HEIGHT = 32;
 
 export const TITLE_BAR_OVERLAY = {
-  dark: { color: '#0E0E10', symbolColor: '#9898A0', height: TITLE_BAR_HEIGHT },
+  dark: { color: '#141416', symbolColor: '#9D9D9D', height: TITLE_BAR_HEIGHT },
   light: { color: '#FFFFFF', symbolColor: '#55555D', height: TITLE_BAR_HEIGHT },
 } as const;
 

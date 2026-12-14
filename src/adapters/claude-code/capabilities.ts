@@ -54,8 +54,9 @@ const OTHER_CREDENTIALS = [
 /**
  * Claude auth (docs/07, Claude auth policy; https://code.claude.com/docs/en/legal-and-compliance):
  *  - subscription-login = the login the user's own, locally installed, unmodified `claude` CLI already has. Labeo
- *    drives that CLI through the Agent SDK and never offers its own Claude.ai login, never starts the CLI's login,
- *    and never collects, stores, reads or intermediates Claude.ai credentials or session tokens. Allowed in every build.
+ *    drives that CLI through the Agent SDK. Settings may open `claude auth login` in a console the user finishes
+ *    themselves. Labeo never offers its own Claude.ai login and never collects, stores, reads or intermediates
+ *    Claude.ai credentials or session tokens. Allowed in every build.
  *  - api-key = optional alternative: the user's own Anthropic API key, injected as ANTHROPIC_API_KEY.
  */
 export const CLAUDE_AUTH_MODES: NonEmptyArray<AuthModeOffer> = [

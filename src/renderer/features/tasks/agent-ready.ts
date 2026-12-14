@@ -29,7 +29,7 @@ export function agentReady(a: AgentView | undefined): AgentReadiness {
     || auth.signIn?.status === 'succeeded'
     || cliUsable;
   if (!signedIn && auth.cliSignedIn === true) return { ok: false, why: t('newTask.cliLoginNotAllowed'), short: t('newTask.apiKeyNeeded') };
-  // Not signed in anywhere: say how to sign in with the CLI's own flow (Labeo never starts a Claude.ai login itself).
+  // Not signed in anywhere: the composer says how to sign in. Settings opens the official CLI login in a terminal.
   if (!signedIn && auth.subscriptionAllowed === true && auth.subscriptionLoginCommand) {
     return { ok: false, why: t('settings.cliLoginCommand', { command: auth.subscriptionLoginCommand }), short: t('settings.notSignedIn').replace(/\.$/, '') };
   }

@@ -353,7 +353,7 @@ export class TaskViewService {
       if (!project) return { ok: false, error: { kind: 'project-not-found' } };
       const task: Task = {
         id, projectId: project.id, title: req.title.trim() || req.instruction.trim().split('\n')[0]!.slice(0, 80), instruction: req.instruction.trim(),
-        agentId: req.agentId, model: req.model ?? null, effort: req.effort ?? null, ...(req.teammate ? { teammate: req.teammate } : {}), origin: { kind: 'user' }, baseBranch: project.defaultBaseBranch, extraRuleSetIds: [...req.ruleSetIds],
+        agentId: req.agentId, model: req.model ?? null, effort: req.effort ?? null, origin: { kind: 'user' }, baseBranch: project.defaultBaseBranch, extraRuleSetIds: [...req.ruleSetIds],
         retryPolicy: DEFAULT_RETRY, priority: 'normal', createdAt: at, runIds: [], revision: 1,
         state: req.start ? { status: 'queued', since: at, next: { kind: 'first' }, notBefore: null } : { status: 'draft', since: at },
       };

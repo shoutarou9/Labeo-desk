@@ -3,11 +3,12 @@
 import { BrowserWindow, Menu, nativeImage, Tray, type NativeImage } from 'electron';
 import type { NotificationCounts } from '../core/types/notification';
 import { t } from '../shared/copy/catalogue';
-import { ATTENTION, BRAND, badgeText, drawBadge } from '../infra/notify/badge';
+import { ATTENTION, badgeText, drawBadge } from '../infra/notify/badge';
 import type { NotifyShell } from './headless';
-import { NOTIFICATIONS_CHANNEL as COUNTS_CHANNEL } from '../shared/ipc/contract';
+import { NOTIFICATIONS_CHANNEL as COUNTS_CHANNEL, NAVIGATE_CHANNEL, type NavigatePush } from '../shared/ipc/contract';
 
-export function createNotifyShell(o: { readonly window: () => BrowserWindow | null }) {
+/** `trayIcon`: the app icon at tray size (shown while no task needs the user; otherwise the count badge). */
+export function createNotifyShell(o: { readonly window: () => BrowserWindow | null; readonly trayIcon: NativeImage }) {
   let tray: Tray | null = null;
   let lastCounts: NotificationCounts = { unread: 0, unreadByTask: {}, tasksNeedingYou: 0 };
   let running = 0;
@@ -27,7 +28,7 @@ export function createNotifyShell(o: { readonly window: () => BrowserWindow | nu
     const need = lastCounts.tasksNeedingYou;
     const status = [running > 0 ? t('notify.trayRunning', { n: String(running) }) : t('notify.trayIdle'), need > 0 ? t('notify.trayNeedYou', { n: String(need) }) : null].filter(Boolean).join(' · ');
     tray.setToolTip(`Labeo · ${status}`);
-    tray.setImage(need > 0 ? image(badgeText(need), 16, ATTENTION) : image('L', 16, BRAND));
+    tray.setImage(need > 0 ? image(badgeText(need), 16, ATTENTION) : o.trayIcon);
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: t('notify.trayOpen'), click: show },
       { label: status, enabled: false },
@@ -59,8 +60,13 @@ export function createNotifyShell(o: { readonly window: () => BrowserWindow | nu
     startTray(onQuit: () => void) {
       quitRequested = onQuit;
       if (tray) return;
-      tray = new Tray(image('L', 16, BRAND));
-      tray.on('click', show);
+      tray = new Tray(o.trayIcon);
+      // A click shows the window; while something waits for the user, it also opens the most recent waiting chat.
+      tray.on('click', () => {
+        show();
+        const w = o.window();
+        if (lastCounts.tasksNeedingYou > 0 && w && !w.isDestroyed()) w.webContents.send(NAVIGATE_CHANNEL, { taskId: null, focus: 'inbox' } satisfies NavigatePush);
+      });
       refreshTray();
     },
     show,

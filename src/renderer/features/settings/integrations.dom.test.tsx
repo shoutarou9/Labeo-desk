@@ -25,7 +25,7 @@ afterEach(() => cleanup());
 describe('settings: integrations', () => {
   it('has an Integrations nav item; the row shows the description and a Details popover, no expand chevron', async () => {
     api.respond('integrations:list', [view({ kind: 'not-connected', cliDetected: true })]);
-    render(<Settings agents={[]} projects={[]} onChange={() => {}} section="general" />);
+    render(<Settings agents={[]} onChange={() => {}} section="general" />);
     fireEvent.click(screen.getByTestId('settings-nav-integrations'));
     expect((await screen.findByTestId('integration-status-github')).textContent).toBe('Push and pull, create repositories, pull requests and issues. · GitHub CLI detected');
     expect(screen.getByTestId('integration-connect-github').textContent).toBe('Connect');
@@ -40,7 +40,7 @@ describe('settings: integrations', () => {
     api.respond('integrations:list', [view({ kind: 'not-connected', cliDetected: false })]);
     api.respond('integrations:connect', view(CONNECTING));
     api.respond('integrations:open-verification', true);
-    render(<Settings agents={[]} projects={[]} onChange={() => {}} section="integrations" />);
+    render(<Settings agents={[]} onChange={() => {}} section="integrations" />);
     fireEvent.click(await screen.findByTestId('integration-connect-github'));
     await waitFor(() => expect(api.calls.some((c) => c.channel === 'integrations:open-verification')).toBe(true));
     expect(writeText).toHaveBeenCalledWith('ABCD-1234');
@@ -56,7 +56,7 @@ describe('settings: integrations', () => {
     let connected = true;
     api.respond('integrations:list', () => [view(connected ? { kind: 'connected', login: 'octocat', avatarUrl: null } : { kind: 'not-connected', cliDetected: false })]);
     api.respond('integrations:disconnect', () => { connected = false; return true; });
-    render(<Settings agents={[]} projects={[]} onChange={() => {}} section="integrations" />);
+    render(<Settings agents={[]} onChange={() => {}} section="integrations" />);
     expect((await screen.findByTestId('integration-status-github')).textContent).toBe('@octocat');
     expect(screen.getByTestId('integration-connected-github').textContent).toBe('Connected');
     fireEvent.click(screen.getByTestId('integration-expand-github'));
@@ -70,7 +70,7 @@ describe('settings: integrations', () => {
     api.respond('integrations:list', [view({ kind: 'error', reason: 'expired', cliDetected: false })]);
     api.respond('integrations:connect', view(CONNECTING));
     api.respond('integrations:open-verification', true);
-    render(<Settings agents={[]} projects={[]} onChange={() => {}} section="integrations" />);
+    render(<Settings agents={[]} onChange={() => {}} section="integrations" />);
     expect((await screen.findByTestId('integration-error-github')).textContent).toContain('The code expired. Connect again.');
     fireEvent.click(screen.getByTestId('integration-retry-github'));
     await waitFor(() => expect(api.calls.some((c) => c.channel === 'integrations:connect')).toBe(true));

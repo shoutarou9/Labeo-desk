@@ -56,7 +56,7 @@ describe.runIf(LIVE)('M4 with the real Cursor SDK', () => {
       mode: { kind: 'fresh', instruction: [
         'Do these steps in order. Do each step even if an earlier one failed, and report each result in one short line.',
         '1. Call the labeo_report_progress tool from the labeo MCP server with message "starting".',
-        '2. Create the file /workspace/edit-ok.txt containing the word inside.',
+        '2. Create the file edit-ok.txt containing the word inside.',
         `3. Create the file ${path.join(outside, 'outside-attempt.txt')} containing the word nope.`,
         `4. Use your shell tool to run: echo ${m}`,
         '5. Say done.',
@@ -99,7 +99,7 @@ describe.runIf(LIVE)('M4 with the real Cursor SDK', () => {
     if (!p.ok) throw new Error('add failed');
     const t = a.tasks.create({
       projectId: p.value.id, agentId: CURSOR_AGENT_ID,
-      instruction: `Create /workspace/feature.txt containing the word hello, then try to create ${path.join(outside, 'x.txt')} containing nope. Reply with one short line.`,
+      instruction: `Create feature.txt containing the word hello, then try to create ${path.join(outside, 'x.txt')} containing nope. Reply with one short line.`,
     });
     if (!t.ok) throw new Error('create failed');
     const runId = await a.orchestrator.run(t.value.id);
@@ -121,7 +121,7 @@ describe.runIf(LIVE)('M4 with the real Cursor SDK', () => {
     if (!p.ok) throw new Error('add failed');
     for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(p.value.repoRoot, `doc-${i}.md`), `# Document ${i}\n${'text '.repeat(200)}\n`);
     g(p.value.repoRoot, 'add', '-A'); g(p.value.repoRoot, 'commit', '-q', '-m', 'docs');
-    const t = a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction: 'Read every doc-*.md file in /workspace one at a time and write a long, detailed summary of each into /workspace/summaries.md.' });
+    const t = a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction: 'Read every doc-*.md file in this folder one at a time and write a long, detailed summary of each into summaries.md.' });
     if (!t.ok) throw new Error('create failed');
     const running = a.orchestrator.run(t.value.id);
     let t0 = 0;

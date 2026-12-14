@@ -70,3 +70,13 @@ export const ASK_AS_CONVERSATION = [
   'Never emit decision or choice blocks (no fenced labeo-decision / labeo-choice blocks, no option buttons) and do not call labeo_request_decision.',
   'If the reply is not an answer (a different question or request), handle that first, then ask your original question again if it is still relevant.',
 ].join('\n');
+
+/**
+ * The instruction both adapters add to every run, the same way as {@link ASK_AS_CONVERSATION}: put a skill back only
+ * through the Labeo tools, and leave the vault's changelog and history files untouched.
+ */
+export const RESTORE_SKILL_VERSION = [
+  '## Restoring a skill',
+  'When the user asks to restore a skill to an earlier version, first call labeo_skill_history to confirm the versions, then restore the requested version with labeo_restore_skill.',
+  'Do not edit CHANGELOG.md or files in history directly.',
+].join('\n');

@@ -27,6 +27,9 @@ describe('installed-app data separation', () => {
     const env = { LOCALAPPDATA: 'C:\\L' };
     expect(labeoPaths(env, true).root).toBe(path.join('C:\\L', 'Labeo-App'));
     expect(labeoPaths(env, false).root).toBe(path.join('C:\\L', 'Labeo'));
+    expect(labeoPaths(env, false).skills).toBe(path.join('C:\\L', 'Labeo', 'skills'));
+    expect(labeoPaths(env, true).skills).toBe(path.join('C:\\L', 'Labeo-App', 'skills'));
     expect(labeoPaths({ ...env, LABEO_DATA_ROOT: 'D:\\x' }, true).root).toBe('D:\\x');
+    expect(labeoPaths({ ...env, LABEO_DATA_ROOT: 'D:\\x' }, true).skills).toBe(path.join('D:\\x', 'skills'));
   });
 });

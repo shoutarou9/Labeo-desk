@@ -26,7 +26,11 @@ const SYSTEM_INIT = template((m) => m.type === 'system' && m.subtype === 'init')
 const RESULT = template((m) => m.type === 'result');
 
 const args = process.argv.slice(2);
-const argOf = (flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] ?? '' : null; };
+const argOf = (flag: string) => {
+  const eq = args.find((a) => a.startsWith(`${flag}=`)); // the SDK passes some flags as `--flag=value`
+  if (eq !== undefined) return eq.slice(flag.length + 1);
+  const i = args.indexOf(flag); return i >= 0 ? args[i + 1] ?? '' : null;
+};
 // Probe commands (docs/05 "Auth probe"): the version, and the whitelisted auth fields (no account details here).
 if (args[0] === '--version') { process.stdout.write(`${VERSION} (Claude Code)\n`); process.exit(0); }
 if (args[0] === 'auth' && args[1] === 'status') {
@@ -95,6 +99,13 @@ async function canUseTool(tool: string, input: Record<string, unknown>, extra: R
   assistant([{ type: 'tool_use', id: toolUseId, name: tool, input }]);
   const allowed = (argOf('--allowedTools') ?? '').split(',');
   if (allowed.includes(tool)) return { behavior: 'allow' }; // pre-allowed tools never reach the callback (spike: mcp__labeo__*)
+  // Like the real CLI's acceptEdits mode: file edits inside the working folder apply without a prompt.
+  const real = (p: string) => { try { return fs.realpathSync.native(p); } catch { return p; } };
+  const target = typeof input.file_path === 'string' ? path.join(real(path.dirname(path.resolve(cwd, input.file_path))), path.basename(input.file_path)) : null;
+  const rel = target ? path.relative(real(cwd), target) : '..';
+  if (argOf('--permission-mode') === 'acceptEdits' && ['Write', 'Edit', 'MultiEdit'].includes(tool) && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    return { behavior: 'allow' };
+  }
   const answer = new Promise<Record<string, unknown>>((r) => waiting.set(id, r));
   out({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, display_name: tool, input, tool_use_id: toolUseId, ...extra } });
   return answer;
@@ -114,6 +125,18 @@ const SCENARIOS: Record<string, (instruction: string) => Promise<void>> = {
   async approval() {
     const a = await canUseTool('Bash', { command: 'node -e 1' });
     result(a.behavior === 'allow' ? 'allowed' : 'denied');
+  },
+  /** Reads and a search, then a delete. */
+  async 'reads-then-delete'() {
+    const reads: [string, Record<string, unknown>][] = [
+      ['Bash', { command: 'git status' }], ['Bash', { command: 'sed -n 1,20p README.md' }],
+      ['Read', { file_path: path.join(cwd, 'README.md') }], ['Grep', { pattern: 'shop', path: cwd }],
+    ];
+    for (const [tool, input] of reads) await canUseTool(tool, input);
+    text('I read the README and the git status. old-notes.md is unused, so I asked before deleting it.');
+    const a = await canUseTool('Bash', { command: 'rm old-notes.md' });
+    if (a.behavior === 'allow') fs.rmSync(path.join(cwd, 'old-notes.md'), { force: true });
+    result(a.behavior === 'allow' ? 'Deleted old-notes.md.' : 'Kept old-notes.md.');
   },
   async 'approval-twice'() {
     const suggestions = [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'node -e 1' }], behavior: 'allow', destination: 'session' }];

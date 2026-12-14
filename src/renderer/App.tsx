@@ -1,6 +1,7 @@
 import { Button } from './design-system/Button';
-// Agent workspace: one window = one folder. The user reads chats and diffs; agents edit the folder.
-// File menu (and accelerators) drive new chat / open / close; no file-editing UI.
+// Agent workspace: the left rail lists each folder the user has opened, with that folder's chats.
+// Opening a folder adds that project (any folder on this PC). Ctrl+B hides the chat.
+// Settings, onboarding and new-project pages take the whole window.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, AddProjectError } from '../core/types/project';
 import type { AgentView, TaskSummary } from '../core/types/task-view';
@@ -11,15 +12,17 @@ import { call } from './api';
 import { Onboarding, type Notice } from './features/board/Board';
 import { ChatDraftView } from './features/tasks/ChatDraftView';
 import { TaskDetailView } from './features/tasks/TaskDetailView';
+import { useDeleteChat } from './features/tasks/use-delete-chat';
 import { Settings } from './features/settings/Settings';
 import { useTaskList } from './features/tasks/hooks';
-import { Inbox } from './features/inbox/Inbox';
 import { useNotificationCounts } from './features/inbox/hooks';
-import { Sidebar } from './features/sidebar/Sidebar';
-import { WindowChrome } from './features/chrome/WindowChrome';
-import { buildModel, byProject, nextNeedingYou } from './features/sidebar/model';
+import { useTitlebarOverlay } from './features/chrome/WindowChrome';
+import { nextNeedingYou } from './features/chat-nav/model';
+import { buildTree, chatOfThread, type TreeChat } from './features/chat-nav/tree';
+import { AiRail } from './features/chat-nav/AiRail';
+import { ChatSwitcher, OPEN_CHAT_SEARCH } from './features/chat-nav/ChatSwitcher';
+import { ChatNavContext } from './design-system/ChatLayout';
 import { useUiPrefs } from './features/prefs/hooks';
-import { Icon } from './design-system/icons';
 import { LabeoChatView } from './features/labeo/LabeoChatView';
 import { useLabeoList } from './features/labeo/hooks';
 import { ThreadBreadcrumb } from './features/labeo/ThreadBreadcrumb';
@@ -31,36 +34,48 @@ const ADD_ERROR_KEY: Record<AddProjectError['kind'], CopyKey> = {
 const ACTIVE_AGENT = new Set(['queued', 'running', 'needs-decision']);
 
 type Route =
+  /** Nothing chosen yet: a new chat in the open project (Onboarding when no project is open). */
   | { name: 'home' }
-  | { name: 'inbox' }
-  | { name: 'settings'; section?: 'general' | 'agents' | 'projects' | 'keyboard'; nonce?: number }
+  | { name: 'settings'; section?: 'general' | 'agents' | 'keyboard'; nonce?: number }
   | { name: 'draft'; projectId: string; nonce: number }
   | { name: 'task'; id: string; focus?: NotificationFocus; nonce?: number }
   | { name: 'new-project'; nonce: number }
   /** The Labeo chat (`id: null` = a new one, created on the first message). */
   | { name: 'labeo'; id: string | null; nonce: number };
 
-const MIN_W = 220;
-const MAX_W = 420;
+/** Agent chats newest first (Ctrl+J order, and the next chat after a delete). */
+const newestFirst = (tasks: readonly TaskSummary[]) => [...tasks].sort((a, b) => (Date.parse(b.lastActivityAt) || 0) - (Date.parse(a.lastActivityAt) || 0));
 
-/** Every chat in the order the sidebar shows it (for Ctrl+J). Closed sections are skipped. */
-function sidebarOrder(tasks: readonly TaskSummary[], now: number, query: string, project: string, groupByProject: boolean, closed: readonly string[]): TaskSummary[] {
-  const m = buildModel(tasks, now, query, project);
-  const shut = new Set(closed);
-  const active = groupByProject ? byProject(m.active).flatMap((g) => (shut.has(`project:${g.projectId}`) ? [] : g.tasks)) : [...m.active];
-  return [...m.pinned, ...active, ...(shut.has('snoozed') ? [] : m.snoozed), ...(shut.has('settled') ? [] : m.settled)];
+/** Sidebar folders: the saved list, or the last project when the list has never been stored. */
+function listedProjectIds(saved: readonly string[] | undefined, lastProjectId: string | null, known: ReadonlySet<string>): string[] {
+  const raw = saved ?? (lastProjectId ? [lastProjectId] : []);
+  return raw.filter((id, i) => known.has(id) && raw.indexOf(id) === i);
+}
+
+/** Drop a folder from the sidebar. Closing the active one selects the folder that takes its place, or the one above. */
+function closeOpenProject(ids: readonly string[], projectId: string, active: string | null): { ids: string[]; active: string | null } {
+  const idx = ids.indexOf(projectId);
+  const next = ids.filter((id) => id !== projectId);
+  if (active !== projectId) return { ids: next, active };
+  return { ids: next, active: next[idx] ?? next[idx - 1] ?? null };
+}
+
+function folderLabel(repoRoot: string, name: string): string {
+  return repoRoot.split(/[\\/]/).filter(Boolean).at(-1) || name;
 }
 
 export function App() {
+  useTitlebarOverlay();
   const [projects, setProjects] = useState<readonly Project[] | null>(null);
   const [agents, setAgents] = useState<readonly AgentView[] | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [route, setRoute] = useState<Route>({ name: 'home' });
-  const [query, setQuery] = useState('');
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [prefs, setPrefs] = useUiPrefs();
-  const [width, setWidth] = useState<number | null>(null);
+  /** Agent a new direct chat is aimed at (null = Auto). The left rail sets it. */
+  const [draftAgentId, setDraftAgentId] = useState<string | null>(null);
+  /** Agent the Labeo chat sends the next message to (null = Auto). */
+  const [labeoAgentId, setLabeoAgentId] = useState<string | null>(null);
   const [closeFolderConfirm, setCloseFolderConfirm] = useState(false);
   const [closingFolder, setClosingFolder] = useState(false);
   const tasks = useTaskList();
@@ -80,30 +95,43 @@ export function App() {
   }, [refreshProjects, refreshAgents]);
 
   const list = tasks.list.state === 'ready' ? tasks.list.value : [];
-  /** The single open folder in this window (null = Home empty state). */
-  const openProjectId =
-    prefs.lastProjectId && projects?.some((p) => p.id === prefs.lastProjectId) ? prefs.lastProjectId : null;
+  const knownProjectIds = useMemo(() => new Set(projects?.map((p) => p.id) ?? []), [projects]);
+  /** Folders in the sidebar. A missing saved list is the last project, so the first launch still shows it. */
+  const openIds = useMemo(
+    () => (projects ? listedProjectIds(prefs.openProjectIds, prefs.lastProjectId, knownProjectIds) : []),
+    [projects, prefs.openProjectIds, prefs.lastProjectId, knownProjectIds],
+  );
+  const openProjectId = prefs.lastProjectId && openIds.includes(prefs.lastProjectId) ? prefs.lastProjectId : openIds[0] ?? null;
   const openProject = openProjectId ? projects?.find((p) => p.id === openProjectId) ?? null : null;
+  const railFolders = useMemo(
+    () => openIds.flatMap((id) => {
+      const p = projects?.find((x) => x.id === id);
+      return p ? [{ id: p.id, name: folderLabel(p.repoRoot, p.name) }] : [];
+    }),
+    [openIds, projects],
+  );
   const folderTasks = useMemo(
     () => (openProjectId ? list.filter((x) => x.projectId === openProjectId) : []),
     [list, openProjectId],
   );
   const selected = route.name === 'task' ? folderTasks.find((x) => x.id === route.id) ?? null : null;
-  const collapsed = prefs.sidebarCollapsed;
-  const expand = useCallback(() => setPrefs({ sidebarCollapsed: false }), [setPrefs]);
+  const chatHidden = prefs.chatHidden;
+  const toggleChat = useCallback(() => setPrefs({ chatHidden: !chatHidden }), [chatHidden, setPrefs]);
+  const showChat = useCallback(() => { if (chatHidden) setPrefs({ chatHidden: false }); }, [chatHidden, setPrefs]);
 
   const rememberProject = useCallback((projectId: string | null) => {
-    if (prefs.lastProjectId !== projectId) setPrefs({ lastProjectId: projectId });
-  }, [prefs.lastProjectId, setPrefs]);
-
-  useEffect(() => window.labeo.onNavigate((n) => {
-    if (n.focus === 'home') { setRoute({ name: 'home' }); return; }
-    if (n.taskId === null || n.focus === 'inbox') { setRoute({ name: 'inbox' }); return; }
-    // Opening a chat from a toast also opens its folder in this window.
-    const task = (tasks.list.state === 'ready' ? tasks.list.value : []).find((x) => x.id === n.taskId);
-    if (task) rememberProject(task.projectId);
-    setRoute({ name: 'task', id: n.taskId, focus: n.focus, nonce: Date.now() });
-  }), [rememberProject, tasks.list]);
+    if (projectId === null) {
+      if (prefs.lastProjectId !== null) setPrefs({ lastProjectId: null });
+      return;
+    }
+    const base = prefs.openProjectIds ?? (prefs.lastProjectId ? [prefs.lastProjectId] : []);
+    const openProjectIds = base.includes(projectId) ? base : [...base, projectId];
+    const sameIds = prefs.openProjectIds !== undefined
+      && prefs.openProjectIds.length === openProjectIds.length
+      && prefs.openProjectIds.every((id, i) => id === openProjectIds[i]);
+    if (prefs.lastProjectId === projectId && sameIds) return;
+    setPrefs({ lastProjectId: projectId, openProjectIds });
+  }, [prefs.lastProjectId, prefs.openProjectIds, setPrefs]);
 
   const recordRecent = useCallback(async (folderPath: string | undefined) => {
     if (!folderPath) return;
@@ -113,15 +141,16 @@ export function App() {
   const openFolder = useCallback((projectId: string, folderPath?: string) => {
     rememberProject(projectId);
     void recordRecent(folderPath ?? projects?.find((p) => p.id === projectId)?.repoRoot);
-    setRoute({ name: 'draft', projectId, nonce: Date.now() });
+    setRoute({ name: 'home' });
   }, [rememberProject, recordRecent, projects]);
 
-  const openDraft = useCallback((projectId: string) => {
-    setPickerOpen(false);
+  const openDraft = useCallback((projectId: string, agentId: string | null = null) => {
     rememberProject(projectId);
+    setDraftAgentId(agentId);
     setRoute({ name: 'draft', projectId, nonce: Date.now() });
   }, [rememberProject]);
 
+  /** A new chat in the open project (Onboarding when none is open). */
   const goHome = useCallback(() => {
     if (!openProjectId) { setRoute({ name: 'home' }); return; }
     openDraft(openProjectId);
@@ -151,44 +180,85 @@ export function App() {
   const openThread = useCallback((id: string) => {
     const x = list.find((t) => t.id === id);
     if (x) rememberProject(x.projectId);
+    showChat();
     setRoute({ name: 'task', id });
-  }, [list, rememberProject]);
+  }, [list, rememberProject, showChat]);
   const allLabeo = labeo.list.state === 'ready' ? labeo.list.value : [];
   const openLabeo = useCallback((id: string) => {
     const c = allLabeo.find((x) => x.id === id);
     if (c) rememberProject(c.projectId);
+    setLabeoAgentId(null);
+    showChat();
     setRoute({ name: 'labeo', id, nonce: Date.now() });
-  }, [allLabeo, rememberProject]);
+  }, [allLabeo, rememberProject, showChat]);
   const newLabeo = useCallback((projectId: string) => {
     rememberProject(projectId);
+    setLabeoAgentId(null);
+    showChat();
     setRoute({ name: 'labeo', id: null, nonce: Date.now() });
-  }, [rememberProject]);
+  }, [rememberProject, showChat]);
+  /** Open that folder's chat. A folder header keeps the current chat when it is already this project. */
+  const pickRailFolder = useCallback((projectId: string) => {
+    rememberProject(projectId);
+    showChat();
+    if (projectId === openProjectId && (route.name === 'labeo' || route.name === 'task')) return;
+    const recent = allLabeo.filter((c) => c.projectId === projectId)
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
+    setRoute({ name: 'labeo', id: recent?.id ?? null, nonce: Date.now() });
+  }, [rememberProject, showChat, openProjectId, route.name, allLabeo]);
+  /** A chat of the dropdown: a Labeo chat, or a standalone agent chat. */
+  const openTreeChat = useCallback((c: TreeChat) => (c.kind === 'labeo' ? openLabeo(c.id) : openThread(c.id)), [openLabeo, openThread]);
+  const tree = useMemo(() => buildTree(projects ?? [], list, allLabeo), [projects, list, allLabeo]);
+
+  /** What waits for the user (Alt+2, the tray, a notification without a chat): the most recent waiting chat, if any. */
+  const openWaiting = useCallback(() => {
+    const waiting = tree.flatMap((pr) => pr.chats).filter((c) => c.waiting > 0)
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+    if (waiting[0]) openTreeChat(waiting[0]);
+  }, [tree, openTreeChat]);
+
+  useEffect(() => window.labeo.onNavigate((n) => {
+    if (n.focus === 'home') { goHome(); return; }
+    if (n.taskId === null) { openWaiting(); return; }
+    // Opening a chat from a notification also opens its folder in this window.
+    const task = list.find((x) => x.id === n.taskId);
+    if (task) rememberProject(task.projectId);
+    setRoute({ name: 'task', id: n.taskId, ...(n.focus === 'inbox' ? {} : { focus: n.focus }), nonce: Date.now() });
+  }), [rememberProject, list, goHome, openWaiting]);
 
   const newChat = useCallback(() => {
     if (!openProjectId) return;
+    showChat();
     openDraft(openProjectId);
-  }, [openProjectId, openDraft]);
+  }, [openProjectId, openDraft, showChat]);
 
-  const focusRow = useCallback(() => {
-    if (collapsed) expand();
-    setTimeout(() => (document.querySelector<HTMLElement>('.task-row.selected .row-main') ?? document.querySelector<HTMLElement>('.row-main'))?.focus(), 0);
-  }, [collapsed, expand]);
-  const order = useMemo(
-    () => sidebarOrder(folderTasks, now, query, openProjectId ?? 'all', false, prefs.closedSections),
-    [folderTasks, now, query, openProjectId, prefs.closedSections],
-  );
+  /** Alt+1 and Esc from a chat: the project / chat dropdown. */
+  const focusNav = useCallback(() => {
+    showChat();
+    setTimeout(() => document.querySelector<HTMLElement>('[data-testid="chat-switch"]')?.focus(), 0);
+  }, [showChat]);
+  const order = useMemo(() => newestFirst(folderTasks), [folderTasks]);
+  const openSettings = useCallback((section?: 'agents') => setRoute({ name: 'settings', ...(section ? { section } : {}), nonce: Date.now() }), []);
 
   /** After a chat is deleted: if it was open, select the next chat in the list (or the previous), else New chat. */
+  /**
+   * After a chat (Labeo or agent) was deleted: reload the lists and, when it was the open chat (or the open thread was
+   * one of its sessions), open the most recent remaining chat of its project, or a new chat when none remain.
+   */
   const afterDelete = useCallback((deletedId: string) => {
-    tasks.reload();
-    if (route.name !== 'task' || route.id !== deletedId) return;
-    const i = order.findIndex((x) => x.id === deletedId);
-    const rest = order.filter((x) => x.id !== deletedId);
-    const next = i < 0 ? rest[0] : rest[Math.min(i, rest.length - 1)];
-    if (next) setRoute({ name: 'task', id: next.id });
-    else if (openProjectId) openDraft(openProjectId);
+    labeo.reload(); tasks.reload();
+    const openChatId = route.name === 'labeo' ? route.id : route.name === 'task' ? chatOfThread(tree, route.id)?.chat.id ?? route.id : null;
+    if (openChatId !== deletedId) return;
+    const project = tree.find((p) => p.chats.some((c) => c.id === deletedId))?.id ?? openProjectId;
+    const next = (tree.find((p) => p.id === project)?.chats ?? []).filter((c) => c.id !== deletedId)
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
+    if (next) openTreeChat(next);
+    else if (project) newLabeo(project);
     else setRoute({ name: 'home' });
-  }, [tasks, route, order, openProjectId, openDraft]);
+  }, [labeo, tasks, route, tree, openProjectId, openTreeChat, newLabeo]);
+  /** "Delete chat" from the switcher's row menu or the Delete key on a row: deletes at once; a failure shows a toast. */
+  const deletion = useDeleteChat(afterDelete);
+  const deleteTreeChat = useCallback((c: TreeChat) => void deletion.remove(c.kind, c.id), [deletion.remove]);
 
   useEffect(() => {
     window.labeo.chrome.setMenuContext({
@@ -198,6 +268,7 @@ export function App() {
   }, [openProjectId, route.name]);
 
   const addOrOpen = useCallback(async (path: string) => {
+    setNotice(null);
     const r = await window.labeo.invoke('projects:add', { path });
     if (!r.ok) { setNotice({ kind: 'error', text: t('project.notFound') }); return; }
     await refreshProjects();
@@ -218,17 +289,22 @@ export function App() {
     if (r.ok && r.value) await addOrOpen(r.value);
   }, [addOrOpen]);
 
+  const dismissRailFolder = useCallback((projectId: string) => {
+    const next = closeOpenProject(openIds, projectId, openProjectId);
+    setPrefs({ openProjectIds: next.ids, lastProjectId: next.active });
+    if (next.active !== openProjectId) setRoute({ name: 'home' });
+  }, [openIds, openProjectId, setPrefs]);
+
   const finishCloseFolder = useCallback(async () => {
     if (!openProjectId) return;
     setClosingFolder(true);
     try {
       await window.labeo.closeFolder(openProjectId);
     } catch { /* still close the view */ }
-    rememberProject(null);
+    dismissRailFolder(openProjectId);
     setCloseFolderConfirm(false);
     setClosingFolder(false);
-    setRoute({ name: 'home' });
-  }, [openProjectId, rememberProject]);
+  }, [openProjectId, dismissRailFolder]);
 
   const requestCloseFolder = useCallback(() => {
     if (!openProjectId) return;
@@ -239,9 +315,8 @@ export function App() {
 
   const closeChat = useCallback(() => {
     if (route.name !== 'task' && route.name !== 'draft' && route.name !== 'labeo') return;
-    if (openProjectId) openDraft(openProjectId);
-    else setRoute({ name: 'home' });
-  }, [route.name, openProjectId, openDraft]);
+    setRoute({ name: 'home' });
+  }, [route.name]);
 
   useEffect(() => window.labeo.onMenuCommand((cmd: MenuCommand) => {
     if (cmd.kind === 'new-chat') newChat();
@@ -265,46 +340,36 @@ export function App() {
         const next = nextNeedingYou(order, route.name === 'task' ? route.id : null) ?? nextNeedingYou(folderTasks, route.name === 'task' ? route.id : null);
         if (next) setRoute({ name: 'task', id: next.id, focus: 'decision', nonce: Date.now() });
       }
-      else if (e.ctrlKey && k === 'k') { e.preventDefault(); if (collapsed) expand(); setTimeout(() => document.getElementById('sidebar-search')?.focus(), 0); }
-      else if (e.ctrlKey && !e.shiftKey && k === 'b') { e.preventDefault(); setPrefs({ sidebarCollapsed: !collapsed }); }
+      else if (e.ctrlKey && !e.shiftKey && k === 'b') { e.preventDefault(); toggleChat(); }
+      else if (e.ctrlKey && !e.shiftKey && k === 'k' && openProjectId && route.name !== 'settings' && route.name !== 'new-project') {
+        // Search chats: the chat sidebar's dropdown opens with its search field focused.
+        e.preventDefault();
+        showChat();
+        setTimeout(() => window.dispatchEvent(new Event(OPEN_CHAT_SEARCH)), 0);
+      }
       else if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault();
-        if (e.key === '1') focusRow();
-        else if (e.key === '2') setRoute({ name: 'inbox' });
-        else setRoute({ name: 'settings', ...(e.key === '3' ? { section: 'projects' as const } : {}), nonce: Date.now() });
+        if (e.key === '1') focusNav();
+        else if (e.key === '2') openWaiting();
+        else setRoute({ name: 'settings', nonce: Date.now() });
       }
       else if (e.key === 'Escape' && !typing && !el?.isContentEditable && !e.defaultPrevented) {
         if (closeFolderConfirm) { setCloseFolderConfirm(false); return; }
-        if (route.name === 'inbox' || route.name === 'settings' || route.name === 'new-project') goHome();
-        else if (main.current?.contains(el)) focusRow();
+        if (route.name === 'settings' || route.name === 'new-project') goHome();
+        else if (main.current?.contains(el)) focusNav();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [route, order, folderTasks, collapsed, expand, setPrefs, focusRow, goHome, closeFolderConfirm]);
+  }, [route, order, folderTasks, toggleChat, showChat, openProjectId, focusNav, goHome, closeFolderConfirm, openWaiting]);
 
-  const pick = useCallback(async () => {
-    const r = await window.labeo.invoke('projects:pick-folder', {});
-    if (r.ok && r.value) await addOrOpen(r.value);
-  }, [addOrOpen]);
+  const renameChat = useCallback((c: TreeChat, title: string) => {
+    const done = () => { labeo.reload(); tasks.reload(); };
+    void (c.kind === 'labeo' ? call('labeo:rename', { chatId: c.id, title }) : call('tasks:rename', { taskId: c.id, title })).then(done, done);
+  }, [labeo, tasks]);
 
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const x0 = e.clientX; const w0 = prefs.sidebarWidth;
-    const move = (ev: PointerEvent) => setWidth(Math.max(MIN_W, Math.min(MAX_W, w0 + ev.clientX - x0)));
-    const up = (ev: PointerEvent) => {
-      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
-      setWidth(null); setPrefs({ sidebarWidth: Math.max(MIN_W, Math.min(MAX_W, w0 + ev.clientX - x0)) });
-    };
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
-  };
-  const onResizeKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setPrefs({ sidebarWidth: Math.max(MIN_W, Math.min(MAX_W, prefs.sidebarWidth + (e.key === 'ArrowRight' ? 16 : -16))) }); }
-  };
-
-  const shell = { sidebarCollapsed: collapsed, onExpandSidebar: expand };
   const draftProject = route.name === 'draft' ? openProject : null;
-  const showEmpty = !openProjectId || route.name === 'home';
+  const showEmpty = !openProjectId;
   const folderProjects = openProject ? [openProject] : [];
 
   let content: React.ReactNode;
@@ -314,7 +379,7 @@ export function App() {
       <Onboarding
         key={route.nonce}
         startCreate
-        onCancel={() => (openProjectId ? openDraft(openProjectId) : setRoute({ name: 'home' }))}
+        onCancel={() => setRoute({ name: 'home' })}
         onAdded={async (p) => {
           await refreshProjects();
           const full = (await call('projects:list', {})).find((x) => x.id === p.id);
@@ -323,8 +388,7 @@ export function App() {
       />
     </div></div>
   );
-  else if (route.name === 'inbox') content = <Inbox onOpen={(id, focus) => setRoute({ name: 'task', id, focus, nonce: Date.now() })} {...shell} />;
-  else if (route.name === 'settings') content = <Settings key={route.nonce ?? 0} agents={agents} projects={projects} onChange={() => { void refreshAgents(false); void refreshProjects(); }} prefs={prefs} setPrefs={setPrefs} section={route.section ?? null} onPick={() => void pick()} onAdd={(p) => void addOrOpen(p)} notice={notice} onOpenChat={(id) => setRoute({ name: 'task', id })} {...shell} />;
+  else if (route.name === 'settings') content = <Settings key={route.nonce ?? 0} agents={agents} onChange={() => { void refreshAgents(false); void refreshProjects(); }} prefs={prefs} setPrefs={setPrefs} section={route.section ?? null} onOpenChat={(id) => setRoute({ name: 'task', id })} {...(openProjectId ? { onClose: goHome } : {})} />;
   else if (showEmpty) content = (
     <div className="page"><div className="page-body">
       <Onboarding
@@ -344,9 +408,10 @@ export function App() {
       agents={agents ?? []}
       onStarted={(id) => { tasks.reload(); setRoute({ name: 'task', id }); }}
       implementationAgentId={prefs.implementationAgent ?? null}
+      initialAgentId={draftAgentId}
+      onAgentChange={setDraftAgentId}
       onModelPicked={rememberModel}
       onEffortPicked={rememberEffort}
-      {...shell}
     />
   );
   else if (route.name === 'labeo' && openProject) content = (
@@ -354,50 +419,60 @@ export function App() {
       key={`${route.id ?? 'new'}-${route.id ? '' : route.nonce}`}
       chatId={route.id} project={openProject} agents={agents ?? []}
       onCreated={(id) => { labeo.reload(); tasks.reload(); setRoute({ name: 'labeo', id, nonce: Date.now() }); }}
-      onOpenSettings={() => setRoute({ name: 'settings', section: 'agents', nonce: Date.now() })}
-      onDeleted={() => { labeo.reload(); tasks.reload(); goHome(); }}
-      onTeammateChanged={labeo.reload}
+      onOpenSettings={() => openSettings('agents')}
       lastModelByAgent={prefs.lastModelByAgent} lastEffortByAgent={prefs.lastEffortByAgent} implementationAgentId={prefs.implementationAgent ?? null}
-      {...shell}
+      preferredAgentId={labeoAgentId} onAgentChange={setLabeoAgentId}
     />
   );
   else if (route.name === 'task') {
     const parent = allLabeo.find((c) => c.childTaskIds.includes(route.id as never)) ?? null;
     const crumbs = parent ? <ThreadBreadcrumb project={projects.find((p) => p.id === parent.projectId)?.name ?? ''} chat={parent.title} onOpenChat={() => openLabeo(parent.id)} /> : undefined;
-    content = <TaskDetailView breadcrumb={crumbs} key={route.id} taskId={route.id} focus={route.focus ?? null} focusNonce={route.nonce ?? 0} onBack={goHome} onModelPicked={rememberModel} onEffortPicked={rememberEffort} onDeleted={afterDelete} {...shell} />;
+    content = <TaskDetailView breadcrumb={crumbs} key={route.id} taskId={route.id} focus={route.focus ?? null} focusNonce={route.nonce ?? 0} onBack={goHome} onModelPicked={rememberModel} onEffortPicked={rememberEffort} onDeleted={afterDelete} />;
   }
   else content = <p className="muted pad" data-testid="home">{t('common.loading')}</p>;
 
-  const w = width ?? prefs.sidebarWidth;
-  const sideCurrent = route.name === 'home' || showEmpty ? 'home' : route.name === 'inbox' ? 'inbox' : route.name === 'settings' ? 'settings' : 'other';
-  const showSidebar = openProjectId !== null && route.name !== 'new-project';
-
+  // The chat sidebar's dropdown: the open project and chat; a thread opened from a Labeo chat shows that chat.
+  const current = route.name === 'labeo' ? route.id : route.name === 'task' ? chatOfThread(tree, route.id)?.chat.id ?? route.id : null;
+  const currentChat = current ? tree.flatMap((p) => p.chats).find((c) => c.id === current) ?? null : null;
+  const nav = openProject ? (
+    <ChatSwitcher
+      tree={tree} unreadByTask={counts.unreadByTask} now={now} currentId={current}
+      projectName={openProject.name} title={currentChat?.title ?? t('ws.newChat')}
+      onOpen={openTreeChat} onNew={newLabeo} onAddProject={() => void pickOpenFolder()} onRename={renameChat} onDelete={deleteTreeChat}
+    />
+  ) : null;
+  // Settings, onboarding (no project yet) and a new project take the whole window; otherwise the rail and the chat.
+  const fullPage = projects === null || showEmpty || route.name === 'settings' || route.name === 'new-project';
   return (
     <div className="app-frame">
-    <WindowChrome onHome={goHome} />
-    <div className={`app${collapsed || !showSidebar ? ' sidebar-collapsed' : ''}`} style={{ ['--sidebar-w' as string]: `${w}px` }}>
-      <a className="skip" href="#main">{t('nav.skip')}</a>
-      {showSidebar && !collapsed ? (
-        <>
-          <Sidebar
-            tasks={tasks.list}
-            projects={projects ?? []} unreadByTask={counts.unreadByTask}
-            selectedId={route.name === 'task' ? route.id : null} current={sideCurrent} onDeleted={afterDelete}
-            prefs={prefs} setPrefs={setPrefs} now={now} query={query} setQuery={setQuery}
-            projectFilter={openProjectId} setProjectFilter={() => {}}
-            pickerOpen={pickerOpen} setPickerOpen={setPickerOpen} currentProject={openProjectId}
-            onOpen={openThread} onNew={() => newChat()} onHome={goHome} onInbox={() => setRoute({ name: 'inbox' })}
-            onSettings={(section) => setRoute({ name: 'settings', ...(section ? { section } : {}), nonce: Date.now() })}
-            onReload={tasks.reload} onCollapse={() => setPrefs({ sidebarCollapsed: true })}
-            labeo={allLabeo} selectedLabeoId={route.name === 'labeo' ? route.id : null}
-            onOpenLabeo={openLabeo} onNewLabeo={newLabeo} onLabeoChanged={labeo.reload}
-          />
-          <div className="resizer" role="separator" aria-orientation="vertical" aria-label={t('ws.resize')} aria-valuenow={w} aria-valuemin={MIN_W} aria-valuemax={MAX_W} tabIndex={0}
-            onPointerDown={startResize} onKeyDown={onResizeKey} data-testid="sidebar-resizer" />
-        </>
-      ) : null}
-      <main className="app-main" id="main" ref={main} tabIndex={-1}>{content}</main>
-    </div>
+    <a className="skip" href="#main">{t('nav.skip')}</a>
+    {fullPage ? (
+      <main className="app-main app-page" id="main" ref={main} tabIndex={-1}>{content}</main>
+    ) : (
+      <div className={`workspace${chatHidden ? ' chat-hidden' : ''}`} data-testid="workspace">
+        <AiRail
+          folders={railFolders}
+          tree={tree}
+          activeFolderId={openProjectId}
+          currentChatId={current}
+          now={now}
+          onOpenFolder={() => void pickOpenFolder()}
+          onPickFolder={pickRailFolder}
+          onCloseFolder={dismissRailFolder}
+          onOpenChat={openTreeChat}
+          onDeleteChat={deleteTreeChat}
+          onNewChat={newLabeo}
+          onHome={goHome}
+          onSettings={() => openSettings()}
+        />
+        {/* Hidden with Ctrl+B, not unmounted: an unsent draft and the scroll position stay. */}
+        <main className="app-main chat-sidebar" id="main" ref={main} tabIndex={-1} aria-label={t('ws.sidebar')} hidden={chatHidden} data-testid="chat-sidebar">
+          <ChatNavContext.Provider value={nav}>{content}</ChatNavContext.Provider>
+        </main>
+      </div>
+    )}
+    {notice?.kind === 'error' ? <p className="notice notice-error small delete-toast" role="alert" onClick={() => setNotice(null)} data-testid="notice">{notice.text}</p> : null}
+    {deletion.error ? <p className="notice notice-error small delete-toast" role="alert" onClick={deletion.dismiss} data-testid="delete-error">{deletion.error}</p> : null}
     {closeFolderConfirm ? (
       <div className="scrim" onMouseDown={() => !closingFolder && setCloseFolderConfirm(false)}>
         <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-folder-title" onMouseDown={(e) => e.stopPropagation()} data-testid="close-folder-dialog"

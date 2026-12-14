@@ -78,7 +78,7 @@ export type AuthModeOffer =
   | {
       readonly mode: 'subscription-login';
       readonly legalStatus: AuthModeLegalStatus;
-      /** Shown to the user to run in their own terminal, e.g. "claude auth login". Labeo never runs it. */
+      /** The CLI's own login, e.g. "claude auth login". Settings may open it in a console; Labeo never reads the output. */
       readonly userLoginCommand: string;
       /** Short reason for the legal status, shown next to the option (copy catalogue key, not a sentence). */
       readonly legalNoteKey: string;

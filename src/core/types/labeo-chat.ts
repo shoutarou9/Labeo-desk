@@ -4,8 +4,8 @@ import type { AnyDecisionRequest } from './decision';
 import type { AgentId, IsoTimestamp, ProjectId, TaskId } from './primitives';
 
 /**
- * The Labeo chat: one conversation where Labeo acts as a manager. Each user message is routed to one agent by the
- * role descriptions the user wrote (Settings → Agents) and runs in this chat: the run itself happens in an agent
+ * The Labeo chat: one conversation where Labeo acts as a manager. Each user message goes to the agent the user picked
+ * in the composer (Auto = the Implementation agent) and runs in this chat: the run itself happens in an agent
  * session (a Task) that belongs to the chat and is never shown as a separate chat. Replies show inline here.
  *
  * Stored by main (settings table, key `labeo-chat:<id>`). Survives restarts; nothing here is a secret.
@@ -19,15 +19,13 @@ export interface LabeoChat {
   readonly entries: readonly LabeoEntry[];
   /** The composer's model pick per agent for this chat (absent agent = the user's defaults). */
   readonly models?: LabeoModelPicks | undefined;
-  /**
-   * Set when this chat is a teammate: a user-defined role chat (e.g. "Frontend") that always runs its own messages
-   * (no "Who should handle this?" card) with its role description in the agent's system prompt.
-   */
-  readonly teammate?: Teammate | undefined;
 }
 
-/** A teammate's name and the role description the user wrote for it. */
-export interface Teammate { readonly name: string; readonly role: string }
+/**
+ * How fast a turn's reply came, measured in main: from the user's send to the first streamed chunk of the reply, and
+ * to the end of the turn's last run. Milliseconds. `firstTokenMs` null: the reply never streamed any text.
+ */
+export interface ReplyTiming { readonly firstTokenMs: number | null; readonly totalMs: number }
 
 /** A model + effort pick for one agent; null = the agent's / model's default. */
 export interface LabeoModelPick { readonly model: string | null; readonly effort: string | null }
@@ -35,7 +33,8 @@ export type LabeoModelPicks = Readonly<Record<string, LabeoModelPick>>;
 
 /** How the agent for a handoff was picked. */
 export type RouteBy = 'model' | 'mention' | 'chip' | 'choice' | 'only-agent' | 'reply' | 'direct' | 'implementation-agent';
-// 'implementation-agent': Auto could not tell who fits, so the turn went to Settings → Agents "Implementation agent".
+// 'implementation-agent': Auto sent the turn to Settings → Agents "Implementation agent" (the default agent).
+// 'model' / 'choice': older turns, routed by role descriptions or picked on a choice card (no longer created).
 // 'direct': a message the user typed in an agent session before sessions were folded into the chat (startup fold-in).
 
 export type LabeoEntry =
@@ -53,6 +52,8 @@ export type LabeoEntry =
       readonly model?: string | null | undefined;
       /** Auto picked `from`, which could not run, so this agent took the turn instead (shown inline on the turn). */
       readonly fallback?: { readonly from: AgentId; readonly reason: FallbackReason } | undefined;
+      /** Set when the turn's run ended (absent: still running, or an older entry). */
+      readonly timing?: ReplyTiming | undefined;
     }
   /**
    * The match was unclear: the user picks the agent. `attachments`: staged tokens kept until the choice (staging is
@@ -82,21 +83,6 @@ export type FallbackReason = 'not-installed' | 'not-ready' | 'usage-limit' | 'no
 
 /** Why a handoff's run stopped, when the user has to act outside the chat (shown on that turn with a button). */
 export type HandoffBlock = 'usage-limit' | 'not-signed-in';
-
-/** A role description per agent, as the user wrote it (or the adapter's editable default). */
-export interface AgentRoleView {
-  readonly agentId: AgentId;
-  readonly displayName: string;
-  readonly mark: AgentMark;
-  /** What routing uses now: the user's text, or the default when the user has not written one. */
-  readonly role: string;
-  readonly defaultRole: string;
-  /** Catalogue key for showing the default in the UI language (absent: show `defaultRole` as is). */
-  readonly defaultRoleKey?: string | undefined;
-  readonly custom: boolean;
-  /** `@name` words that send a message straight to this agent ("claude", "cursor"). */
-  readonly mentions: readonly string[];
-}
 
 // ---- read models for the renderer ---------------------------------------------------------------------------------
 
@@ -150,7 +136,6 @@ export interface LabeoChatView {
   readonly items: readonly LabeoItemView[];
   /** The model picks remembered for this chat. */
   readonly models: LabeoModelPicks;
-  readonly teammate?: Teammate | undefined;
 }
 
 /** One Labeo chat in the sidebar, with the agent sessions its turns run in (newest first; status only, never rows). */
@@ -161,5 +146,4 @@ export interface LabeoChatSummary {
   readonly updatedAt: IsoTimestamp;
   readonly childTaskIds: readonly TaskId[];
   readonly needsYou: boolean;
-  readonly teammate?: Teammate | undefined;
 }

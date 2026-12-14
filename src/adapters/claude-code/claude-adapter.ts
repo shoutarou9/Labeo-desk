@@ -19,7 +19,7 @@ import { listClaudeModels } from './models';
 /** Shown when the SDK list cannot be fetched: the CLI's own model aliases, no versions, no effort setting. */
 export const CLAUDE_FALLBACK_MODELS = [{ id: null, label: 'Default' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }] as const;
 import { defaultRealPath, realTarget, SHELL_TOOLS, WRITE_TOOLS } from './paths';
-import { preToolDecision, editRelativePath, sdkPermissionMode } from './approval-policy';
+import { chatAllowRules, editRelativePath } from './approval-policy';
 import { chatCommandPrefix } from '../../core/policy/approvals';
 import { errorCategory, mapMessage, usageOf, type MapState, type SdkMessageView } from './events';
 
@@ -85,9 +85,7 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
     // Fallback only (no version numbers): the real list comes from the SDK at runtime (`listModels`).
     models: CLAUDE_FALLBACK_MODELS,
     listModels: (host, ctx) => listClaudeModels(host, ctx),
-    // Labeo chat: editable default role (Settings → Agents) and the @mention that picks this agent.
-    defaultRole: 'Explain, plan, research, write, read files',
-    defaultRoleKey: 'agentRole.explainPlan',
+    // Labeo chat: the @mention that picks this agent.
     mentions: ['claude'],
     ask: (host, ctx, prompt) => askClaude(host, ctx, prompt),
     contractVersion: 2,
@@ -164,40 +162,27 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
         });
       };
 
-      // Called only when Claude Code's own permission check wants to ask: Labeo adds no rules of its own and passes the
-      // user's Allow / Deny straight back. Labeo's MCP tools are pre-allowed via `allowedTools`.
-      const editMode = spec.editMode ?? 'ask';
-      const chatCommands: string[] = [...(spec.chatAllowedCommands ?? [])];
-      const approvals = () => ({ mode: editMode, autoRunReadOnly: spec.autoRunReadOnly !== false, chatCommands });
-      const policyCtx = { root: workdir, realPath };
+      // Labeo adds no permission rules: Claude Code's own mode and the user's own settings decide. canUseTool is called
+      // only when Claude Code wants to ask; Labeo shows the card and passes the user's Allow / Deny straight back.
+      // "Allow for this chat" prefixes saved earlier, passed as Claude Code's own allow rules (see allowedTools below).
+      const chatRules = chatAllowRules(spec.chatAllowedCommands ?? []);
 
-      /**
-       * Runs before every tool call, whatever the SDK mode: forces a prompt where `acceptEdits` would not ask (edits
-       * outside the project or to credential-like files, deletes and other non-read-only commands), allows the
-       * read-only and chat-allowed ones, and saves a checkpoint of a file before the agent edits it.
-       */
+      /** Not a permission check: only saves a checkpoint of a file before the agent edits it. */
       const preToolUse: HookCallback = async (input) => {
         if (input.hook_event_name !== 'PreToolUse') return {};
         const tool = input.tool_name;
         const toolInput = (input.tool_input && typeof input.tool_input === 'object' ? input.tool_input : {}) as Record<string, unknown>;
-        if (tool.startsWith(labeoPrefix)) return {};
-        // Planning step: nothing is written and no command runs; reads go through the normal policy below.
-        if (spec.planOnly && (WRITE_TOOLS.has(tool) || SHELL_TOOLS.has(tool))) {
-          return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Planning only: write the plan, do not edit or run commands.' } };
-        }
         if (WRITE_TOOLS.has(tool) && spec.fileHooks) {
-          const rel = editRelativePath(tool, toolInput, { ...policyCtx, realRoot: workdir });
+          const rel = editRelativePath(tool, toolInput, { realRoot: workdir, realPath });
           if (rel) { try { await spec.fileHooks.beforeWrite(rel); } catch (e) { host.log('adapter', `checkpoint before write failed: ${e instanceof Error ? e.message : String(e)}`); } }
         }
-        const d = preToolDecision(tool, toolInput, approvals(), policyCtx);
-        if (d === null) return {};
-        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: d, permissionDecisionReason: d === 'ask' ? 'Labeo asks the user first.' : 'Allowed by Labeo.' } };
+        return {};
       };
 
       const canUseTool: CanUseTool = async (toolName, toolInput, o): Promise<PermissionResult> => {
         const stop = { behavior: 'deny', message: CANCELLED, interrupt: true } as const;
         if (finished || cancelRequested) return stop;
-        if (toolName.startsWith(labeoPrefix)) return { behavior: 'allow', updatedInput: toolInput }; // Labeo's own tools are never approval-gated
+        if (toolName.startsWith(labeoPrefix)) return { behavior: 'allow', updatedInput: toolInput }; // Labeo's own MCP tools (also in allowedTools)
         if (toolName === 'AskUserQuestion') {
           const qs = Array.isArray(toolInput.questions) ? (toolInput.questions as { question?: unknown; options?: { label?: unknown }[] }[]) : [];
           const answers: Record<string, string> = {};
@@ -212,18 +197,18 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
           }
           return { behavior: 'allow', updatedInput: { ...toolInput, answers } };
         }
-        // Labeo's approval layer (also run as the PreToolUse hook): read-only actions in the project, "Allow for this
-        // chat" commands and, in Auto-edit, ordinary edits in the project run without a prompt. No decision is opened,
-        // so the timeline shows only the tool line.
-        if (preToolDecision(toolName, toolInput, approvals(), policyCtx) === 'allow') return { behavior: 'allow', updatedInput: toolInput };
         const title = (o as { title?: string }).title;
         const a = await ask({ kind: 'permission', tool: toolName, detail: permissionDetail(toolName, toolInput, title), agentRationale: null });
         if (a === null) return stop;
         if (a.kind !== 'permission' || !a.allow) return { behavior: 'deny', message: DECLINED };
-        // "Allow for this chat" on a command: that exact command prefix, never a whole shell (main stores it for later runs).
+        // "Allow for this chat" on a command: added to Claude Code's own session rules as `Bash(<prefix>:*)` (main also
+        // stores the prefix and passes it as an allow rule to the chat's later runs). Never a whole shell.
         if ((a as { remember?: string }).remember === 'task' && SHELL_TOOLS.has(toolName) && typeof toolInput.command === 'string') {
           const prefix = chatCommandPrefix(toolInput.command);
-          if (prefix && !chatCommands.includes(prefix)) chatCommands.push(prefix);
+          if (prefix) {
+            const updatedPermissions: PermissionUpdate[] = [{ type: 'addRules', rules: [{ toolName, ruleContent: `${prefix}:*` }], behavior: 'allow', destination: 'session' }];
+            return { behavior: 'allow', updatedInput: toolInput, updatedPermissions };
+          }
         }
         return { behavior: 'allow', updatedInput: toolInput };
       };
@@ -238,16 +223,16 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
       const options: Options = {
         cwd: spec.workdir,
         pathToClaudeCodeExecutable: exe,
-        // The CLI's own permission checks: 'default' (Ask before edits) or 'acceptEdits' (Auto-edit). Never a bypass mode,
-        // never omitted (the CLI could pick 'auto').
-        permissionMode: spec.planOnly ? 'plan' : sdkPermissionMode(editMode),
+        // No permission mode from Labeo: Claude Code uses the user's own `defaultMode` and rules (settingSources below),
+        // as in a terminal. Only planning steps pass 'plan'. Labeo never passes a bypass mode.
+        ...(spec.planOnly ? { permissionMode: 'plan' as const } : {}),
         hooks: { PreToolUse: [{ hooks: [preToolUse], onFailure: 'block' }] },
-        settingSources: ['project'],
+        settingSources: ['user', 'project', 'local'], // the user's own Claude Code rules apply, as in the terminal
         strictMcpConfig: true, // D3: only Labeo's MCP server, never the user's account connectors
         systemPrompt: rules.append ? { type: 'preset', preset: 'claude_code', append: rules.append } : { type: 'preset', preset: 'claude_code' },
         mcpServers: spec.labeoMcp ? { [spec.labeoMcp.serverName]: { type: 'stdio', command: spec.labeoMcp.command, args: [...spec.labeoMcp.args] } } : {},
         tools: [...CLAUDE_LOCAL_TOOLS], // M3-2: local tools only; account and remote tools are never offered
-        allowedTools: spec.labeoMcp ? spec.labeoMcp.tools.map((t) => `${labeoPrefix}${t}`) : [],
+        allowedTools: [...(spec.labeoMcp ? spec.labeoMcp.tools.map((t) => `${labeoPrefix}${t}`) : []), ...chatRules],
         env,
         abortController: abort,
         canUseTool,

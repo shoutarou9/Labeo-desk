@@ -12,7 +12,7 @@ import { callMcpTools } from '../../adapters/contract-tests/mcp-client';
 import { createLabeoMcpGateway } from './gateway';
 import { INPUT_SCHEMAS } from './schemas';
 
-const TOOLS = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision'] as const;
+const TOOLS = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision', 'labeo_skill_history', 'labeo_restore_skill'] as const;
 const opened: (() => Promise<void>)[] = [];
 afterAll(async () => { for (const c of opened) await c(); });
 
@@ -40,7 +40,7 @@ async function open(gw: ReturnType<typeof setup>['gw'], runId: string) {
 const relay = (env: Record<string, string>) => ({ command: SUPERVISOR, args: ['mcp-relay'], env });
 
 describe('Labeo MCP gateway', () => {
-  it('speaks MCP through mcp-relay: initialize, tools/list (the four Phase 1 tools), validated calls reach the handler', async () => {
+  it('speaks MCP through mcp-relay: initialize, tools/list (the run tools), validated calls reach the handler', async () => {
     const { gw, seen } = setup();
     const ep = await open(gw, 'g1');
     expect(ep).toMatchObject({ serverName: 'labeo', transport: 'stdio', command: SUPERVISOR, args: ['mcp-relay'] });

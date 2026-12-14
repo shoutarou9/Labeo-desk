@@ -10,7 +10,6 @@ import { call } from '../../api';
 import { Icon, ProjectTile } from '../../design-system/icons';
 import type { MenuItem } from '../../design-system/Menu';
 import { ChatHeader, ChatLayout } from '../../design-system/ChatLayout';
-import { browserIsOpen, useBrowserOpen } from '../browser/browser-open';
 import { useActivity, useTaskDetail } from './hooks';
 import { Timeline } from './Timeline';
 import { DecisionCard } from './DecisionCard';
@@ -20,20 +19,18 @@ import { ModelMenu, type ModelChoice } from './ModelPicker';
 import type { AgentView } from '../../../core/types/task-view';
 import { focusComposer } from './composer-focus';
 import { ReviewBar } from './Approvals';
-import { DeleteChatDialog } from './DeleteChatDialog';
+import { useDeleteChat } from './use-delete-chat';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
-import { BrowserPanel } from '../browser/BrowserPanel';
 import { LabeoAvatar, usePrefersReducedMotion } from '../avatar/LabeoAvatar';
-import { browserShortcut, formatQuote } from '../../../shared/browser';
-
+import { withTargetFiles } from '../../../shared/chat-files';
 const PURPOSE: Record<RunView['purpose'], string> = { first: 'First run', retry: 'Retry', 'follow-up': 'Follow-up', answer: 'With your answer', recover: 'After a restart' };
 const GROUP_CLASS = (g: string) => `status-pill group-${g}`;
 
-function TopBar({ d, onDone, sidebarCollapsed, onExpandSidebar, runsShown, onToggleRuns, onDeleted, browser, onToggleBrowser }: { d: TaskDetail; onDone: () => void; sidebarCollapsed: boolean; onExpandSidebar: () => void; runsShown: boolean; onToggleRuns: () => void; onDeleted: (taskId: string) => void; browser: boolean; onToggleBrowser: () => void }) {
+function TopBar({ d, onDone, runsShown, onToggleRuns, onDeleted }: { d: TaskDetail; onDone: () => void; runsShown: boolean; onToggleRuns: () => void; onDeleted: (taskId: string) => void }) {
   const c = d.controls;
   const [confirm, setConfirm] = useState<'cancel' | null>(null);
   const [busy, setBusy] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const deletion = useDeleteChat(onDeleted);
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } finally { setBusy(false); setConfirm(null); onDone(); } };
   const id = d.task.id;
   const b = (name: keyof typeof c, label: string, fn: () => Promise<unknown>, icon: 'play' | 'stop' | 'retry', primary = false) => (
@@ -45,14 +42,14 @@ function TopBar({ d, onDone, sidebarCollapsed, onExpandSidebar, runsShown, onTog
     { id: 'open-folder', label: t('controls.openFolder'), icon: 'folder', disabled: !c.openFolder || busy, onSelect: () => void run(() => call('tasks:open-folder', { taskId: id })) },
     ...(d.runs.length > 0 ? [{ id: 'run-details', label: runsShown ? t('detail.hideRuns') : t('detail.showRuns'), onSelect: onToggleRuns }] : []),
     { id: 'cancel', label: `${t('controls.cancel')}…`, danger: true, disabled: !c.cancel || busy, onSelect: () => setConfirm('cancel'), separatorBefore: true },
-    { id: 'delete-chat', label: t('ws.deleteChat'), danger: true, disabled: busy, onSelect: () => setDeleting(true) },
+    { id: 'delete-chat', label: t('ws.deleteChat'), danger: true, disabled: busy || deletion.busy, onSelect: () => void deletion.remove('agent', id) },
   ];
   const stats = d.changeSet?.stats;
   return (
     <>
       <ChatHeader
-        title={d.task.title} titleId="task-title" sidebarCollapsed={sidebarCollapsed} onExpandSidebar={onExpandSidebar}
-        browser={browser} onToggleBrowser={onToggleBrowser} moreItems={items}
+        title={d.task.title} titleId="task-title"
+        moreItems={items}
         meta={<>
           <ProjectTile name={d.summary.projectName} size={14} /><span>{d.summary.projectName}</span>
           {d.gitBranch ? <span className="mono branch" title={t('detail.branch')}>{d.gitBranch}</span> : null}
@@ -73,7 +70,7 @@ function TopBar({ d, onDone, sidebarCollapsed, onExpandSidebar, runsShown, onTog
           <Button variant="danger" size="sm" disabled={!c.cancel || busy} onClick={() => void run(() => call('tasks:cancel', { taskId: id }))} data-testid="ctl-cancel">{t('controls.cancel')}</Button>
         </div>
       ) : null}
-      {deleting ? <DeleteChatDialog taskId={id} onClose={() => setDeleting(false)} onDeleted={onDeleted} /> : null}
+      {deletion.error ? <p className="notice notice-error small" role="alert" data-testid="delete-error">{deletion.error}</p> : null}
     </>
   );
 }
@@ -132,19 +129,11 @@ function composerBlocked(d: TaskDetail): string | null {
 }
 
 /** `onModelPicked`: remember the pick as this agent's default for new chats. */
-function Composer({ d, onDone, onModelPicked, onEffortPicked, insert }: { d: TaskDetail; onDone: () => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; insert: { readonly text: string; readonly n: number } | null }) {
+function Composer({ d, onDone, onModelPicked, onEffortPicked, targetFiles = [] }: { d: TaskDetail; onDone: () => void; targetFiles?: readonly string[]; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined }) {
   const [msg, setMsg] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
   // Opening a chat puts the caret in the composer, not on a toolbar button.
   useEffect(() => { box.current?.focus(); }, [d.task.id]);
-  // A quote from the browser panel: appended, then the caret goes below it for the question.
-  useEffect(() => {
-    if (!insert) return;
-    setMsg((m) => (m.trim() ? `${m.trimEnd()}
-
-${insert.text}` : insert.text));
-    setTimeout(() => { const el = box.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 0);
-  }, [insert]);
   const [busy, setBusy] = useState(false);
   // Off only while a turn runs / waits on a decision, or when the chat is gone. Never locked just because a turn finished.
   // The agent asked a question (old-style decision): the composer is the place to reply, no answer card.
@@ -200,27 +189,26 @@ ${insert.text}` : insert.text));
     const tokens = att.tokens;
     const sent = question && !d.controls.followUp
       ? call('decisions:answer', { decisionId: question.id, answer: { kind: 'question', text: msg.trim() } })
-      : call('tasks:follow-up', { taskId: d.task.id, message: msg.trim(), ...(tokens.length > 0 ? { attachments: tokens } : {}) });
+      : call('tasks:follow-up', { taskId: d.task.id, message: withTargetFiles(msg.trim(), targetFiles), ...(tokens.length > 0 ? { attachments: tokens } : {}) });
     void sent
       .then((ok) => { if (ok) att.sent(); })
       .finally(() => { setBusy(false); setMsg(''); onDone(); });
   };
   return (
-    <form className={`composer${blocked !== null ? ' off' : ''}`} onSubmit={(e) => { e.preventDefault(); send(); }} onDragOver={att.onDragOver} onDrop={(e) => { if (blocked === null) att.onDrop(e); else e.preventDefault(); }} aria-label={t('ws.composer')} data-testid="composer">
+    <form className={`composer composer-line${blocked !== null ? ' off' : ''}`} onSubmit={(e) => { e.preventDefault(); send(); }} onDragOver={att.onDragOver} onDrop={(e) => { if (blocked === null) att.onDrop(e); else e.preventDefault(); }} aria-label={t('ws.composer')} data-testid="composer">
       <ComposerAttachments a={att} />
-      <textarea
-        ref={box} data-composer rows={2} value={msg} disabled={blocked !== null || busy} placeholder={blocked || (question ? t('labeo.replyPlaceholder') : d.runs.length > 0 ? t('ws.composerFollowUp') : t('ws.composerPlaceholder'))} aria-label={t('controls.followUp')}
-        onChange={(e) => setMsg(e.target.value)} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-        data-testid="follow-up-text"
-      />
       <div className="composer-bar">
         <AttachButton onClick={() => void att.pick()} disabled={blocked !== null || busy} />
+        <textarea
+          ref={box} data-composer rows={1} value={msg} disabled={blocked !== null || busy} placeholder={blocked || (question ? t('labeo.replyPlaceholder') : d.runs.length > 0 ? t('ws.composerFollowUp') : t('ws.composerPlaceholder'))} aria-label={t('controls.followUp')}
+          onChange={(e) => setMsg(e.target.value)} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+          data-testid="follow-up-text"
+        />
         <ModelMenu
           agents={listed} value={choice} onChange={pickChoice} autoAgentId={ranAgent} autoModel={null}
           disabled={busy || running} lockedHint={t('ws.modelLocked')} testId="model-picker"
         />
         {mode ? <span className="chip-static" title={t('newTask.rules')} data-testid="composer-mode">{mode}</span> : null}
-        <span className="grow" />
         {stopping
           ? <Button variant="primary" size="icon" className="send-btn" onClick={() => void call('tasks:stop', { taskId: d.task.id }).finally(onDone)} aria-label={t('controls.stop')} title={t('controls.stop')} data-testid="composer-stop"><Icon name="stop" size={14} /></Button>
           : <Button variant="primary" size="icon" type="submit" className="send-btn" disabled={blocked !== null || busy || !msg.trim() || att.reading} aria-label={t('controls.followUp')} title={t('ws.composerHint')} data-testid="follow-up-send"><Icon name="send" size={14} /></Button>}
@@ -263,8 +251,10 @@ interface LegacyRunFields {
 function legacy<T extends object>(r: T): T & LegacyRunFields;
 function legacy<T extends object>(r: T | undefined): (T & LegacyRunFields) | undefined;
 function legacy<T extends object>(r: T | undefined) { return r as (T & LegacyRunFields) | undefined; }
-export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, sidebarCollapsed = false, onExpandSidebar = () => {}, onModelPicked, onEffortPicked, onDeleted = () => onBack(), breadcrumb }: {
-  breadcrumb?: ReactNode; taskId: string; onBack: () => void; onDeleted?: (taskId: string) => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; focus?: 'decision' | 'result' | 'inbox' | null; focusNonce?: number; sidebarCollapsed?: boolean; onExpandSidebar?: () => void;
+export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, onModelPicked, onEffortPicked, onDeleted = () => onBack(), breadcrumb, targetFiles = [] }: {
+  breadcrumb?: ReactNode; taskId: string; onBack: () => void; onDeleted?: (taskId: string) => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; focus?: 'decision' | 'result' | 'inbox' | null; focusNonce?: number;
+  /** Sidebar paths a follow-up asks the agent to edit in the project. */
+  targetFiles?: readonly string[];
 }) {
   const { detail, reload } = useTaskDetail(taskId);
   const [runsShown, setRunsShown] = useState(false);
@@ -281,31 +271,6 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, s
   }, [ready, focus, focusNonce]);
   const runOrder = detail.state === 'ready' && detail.value ? detail.value.runs.map((r) => r.id) : [];
   const activity = useActivity(taskId, runOrder);
-  const [browser, toggleBrowser] = useBrowserOpen();
-  const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  useEffect(() => {
-    const offQuote = window.labeo.browser.onQuote((q) => {
-      if (q.blocked) { setToast(t(q.blocked === 'password' ? 'browser.passwordBlocked' : 'browser.shareFirst')); return; }
-      if (!q.text.trim()) { setToast(t('browser.quoteEmpty')); return; }
-      setInsert((p) => ({ text: formatQuote(q), n: (p?.n ?? 0) + 1 }));
-    });
-    const onKey = (e: KeyboardEvent) => {
-      const k = browserShortcut({ key: e.key, control: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, alt: e.altKey });
-      if (!k) return;
-      e.preventDefault();
-      if (k === 'toggle') toggleBrowser();
-      else if (browserIsOpen()) window.labeo.browser.send({ kind: 'quote' });
-    };
-    window.addEventListener('keydown', onKey);
-    const offCleared = window.labeo.browser.onCleared((ok) => setToast(t(ok ? 'browser.cleared' : 'browser.clearFailed')));
-    return () => { offQuote(); offCleared(); window.removeEventListener('keydown', onKey); };
-  }, []);
-  useEffect(() => {
-    if (!toast) return;
-    const h = setTimeout(() => setToast(null), 3000);
-    return () => clearTimeout(h);
-  }, [toast]);
   if (detail.state === 'loading') return <p className="muted pad" data-testid="detail-loading">{t('common.loading')}</p>;
   if (detail.state === 'error') return <div className="stack pad"><p className="notice notice-error" role="alert">{t('common.error')}</p><Button variant="secondary" size="md" onClick={reload}>{t('common.tryAgain')}</Button></div>;
   const d = detail.value;
@@ -345,10 +310,8 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, s
   const footerKey = `${working ?? '-'}|${s}|${d.decisions.map((x) => x.id).join(',')}|${d.changeSet?.id ?? ''}|${d.checkpoints?.length ?? 0}|${runsShown ? 'runs' : ''}`;
   return (
     <ChatLayout testId="task-detail" labelledBy="task-title" data={{ status: s }} breadcrumb={breadcrumb}
-      header={<TopBar d={d} onDone={reload} sidebarCollapsed={sidebarCollapsed} onExpandSidebar={onExpandSidebar} runsShown={runsShown} onToggleRuns={() => setRunsShown((v) => !v)} onDeleted={onDeleted} browser={browser} onToggleBrowser={toggleBrowser} />}
-      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} insert={insert} />}
-      after={toast ? <div className="toast" role="status" data-testid="toast">{toast}</div> : null}
-      side={browser ? <BrowserPanel taskId={d.task.id} /> : null}>
+      header={<TopBar d={d} onDone={reload} runsShown={runsShown} onToggleRuns={() => setRunsShown((v) => !v)} onDeleted={onDeleted} />}
+      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} targetFiles={targetFiles} />}>
       <Timeline taskId={d.task.id} store={activity.store} version={activity.version} state={activity.state} instruction={d.task.instruction} agentName={d.summary.agentName} agentMark={d.summary.agentMark} footer={footer} footerKey={footerKey} runLabels={runLabels} />
     </ChatLayout>
   );

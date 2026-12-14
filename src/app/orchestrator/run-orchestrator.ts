@@ -11,7 +11,6 @@ import type {
 import type { AgentAvailability } from '../../core/types/agent';
 import type { ApiKeySource } from '../../core/types/signin';
 import type { Failure, NextRun, Run, RunEvent, RunState, Task, TaskEvent, TaskState } from '../../core/types/task';
-import { withTeammateRole } from '../../core/policy/teammate-role';
 import type { Workspace } from '../../core/types/workspace';
 import type { RunAttachment, SavedAttachment } from '../../core/types/attachment';
 import type { UsageRunInput } from '../../core/types/usage';
@@ -62,11 +61,8 @@ export interface OrchestratorDeps {
   readonly credentials: { authFor(agentId: Task['agentId']): AgentAuthChoice | { readonly mode: 'expired' } | null };
   /** Build flag (docs/07, docs/09): `pending-legal-review` auth modes may be used only when this is on. */
   readonly allowPendingAuthModes: boolean;
-  /** Settings → Agents "Auto-run read-only commands", read at each run start. Absent: on. */
-  readonly autoRunReadOnly?: () => boolean;
-  /** Per-chat approval mode and "Allow for this chat" commands (composer chip, decision card). */
+  /** The chat's "Allow for this chat" commands (passed to Claude Code as its own allow rules). */
   readonly approvals?: {
-    editMode(taskId: TaskId, projectId: Task['projectId']): 'auto-edit' | 'ask';
     commands(taskId: TaskId): readonly string[];
     allowCommand(taskId: TaskId, command: string): boolean;
   };
@@ -133,8 +129,8 @@ function withText(mode: RunSpec['mode'], f: (text: string) => string): RunSpec['
 /** What a publisher sends; the activity log adds `seq` and `at`. */
 export type ActivityInput = Omit<ActivityEntry, 'seq' | 'at'>;
 
-/** The Labeo MCP tools a run gets in Phase 1 (subtask tools stay off until 08 Phase 7). */
-export const LABEO_RUN_TOOLS: NonEmptyArray<LabeoMcpToolName> = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision'];
+/** The Labeo MCP tools a run gets (subtask tools stay off until 08 Phase 7). Skill history and restore read the vault on disk. */
+export const LABEO_RUN_TOOLS: NonEmptyArray<LabeoMcpToolName> = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision', 'labeo_skill_history', 'labeo_restore_skill'];
 
 /** Loads, reduces and saves an entity with its transition event in one transaction. */
 export function applyTask(tx: Tx, taskId: TaskId, event: TaskEvent, at: IsoTimestamp): Task {
@@ -163,6 +159,15 @@ export function applyRun(tx: Tx, runId: RunId, event: RunEvent, at: IsoTimestamp
 
 interface Live { readonly session: AgentSession; readonly host: RunHostHandle; readonly tokens: Map<DecisionId, AgentDecisionToken>; readonly secrets: readonly SecretRef[] }
 
+/** True when `list` is the adapter's built-in menu (no extra description or effort levels), not a live SDK list. */
+function sameBuiltin(list: readonly ModelOption[], builtin: readonly ModelOption[]): boolean {
+  if (list.length !== builtin.length) return false;
+  return list.every((m, i) => {
+    const b = builtin[i]!;
+    return m.id === b.id && m.label === b.label && (m.description ?? '') === (b.description ?? '') && (m.efforts?.length ?? 0) === (b.efforts?.length ?? 0);
+  });
+}
+
 /**
  * Drives one run end to end (docs/03): workspace → run record → supervised agent → events → collecting.
  * Headless: the scheduler (M6) decides when to call `run`, the UI calls `answer` and `cancel`.
@@ -174,32 +179,64 @@ export class RunOrchestrator {
   private readonly answering = new Set<DecisionId>();
   constructor(private readonly d: OrchestratorDeps) {}
 
-  /** Session cache of each agent's model list (one SDK call per agent per app session; failures are retried). */
+  /**
+   * Session cache of each agent's live SDK model list. A failure (offline, timeout, empty or built-in alias list)
+   * is returned for that call but not stored, so the next call tries the SDK again.
+   */
   private readonly modelLists = new Map<Task['agentId'], Promise<readonly ModelOption[]>>();
+
+  private builtinModels(agentId: Task['agentId']): readonly ModelOption[] {
+    return this.d.adapters.get(agentId)?.models ?? [{ id: null, label: 'Default' }];
+  }
+
+  /** Executable for a model-list call when the run's auth gate is closed. Null when the CLI itself is not ready. */
+  private async catalogueContext(agentId: Task['agentId'], host: AdapterHost): Promise<{ executable: AbsolutePath | undefined; auth: { mode: 'subscription-login' }; secretEnv: readonly [] } | null> {
+    const adapter = this.d.adapters.get(agentId);
+    if (!adapter) return null;
+    try {
+      const probe = await adapter.probe(host);
+      if (probe.status !== 'ready') return null;
+      return { executable: probe.executable as AbsolutePath | undefined, auth: { mode: 'subscription-login' }, secretEnv: [] };
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * The models the agent's SDK offers now, with the same probe and auth a run would use. On any failure: the adapter's
    * small constant list, and a warning in the log (the reason's kind only; never a key, path or account detail).
+   * That fallback is not cached — the next `listModels` (menu open, or connectivity back) asks the SDK again.
    */
   listModels(agentId: Task['agentId']): Promise<readonly ModelOption[]> {
     const cached = this.modelLists.get(agentId);
     if (cached) return cached;
     const adapter = this.d.adapters.get(agentId);
-    const fallback: readonly ModelOption[] = adapter?.models ?? [{ id: null, label: 'Default' }];
+    const fallback = this.builtinModels(agentId);
     if (!adapter?.listModels) return Promise.resolve(fallback);
-    const p = (async () => {
-      const probeHost = await this.d.hosts.create({ runId: 'probe' as RunId, secrets: [] });
+    let p!: Promise<readonly ModelOption[]>;
+    p = (async () => {
+      let probeHost: RunHostHandle | undefined;
       try {
+        probeHost = await this.d.hosts.create({ runId: 'probe' as RunId, secrets: [] });
         // The shared readiness check (app-start warm-up), not a probe of its own.
         const ready = await this.warmUp(agentId);
-        if (!ready) throw new Error('agent not ready or not signed in');
-        const host = await this.d.hosts.create({ runId: 'models' as RunId, secrets: ready.secretEnv.map((s) => s.secret) });
-        const list = await adapter.listModels!(host, { executable: ready.executable, auth: { mode: ready.authMode }, secretEnv: ready.secretEnv });
-        return list.length > 0 ? list : fallback;
+        // The catalogue is on the CLI. `claude auth status` can say signed out while `supportedModels()` still
+        // returns the versioned names, so a missing Labeo login must not hide them.
+        const ctx = ready
+          ? { executable: ready.executable, auth: { mode: ready.authMode }, secretEnv: ready.secretEnv }
+          : await this.catalogueContext(agentId, probeHost);
+        if (!ctx) throw new Error('agent not ready or not signed in');
+        const readyP = this.readiness.get(agentId)?.p;
+        const host = await this.d.hosts.create({ runId: 'models' as RunId, secrets: ctx.secretEnv.map((s) => s.secret) });
+        const list = await adapter.listModels!(host, ctx);
+        // An empty list, or the same unversioned aliases as the built-in menu, is a failed fetch — not a live result.
+        if (list.length === 0 || sameBuiltin(list, fallback)) throw new Error('model list unavailable');
+        if (this.readiness.get(agentId)?.p === readyP) this.modelCache.set(agentId, list);
+        return list;
       } catch (e) {
-        this.modelLists.delete(agentId); // try again next time
+        if (this.modelLists.get(agentId) === p) this.modelLists.delete(agentId);
         const why = e instanceof Error ? e.message.split('\n')[0]!.slice(0, 80) : 'error';
-        probeHost.log('adapter', `warning: ${agentId} model list unavailable (${why}); using the built-in list`);
+        probeHost?.log('adapter', `warning: ${agentId} model list unavailable (${why}); using the built-in list`);
         return fallback;
       }
     })();
@@ -241,7 +278,13 @@ export class RunOrchestrator {
     this.readiness.set(agentId, { key, p });
     void p.then((r) => {
       if (!r || this.modelCache.has(agentId)) return;
-      void this.listModels(agentId).then((l) => { if (this.readiness.get(agentId)?.p === p) this.modelCache.set(agentId, l); }).catch(() => {});
+      void this.listModels(agentId).then((l) => {
+        if (this.readiness.get(agentId)?.p !== p) return;
+        const builtin = this.builtinModels(agentId);
+        // The built-in alias list is a stand-in for a failed fetch, not a list routing should keep.
+        if (l === builtin || sameBuiltin(l, builtin)) return;
+        this.modelCache.set(agentId, l);
+      }).catch(() => {});
     });
     return p;
   }
@@ -336,7 +379,7 @@ export class RunOrchestrator {
       if (probe.status !== 'ready') return null;
       const auth = this.resolveAuth(adapter, probe, agentId);
       if (!auth.ok) return null;
-      const rules = adapter.materializeRules(withTeammateRole(this.d.rules.resolve({ projectId, taskId }), this.d.uow.transaction((tx) => tx.tasks.get(taskId))), probe.capabilities);
+      const rules = adapter.materializeRules(this.d.rules.resolve({ projectId, taskId }), probe.capabilities);
       const written = await this.d.workspaces.writeUntracked(ws, rules.files);
       if (!written.ok) return null;
       const host = await this.d.hosts.create({ runId, secrets: auth.secretEnv.map((s) => s.secret) });
@@ -390,7 +433,7 @@ export class RunOrchestrator {
     }
     const caps = probe.capabilities;
     const auth = this.resolveAuth(adapter, probe, firstAgentId);
-    const bundle = withTeammateRole(this.d.rules.resolve({ projectId: project.id, taskId }), task);
+    const bundle = this.d.rules.resolve({ projectId: project.id, taskId });
     const rules = adapter.materializeRules(bundle, caps);
 
     // Automatic routing (before the run record, so the record says which model the turn starts with).
@@ -436,11 +479,9 @@ export class RunOrchestrator {
     }
     await this.d.hooks?.reached?.('before-spawn', runId);
     let turnId: string | undefined;
-    let checkpointDir: AbsolutePath | undefined;
     if (this.d.checkpoints && this.d.turns) {
       turnId = await this.d.checkpoints.beginTurn(taskId, runId, ws.path);
       this.d.turns.set(taskId, turnId);
-      checkpointDir = this.d.checkpoints.turnDir(taskId, turnId);
     }
     const fileHooks = turnId && this.d.checkpoints ? {
       beforeWrite: async (rel: string) => { await this.d.checkpoints!.beforeWrite(taskId, turnId!, ws.path, rel); },
@@ -453,7 +494,6 @@ export class RunOrchestrator {
 
     let lines: { add: number; del: number } | null = null;
     let spawned = false;
-    const editMode = this.d.approvals ? this.d.approvals.editMode(taskId, task.projectId) : 'ask';
 
     /** One agent session inside this run: start, drive its events to the end, release it. Null report = failed to start. */
     const drive = async (a: AgentSlot, mode: RunSpec['mode'], model: string | null, planOnly: boolean, step: RoutingStep): Promise<
@@ -466,10 +506,8 @@ export class RunOrchestrator {
         // The chat's effort belongs to the chat's model; a routed model takes its own default.
         effort: model === (task.model ?? null) ? task.effort ?? null : null, secretEnv: a.secretEnv,
         limits: { wallClockMs: 60 * 60_000, idleMs: 10 * 60_000 },
-        autoRunReadOnly: this.d.autoRunReadOnly?.() ?? true,
-        ...(this.d.approvals ? { editMode, chatAllowedCommands: this.d.approvals.commands(taskId) } : {}),
+        ...(this.d.approvals ? { chatAllowedCommands: this.d.approvals.commands(taskId) } : {}),
         ...(fileHooks ? { fileHooks } : {}),
-        ...(checkpointDir ? { checkpointDir } : {}),
         ...(attached.forAgent.length > 0 && !spawned ? { attachments: attached.forAgent } : {}),
         ...(planOnly ? { planOnly: true } : {}),
       }, a.host);
@@ -552,7 +590,6 @@ export class RunOrchestrator {
           this.d.usageLog.record({
             runId, chatId: taskId, chatTitle: task.title, agentId: a.agentId, at: clock.now(), sessionRef: rep.sessionRef ?? null,
             requestedModel: model, usage: rep.usage.durationMs == null ? { ...rep.usage, durationMs: Date.now() - startedAt } : rep.usage, lines,
-            mode: editMode,
             ...(route ? { routing: { tier: step.tier, source: route.source, step: step.kind, escalated: step.escalated, failover: step.failover, ...(route.classifierMs !== undefined ? { classifierMs: route.classifierMs } : {}) } } : {}),
           });
         } catch { /* the usage overview misses this session; the run itself goes on */ }

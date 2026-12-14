@@ -20,21 +20,6 @@ const CREATE_ERROR: Record<CreateProjectError['kind'], CopyKey> = {
   'already-added': 'project.alreadyAdded',
 };
 
-/** Add a project by path or with the folder picker (Settings → Projects). */
-export function AddProjectForm({ onPick, onAdd, notice }: { onPick: () => void; onAdd: (path: string) => void; notice: Notice }) {
-  const [path, setPath] = useState('');
-  return (
-    <div className="stack-tight">
-      <form className="row" onSubmit={(e) => { e.preventDefault(); if (path.trim()) onAdd(path.trim()); }} aria-label={t('project.addTitle')}>
-        <input type="text" aria-label={t('project.pathLabel')} placeholder={t('project.pathLabel')} value={path} onChange={(e) => setPath(e.target.value)} data-testid="project-path" />
-        <Button variant="secondary" size="md" type="submit" disabled={!path.trim()} data-testid="add-path">{t('project.add')}</Button>
-        <Button variant="primary" size="md" onClick={onPick} data-testid="pick-folder">{t('project.pickFolder')}</Button>
-      </form>
-      {notice ? <p role="status" className={`notice notice-${notice.kind}`} data-testid="notice">{notice.text}</p> : null}
-    </div>
-  );
-}
-
 export type OnboardedProject = { id: string; name: string; path?: string };
 
 /** First run / File → New project. Open any folder, or create an empty one. */

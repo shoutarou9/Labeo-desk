@@ -18,6 +18,8 @@ export interface UiPorts {
   pickCreateParent(): Promise<string | null>;
   /** The open-file dialog for chat attachments (accepted types only). Empty when cancelled. */
   pickFiles(): Promise<readonly string[]>;
+  /** Open existing files inside a project folder. Relative paths; empty when cancelled. */
+  pickProjectFiles(root: string): Promise<readonly string[]>;
   /** Opens a folder in Explorer. */
   openPath(p: string): Promise<boolean>;
   /** Opens an https URL in the default browser (the Cursor login page, on the user's click). */
@@ -52,6 +54,7 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'projects:add': (r) => s.projects.add(r.path),
     'projects:pick-folder': () => ui.pickFolder(),
     'projects:pick-parent': () => ui.pickCreateParent(),
+    'projects:pick-files': (r) => ui.pickProjectFiles(r.root),
     'projects:create': (r) => s.projects.create(r.parentPath, r.name),
     'rules:list': () => s.db.prepare('SELECT doc FROM rule_sets').all().map((row) => {
       const rs = JSON.parse((row as { doc: string }).doc) as { id: RuleSetId; name: string; scope: never };
@@ -71,6 +74,7 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'agents:sign-in': (r) => { void s.signIn.start(agent(r.agentId)).catch(() => {}); return true; },
     'agents:sign-in-cancel': async (r) => { await s.signIn.cancel(agent(r.agentId)); return true; },
     'agents:sign-out': async (r) => { await s.signIn.signOut(agent(r.agentId)); changed(r.agentId); return true; },
+    'agents:account-sign-in': async (r) => { try { return await s.agentPanel.accountSignIn(agent(r.agentId)); } finally { changed(r.agentId); } },
     'agents:account-sign-out': async (r) => { try { return await s.agentPanel.accountSignOut(agent(r.agentId)); } finally { changed(r.agentId); } },
     'agents:open-login': async (r) => {
       const st = s.signIn.state(agent(r.agentId));
@@ -110,10 +114,6 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'tasks:restore-turn': (r) => s.taskView.restoreTurn(task(r.taskId), r.turnId),
     'tasks:turn-changes': (r) => s.taskView.turnChanges(task(r.taskId)),
     'tasks:undo-file': (r) => s.taskView.undoFile(task(r.taskId), r.turnId, r.path),
-    'tasks:edit-mode': (r) => s.editModeOf(task(r.taskId)),
-    'tasks:set-edit-mode': (r) => s.setEditMode(task(r.taskId), r.mode),
-    'projects:edit-mode': (r) => s.chatApprovals.projectMode(r.projectId) ?? s.defaultEditMode(),
-    'projects:set-edit-mode': (r) => { s.chatApprovals.setProjectMode(r.projectId, r.mode); return true; },
     'decisions:answer': (r) => s.taskView.answer(r.decisionId as DecisionId, r.answer),
     'notifications:list': () => s.notifications.list(),
     'notifications:counts': () => s.notifications.counts(),
@@ -153,23 +153,20 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
         chatId: r.chatId, projectId: r.projectId as ProjectId, text: r.text, agent: r.agent === 'auto' ? 'auto' : agent(r.agent),
         attachments: r.attachments ?? [], attachmentNames: r.attachmentNames ?? [],
         ...(r.models ? { models: r.models } : {}),
+        ...(r.files ? { files: r.files } : {}),
       });
       return sent.ok ? { ok: true, chatId: sent.value.chatId } : { ok: false, error: sent.error }; // routing continues; the view follows events
     },
     'labeo:set-models': (r) => s.labeoChat.setModels(r.chatId, r.models),
-    'labeo:create-teammate': (r) => {
-      const made = s.labeoChat.createTeammate(r.projectId as ProjectId, r.name, r.role);
-      return made.ok ? { ok: true, chatId: made.value } : { ok: false, error: made.error };
-    },
-    'labeo:update-teammate': (r) => {
-      const done = s.labeoChat.updateTeammate(r.chatId, r.name, r.role);
-      return done.ok ? { ok: true } : { ok: false, error: done.error };
-    },
     'labeo:choose': (r) => s.labeoChat.choose(r.chatId, r.entryId, agent(r.agentId)),
     'labeo:rename': (r) => s.labeoChat.rename(r.chatId, r.title),
-    'labeo:delete': (r) => s.labeoChat.remove(r.chatId),
-    'labeo:roles': () => s.labeoChat.roles(),
-    'labeo:set-role': (r) => s.labeoChat.setRole(agent(r.agentId), r.role),
+    // Stops a live run first, then removes the chat, its sessions, their checkpoint refs and pending approvals.
+    'labeo:delete': async (r) => {
+      const gone = await s.labeoChat.remove(r.chatId);
+      if (!gone) return false;
+      for (const id of gone) { s.notifications.markTaskRead(id); s.chatApprovals.removeTask(id); }
+      return true;
+    },
     'integrations:list': () => integ().registry.list(),
     'integrations:connect': async (r) => { await provider(r.id).connect(); return view(r.id); },
     'integrations:cancel': async (r) => { await provider(r.id).cancelConnect(); return true; },

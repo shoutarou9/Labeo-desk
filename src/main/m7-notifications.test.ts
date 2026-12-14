@@ -92,7 +92,7 @@ describe('M7 notifications (in-app inbox only)', () => {
       setOverlayIcon: () => {}, flashFrame: () => {}, restore: () => {}, show: () => {}, focus: () => {},
       webContents: { send: (channel: string, payload: unknown) => { sent.push({ channel, payload }); } },
     };
-    const desktop = createNotifyShell({ window: () => win as never });
+    const desktop = createNotifyShell({ window: () => win as never, trayIcon: {} as never });
     desktop.startTray(() => {});
     const a = composeHeadless({
       dataRoot: dir('data'), supervisorExe: SUPERVISOR, scriptRunner: TSX_RUNNER, encryptor: enc, graceMs: 2000, autoSchedule: true,

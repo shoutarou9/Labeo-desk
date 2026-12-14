@@ -2,7 +2,7 @@
 import type { ModelTokenUsage } from '../types/adapter';
 import {
   USAGE_PAGE_SIZE, type UsageDay, type UsageEvent, type UsageGroupRow, type UsageQuery, type UsageRange, type UsageRecord,
-  type UsageSeriesDay, type UsageSummary, type UsageTotals,
+  type UsageLeader, type UsageSeriesDay, type UsageSummary, type UsageTotals,
 } from '../types/usage';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -63,6 +63,17 @@ export function deltaOf(current: ModelTokenUsage, previous: ModelTokenUsage | nu
     cacheReadTokens: parts.cacheReadTokens as number | null, cacheWriteTokens: parts.cacheWriteTokens as number | null,
     estCostUsd: parts.estCostUsd === null || parts.estCostUsd === undefined ? null : Math.max(0, parts.estCostUsd),
   };
+}
+
+/** Highest token count. Equal counts break toward the name that sorts first. Null when nothing has tokens. */
+function leaderOf(items: readonly { readonly name: string; readonly tokens: number }[], total: number): UsageLeader | null {
+  if (total <= 0) return null;
+  let best: { name: string; tokens: number } | null = null;
+  for (const item of items) {
+    if (item.tokens <= 0) continue;
+    if (!best || item.tokens > best.tokens || (item.tokens === best.tokens && item.name.localeCompare(best.name) < 0)) best = item;
+  }
+  return best ? { name: best.name, share: Math.round((best.tokens / total) * 100) } : null;
 }
 
 function totalsOf(records: readonly UsageRecord[]): UsageTotals {
@@ -170,6 +181,10 @@ export function summarizeUsage(all: readonly UsageRecord[], q: UsageQuery, o: Su
     const c = chatOf(latest.chatId, latest);
     return { title: id ? c?.projectName ?? '' : '', exists: id !== '' };
   });
+  const modelTokens = new Map<string, number>();
+  for (const r of inRange) modelTokens.set(r.model, (modelTokens.get(r.model) ?? 0) + tokensOf(r));
+  const topModel = leaderOf([...modelTokens].map(([name, tokens]) => ({ name, tokens })), totals.tokens);
+  const topProject = leaderOf(projects.map((p) => ({ name: p.id ? p.title : '', tokens: p.tokens })), totals.tokens);
 
   // Tokens per day in the range, per agent ("All" starts at the first record).
   const seriesFrom = from ?? (byAgent.length > 0 ? startOfDay(new Date(byAgent.reduce((a, b) => (b.at < a ? b.at : a), byAgent[0]!.at))) : today);
@@ -200,7 +215,7 @@ export function summarizeUsage(all: readonly UsageRecord[], q: UsageQuery, o: Su
   const st = streaks(active, o.now);
 
   return {
-    empty: all.length === 0, totals, previous,
+    empty: all.length === 0, totals, previous, topModel, topProject,
     events: { rows, total: matched.length, page, pageSize: USAGE_PAGE_SIZE },
     chats, projects, series, days,
     stats: { mostActiveDay, longestStreak: st.longest, currentStreak: st.current },

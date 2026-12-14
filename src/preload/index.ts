@@ -2,8 +2,6 @@
 // channels (outbox events, live activity, sign-in state, notification counts, navigation from a toast, File menu).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { LabeoApi, MenuCommand, MenuContext, RendererErrorReport, UpdateStatus } from '../shared/ipc/contract';
-import type { BrowserQuote, BrowserState } from '../shared/browser';
-import type { OverlayAction } from '../shared/overlay';
 
 const on = <T>(channel: string) => (listener: (e: T) => void) => {
   const h = (_e: IpcRendererEvent, v: T) => listener(v);
@@ -40,19 +38,6 @@ const api: LabeoApi = {
   recentFolders: {
     list: () => unwrap('recent:list', {}),
     clear: async () => { await unwrap('recent:clear', {}); },
-  },
-  // Built-in browser panel (literal channels; they match src/shared/browser.ts).
-  browser: {
-    send: (cmd) => { ipcRenderer.send('labeo:browser', cmd); },
-    onState: on<BrowserState>('labeo:browser-state'),
-    onQuote: on<BrowserQuote>('labeo:browser-quote'),
-    onToggle: on<undefined>('labeo:browser-toggle'),
-    onCleared: on<boolean>('labeo:browser-cleared'),
-  },
-  // The overlay layer above the browser panel (literal channels; they match src/shared/overlay.ts).
-  overlay: {
-    show: (payload) => { ipcRenderer.send('labeo:overlay', payload); },
-    onAction: on<OverlayAction>('labeo:overlay-action'),
   },
   // Chat attachments: named calls only. The dialog runs in main; dropped/pasted files go over as bytes.
   attachments: {

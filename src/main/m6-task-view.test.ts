@@ -199,6 +199,10 @@ describe('M6 task view (application layer)', () => {
     const hello = c.prompt.kind === 'choice' ? c.prompt.options.find((o) => o.id === 'hello')!.id : 'hello';
     expect(await a.taskView.answer(c.id, { kind: 'choice', optionId: hello })).toBe(true);
     expect(await a.taskView.answer(detail(a, fake).decisions[0]!.id, { kind: 'permission', allow: true, remember: 'once' })).toBe(true);
+    // Claude Code's own default mode asks before the edit (Labeo passes no permission mode): allow it.
+    expect(await waitFor(() => detail(a, claude).decisions.some((x) => x.prompt.kind === 'permission'), 30_000)).toBe(true);
+    const edit = detail(a, claude).decisions.find((x) => x.prompt.kind === 'permission')!;
+    expect(await a.taskView.answer(edit.id, { kind: 'permission', allow: true, remember: 'once' })).toBe(true);
     await a.scheduler.idle();
     expect([statusOf(a, claude), statusOf(a, fake)]).toEqual(['review', 'review']);
     expect(await a.taskView.fileDiff(claude, 'greeting.txt')).toContain('+hello');

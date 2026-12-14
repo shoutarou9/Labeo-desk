@@ -53,6 +53,7 @@ export class ContractHost implements RecordingHost {
     this.logs.push({ stream, line: l });
   }
   async exec() { return { exitCode: 0, stdout: '1.0.0-fake\n', stderr: '' }; }
+  async openConsole() { return false; }
   spawnNodeWorker(): SupervisedProcess { throw new Error('the fake adapter does not use workers'); }
 
   spawn(spec: SpawnSpec): SupervisedProcess {

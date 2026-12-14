@@ -129,7 +129,7 @@ export interface LabeoMcpGateway {
 
 // ---- Pillar extension points -------------------------------------------------
 
-/** Design: resolves the rule bundle for a run. Phase 1 returns an empty bundle. */
+/** Design: resolves the rule bundle for a run. The app reads the user-wide skill vault; no skills is an empty bundle. */
 export interface RuleProvider {
   resolve(req: { readonly projectId: ProjectId; readonly taskId: TaskId }): ResolvedRuleBundle;
 }
@@ -243,11 +243,5 @@ export interface LabeoChatStore {
   get(id: string): import('./labeo-chat').LabeoChat | null;
   put(chat: import('./labeo-chat').LabeoChat): void;
   remove(id: string): void;
-}
-
-/** The role description the user wrote per agent (Settings → Agents). Absent = the adapter's default. */
-export interface AgentRoleStore {
-  all(): Readonly<Record<string, string>>;
-  set(agentId: AgentId, role: string | null): void;
 }
 

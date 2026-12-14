@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { installFakeApi, type FakeApi } from '../../fake-api.test-util';
 import { useNotificationCounts } from './hooks';
-import { Inbox } from './Inbox';
+
+function Counts() { const c = useNotificationCounts(); return <span>{c.tasksNeedingYou}</span>; }
 
 let api: FakeApi;
 beforeEach(() => {
   api = installFakeApi();
   api.respond('notifications:counts', { unread: 0, unreadByTask: {}, tasksNeedingYou: 0 });
-  api.respond('notifications:list', []);
 });
 afterEach(() => cleanup());
 
@@ -28,10 +28,10 @@ describe('notification listeners', () => {
   });
 
   it('a window reload (unmount + fresh mount) does not add a second listener', () => {
-    const first = render(<Inbox onOpen={() => {}} />);
+    const first = render(<Counts />);
     expect(api.listenerCount().counts).toBe(1);
     first.unmount();
-    render(<Inbox onOpen={() => {}} />);
+    render(<Counts />);
     expect(api.listenerCount().counts).toBe(1);
   });
 });

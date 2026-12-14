@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import type { MenuDesc, MenuItemDesc } from '../../../shared/chrome';
 import type { UpdateStatus } from '../../../shared/ipc/contract';
 import { t } from '../../../shared/copy/catalogue';
-import { AppMark } from '../../design-system/icons';
+import { AppMark, LucideIcon } from '../../design-system/icons';
 
 function overlayTheme(): 'dark' | 'light' {
   const set = document.documentElement.dataset.theme;
@@ -31,7 +31,34 @@ function step(items: readonly MenuItemDesc[], from: number, dir: 1 | -1): number
   return from;
 }
 
-export function WindowChrome({ onHome }: { onHome: () => void }) {
+/** Keeps the native caption buttons in the theme colour, and maximizes on a double-click of the drag areas. */
+export function useTitlebarOverlay(): void {
+  const chrome = window.labeo.chrome;
+  useEffect(() => { chrome.setOverlay(overlayTheme()); }, [chrome]);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.platform = chrome.platform;
+    const sync = () => chrome.setOverlay(overlayTheme());
+    const obs = new MutationObserver(sync);
+    obs.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    mq.addEventListener('change', sync);
+    return () => { obs.disconnect(); mq.removeEventListener('change', sync); };
+  }, [chrome]);
+  useEffect(() => {
+    const onDbl = (e: MouseEvent) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      if (!t.closest('.ai-rail-brand, .topbar')) return;
+      if (t.closest('button, a, input, textarea, select, label')) return;
+      chrome.toggleMaximize();
+    };
+    document.addEventListener('dblclick', onDbl);
+    return () => document.removeEventListener('dblclick', onDbl);
+  }, [chrome]);
+}
+
+export function WindowChrome({ onHome, onSettings }: { onHome: () => void; onSettings: () => void }) {
   const chrome = window.labeo.chrome;
   const customMenus = chrome.platform === 'win32';
   const [menus, setMenus] = useState<readonly MenuDesc[]>([]);
@@ -219,6 +246,9 @@ export function WindowChrome({ onHome }: { onHome: () => void }) {
           onClick={() => { void window.labeo.updates.check(); }}
         >{t('update.badge')}</Button>
       ) : null}
+      <button type="button" className="chrome-gear" onClick={onSettings} aria-label={t('nav.settings')} title={`${t('nav.settings')} (Ctrl+,)`} data-testid="nav-settings">
+        <LucideIcon name="gear" size={15} />
+      </button>
       {opened && rect ? createPortal(
         <div
           ref={drop} className="chrome-drop" role="menu" aria-label={opened.label} data-testid="menu-drop"

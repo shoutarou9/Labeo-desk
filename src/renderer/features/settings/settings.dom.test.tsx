@@ -13,13 +13,8 @@ beforeEach(() => {
   api = installFakeApi();
   rememberSettingsSection('general');
   api.respond('agents:accounts', [{ agentId: 'cursor' as never, account: { kind: 'signed-in', identifier: 'someone@example.com', plan: 'Pro+' } }]);
-  api.respond('labeo:roles', ROLES);
 });
 
-const role = (agentId: string, displayName: string, mark: string, mention: string, custom = false) => ({
-  agentId, displayName, mark, role: custom ? 'My custom role' : `Default role for ${displayName}`, defaultRole: `Default role for ${displayName}`, custom, mentions: [mention],
-}) as never;
-const ROLES = [role('cursor', 'Cursor', 'cursor', 'cursor'), role('claude-code', 'Claude Code', 'claude', 'claude', true)];
 afterEach(() => cleanup());
 
 const AT = '2026-11-20T10:00:00.000Z' as never;
@@ -52,23 +47,26 @@ const openMenu = (agentId: string) => { fireEvent.click(screen.getByTestId(`agen
 
 describe('settings: nav, search, last section', () => {
   it('switches sections from the left nav and remembers the last one', async () => {
-    const { unmount } = render(<Settings agents={[]} projects={[]} onChange={() => {}} section="general" />);
+    const { unmount } = render(<Settings agents={[]} onChange={() => {}} section="general" />);
     expect(screen.getByTestId('settings-nav-general').getAttribute('aria-selected')).toBe('true');
     expect(screen.getByTestId('appearance')).toBeTruthy();
     fireEvent.click(screen.getByTestId('settings-nav-keyboard'));
     expect(screen.getByTestId('settings-nav-keyboard').getAttribute('aria-selected')).toBe('true');
     expect(await screen.findByTestId('shortcuts')).toBeTruthy();
     unmount();
-    render(<Settings agents={[]} projects={[]} onChange={() => {}} />);
+    render(<Settings agents={[]} onChange={() => {}} />);
     expect(screen.getByTestId('settings-nav-keyboard').getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByTestId('settings-nav-notifications')).toBeNull();
   });
 
   it('search filters nav items and rows by label/description', async () => {
-    render(<Settings agents={[cursor({ status: 'idle' })]} projects={[{ id: 'p1', name: 'shop', repoRoot: 'D:\\shop', folderGrants: [] } as never]} onChange={() => {}} section="general" />);
-    fireEvent.change(screen.getByTestId('settings-search'), { target: { value: 'D:\\shop' } });
-    expect(screen.getByTestId('settings-nav-projects')).toBeTruthy();
-    expect(screen.queryByTestId('settings-nav-general')).toBeNull();
+    render(<Settings agents={[cursor({ status: 'idle' })]} onChange={() => {}} section="general" />);
+    // Projects are no longer a Settings page: neither the page name nor the old add form is found.
+    for (const term of ['Projects', 'Add a project', 'Choose folder']) {
+      fireEvent.change(screen.getByTestId('settings-search'), { target: { value: term } });
+      expect(screen.queryByTestId('settings-nav-projects')).toBeNull();
+      expect(screen.getByTestId('settings-no-match')).toBeTruthy();
+    }
     // The removed notification switches are not searchable any more.
     fireEvent.change(screen.getByTestId('settings-search'), { target: { value: 'Needs my answer' } });
     expect(screen.queryByTestId('settings-nav-notifications')).toBeNull();
@@ -78,7 +76,7 @@ describe('settings: nav, search, last section', () => {
 
 describe('settings: Sign in with Cursor', () => {
   it('shows each of the six states pushed from main as one status and one line, with only the buttons that state allows; never the login URL', async () => {
-    render(<Settings agents={[cursor({ status: 'idle' })]} projects={[]} onChange={() => {}} section="agents" />);
+    render(<Settings agents={[cursor({ status: 'idle' })]} onChange={() => {}} section="agents" />);
     for (const [state, text, buttons, status] of STATES) {
       act(() => api.pushSignIn({ agentId: 'cursor' as never, state }));
       await waitFor(() => expect(screen.getByTestId('signin-cursor').getAttribute('data-state')).toBe(state.status));
@@ -92,7 +90,7 @@ describe('settings: Sign in with Cursor', () => {
   });
 
   it('the buttons call main; "Open sign-in page" asks main to open it (the renderer never has the URL)', async () => {
-    render(<Settings agents={[cursor({ status: 'idle' })]} projects={[]} onChange={() => {}} section="agents" />);
+    render(<Settings agents={[cursor({ status: 'idle' })]} onChange={() => {}} section="agents" />);
     fireEvent.click(screen.getByTestId('sign-in'));
     await waitFor(() => expect(api.calls.map((c) => c.channel)).toContain('agents:sign-in'));
     act(() => api.pushSignIn({ agentId: 'cursor' as never, state: { status: 'waiting-for-browser', since: AT, loginUrl: URL, giveUpAt: AT } }));
@@ -102,7 +100,7 @@ describe('settings: Sign in with Cursor', () => {
 
   it('the card menu holds "Use an API key" and "View usage"; a pasted key is sent once and never shown back', async () => {
     let saved = false;
-    const { rerender } = render(<Settings agents={[cursor({ status: 'idle' })]} projects={[]} onChange={() => { saved = true; }} section="agents" />);
+    const { rerender } = render(<Settings agents={[cursor({ status: 'idle' })]} onChange={() => { saved = true; }} section="agents" />);
     const menu = openMenu('cursor');
     expect(menu.textContent).toContain('Use an API key');
     expect(menu.textContent).toContain('View usage');
@@ -112,7 +110,7 @@ describe('settings: Sign in with Cursor', () => {
     await waitFor(() => expect(saved).toBe(true));
     expect(api.calls.filter((c) => c.channel === 'agents:paste-key')).toEqual([{ channel: 'agents:paste-key', req: { agentId: 'cursor', key: 'key_live_0123456789abcdef' } }]);
     await waitFor(() => expect(screen.queryByTestId('key-cursor')).toBeNull());
-    rerender(<Settings agents={[cursor({ status: 'idle' }, true)]} projects={[]} onChange={() => {}} section="agents" />);
+    rerender(<Settings agents={[cursor({ status: 'idle' }, true)]} onChange={() => {}} section="agents" />);
     expect(screen.getByTestId('signin-line-cursor').textContent).toContain('API key');
     expect(onlyStatus('cursor')).toBe('connected');
     expect(openMenu('cursor').textContent).toContain('Change API key');
@@ -121,7 +119,7 @@ describe('settings: Sign in with Cursor', () => {
 
   it('after a restart, a saved sign-in shows one "Connected" status and the key from sign-in', () => {
     const a = cursor({ status: 'succeeded', since: AT, credential });
-    render(<Settings agents={[{ ...a, auth: { ...a.auth, hasSignedInKey: true } }]} projects={[]} onChange={() => {}} section="agents" />);
+    render(<Settings agents={[{ ...a, auth: { ...a.auth, hasSignedInKey: true } }]} onChange={() => {}} section="agents" />);
     expect(onlyStatus('cursor')).toBe('connected');
     expect(screen.getByTestId('signin-line-cursor').textContent).toContain('API key from sign-in');
     expect(screen.getByTestId('agent-cursor').textContent).not.toContain('Not signed in');
@@ -129,7 +127,7 @@ describe('settings: Sign in with Cursor', () => {
   });
 
   it('a sign-in whose key could not be saved says so and needs attention', () => {
-    render(<Settings agents={[cursor({ status: 'failed', since: AT, reason: 'save-failed' })]} projects={[]} onChange={() => {}} section="agents" />);
+    render(<Settings agents={[cursor({ status: 'failed', since: AT, reason: 'save-failed' })]} onChange={() => {}} section="agents" />);
     expect(screen.getByTestId('agent-cursor').textContent).toContain('couldn’t save the key in Windows Credential Manager');
     expect(onlyStatus('cursor')).toBe('attention');
     expect(screen.getByTestId('sign-in')).toBeTruthy();
@@ -137,7 +135,7 @@ describe('settings: Sign in with Cursor', () => {
 
   it('a pasted key that fails to save shows a clear error instead of nothing', async () => {
     api.respond('agents:paste-key', () => { throw new Error('store failed'); });
-    render(<Settings agents={[cursor({ status: 'idle' })]} projects={[]} onChange={() => {}} section="agents" />);
+    render(<Settings agents={[cursor({ status: 'idle' })]} onChange={() => {}} section="agents" />);
     openMenu('cursor');
     fireEvent.click(screen.getByTestId('menu-key-edit-cursor'));
     fireEvent.change(screen.getByTestId('key-cursor'), { target: { value: 'key_live_0123456789abcdef' } });
@@ -153,18 +151,21 @@ describe('settings: Sign in with Cursor', () => {
 describe('settings: agents page structure', () => {
   const real = (id: string, name: string): AgentView => ({ ...cursor({ status: 'idle' }), id: id as never, displayName: name });
 
-  it('cards, then Permissions, then the footnote; no usage, no top Overview link, no separate roles section', async () => {
-    render(<Settings agents={[real('cursor-cli', 'Cursor'), real('claude-code', 'Claude Code')]} projects={[]} onChange={() => {}} section="agents" />);
+  it('cards, then the footnote; no Permissions group (approvals are per project), no usage, no Overview link, no roles', async () => {
+    render(<Settings agents={[real('cursor-cli', 'Cursor'), real('claude-code', 'Claude Code')]} onChange={() => {}} section="agents" />);
     expect(screen.queryByTestId('settings-open-overview')).toBeNull();
     expect(screen.queryByTestId('agent-roles')).toBeNull();
     expect(screen.queryByText('Roles in the Labeo chat')).toBeNull();
     expect(screen.queryByTestId('usage-cursor-cli')).toBeNull();
     expect(api.calls.some((c) => c.channel === 'usage:summary')).toBe(false);
-    const order = ['agent-cursor-cli', 'agent-claude-code', 'agent-permissions', 'agents-footnote'].map((id) => screen.getByTestId(id));
+    expect(screen.queryByTestId('agent-permissions')).toBeNull();
+    expect(screen.queryByTestId('auto-run-read-only')).toBeNull();
+    expect(screen.queryByTestId('default-mode-ask')).toBeNull();
+    const order = ['agent-cursor-cli', 'agent-claude-code', 'agents-footnote'].map((id) => screen.getByTestId(id));
     for (let i = 1; i < order.length; i++) expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByTestId('agents-footnote').textContent).toBe('Labeo never sees your account credentials.');
     expect(document.body.textContent?.match(/Labeo never sees your account credentials/g)).toHaveLength(1);
-    expect((await screen.findByTestId('agent-mention-claude-code')).textContent).toBe('@claude');
+    expect(screen.queryByTestId('agent-mention-claude-code')).toBeNull(); // the chip came from the removed role settings
   });
 
   it('"View usage" in a card menu switches the Settings menu to Overview', async () => {
@@ -174,62 +175,21 @@ describe('settings: agents page structure', () => {
       series: [{ date: '2026-11-25', byAgent: {} }], days: [{ date: '2026-11-25', tokens: 0, runs: 0, costUsd: null }],
       stats: { mostActiveDay: null, longestStreak: 0, currentStreak: 0 },
     } as never);
-    render(<Settings agents={[real('cursor-cli', 'Cursor')]} projects={[]} onChange={() => {}} section="agents" />);
+    render(<Settings agents={[real('cursor-cli', 'Cursor')]} onChange={() => {}} section="agents" />);
     openMenu('cursor-cli');
     fireEvent.click(screen.getByTestId('menu-view-usage-cursor-cli'));
     expect(screen.getByTestId('settings-nav-overview').getAttribute('aria-selected')).toBe('true');
     expect(await screen.findByTestId('usage-heatmap')).toBeTruthy();
   });
 
-  it('Edit mode: the one place to see and change the default for new chats (Ask before edits / Auto-edit)', () => {
-    const changes: unknown[] = [];
-    const prefs = { theme: 'dark' as const, groupByProject: false, sidebarWidth: 288, sidebarCollapsed: false, closedSections: [], lastProjectId: null, defaultEditMode: 'auto-edit' as const };
-    render(<Settings agents={[real('cursor-cli', 'Cursor')]} projects={[]} onChange={() => {}} prefs={prefs} setPrefs={(p) => changes.push(p)} section="agents" />);
-    const group = screen.getByTestId('agent-permissions');
-    expect(group.textContent).toContain('Edit mode');
-    expect(screen.getByTestId('default-mode-auto-edit').getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByTestId('default-mode-ask').getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByTestId('default-mode-ask').classList.contains('ui-btn')).toBe(true);
-    fireEvent.click(screen.getByTestId('default-mode-ask'));
-    expect(changes).toEqual([{ defaultEditMode: 'ask' }]);
-  });
 });
 
-describe('settings: role in Labeo chat (inside the agent card)', () => {
-  it('one line with Edit; edit shows a 3-row textarea; Cancel discards, Save sends', async () => {
-    const sent: unknown[] = [];
-    api.respond('labeo:set-role', (r) => { sent.push(r); return true; });
-    render(<Settings agents={[cursor({ status: 'idle' })]} projects={[]} onChange={() => {}} section="agents" />);
-    const row = await screen.findByTestId('agent-role-cursor');
-    expect(row.textContent).toContain('Role in Labeo chat');
-    expect(screen.getByTestId('agent-role-display').textContent).toBe('Default role for Cursor');
-    expect(screen.queryByTestId('agent-role-text')).toBeNull();
-    expect(screen.queryByTestId('agent-role-reset')).toBeNull();
-    fireEvent.click(screen.getByTestId('agent-role-edit'));
-    const box = screen.getByTestId('agent-role-text') as HTMLTextAreaElement;
-    expect(box.getAttribute('rows')).toBe('3');
-    fireEvent.change(box, { target: { value: 'Throwaway' } });
-    fireEvent.click(screen.getByTestId('agent-role-cancel'));
-    expect(screen.queryByTestId('agent-role-text')).toBeNull();
-    expect(screen.getByTestId('agent-role-display').textContent).toBe('Default role for Cursor');
-    expect(sent).toEqual([]);
-    fireEvent.click(screen.getByTestId('agent-role-edit'));
-    fireEvent.change(screen.getByTestId('agent-role-text'), { target: { value: 'Front-end work' } });
-    fireEvent.click(screen.getByTestId('agent-role-save'));
-    await waitFor(() => expect(sent).toEqual([{ agentId: 'cursor', role: 'Front-end work' }]));
-    await waitFor(() => expect(screen.queryByTestId('agent-role-text')).toBeNull());
-  });
-
-  it('"Reset to default" appears only in the edit state of a custom role', async () => {
-    const sent: unknown[] = [];
-    api.respond('labeo:set-role', (r) => { sent.push(r); return true; });
-    const claude = { ...cursor({ status: 'idle' }), id: 'claude-code' as never, displayName: 'Claude Code', mark: 'claude' } as AgentView;
-    render(<Settings agents={[claude]} projects={[]} onChange={() => {}} section="agents" />);
-    await screen.findByTestId('agent-role-claude-code');
-    expect(screen.queryByTestId('agent-role-reset')).toBeNull();
-    fireEvent.click(screen.getByTestId('agent-role-edit'));
-    fireEvent.click(screen.getByTestId('agent-role-reset'));
-    await waitFor(() => expect(sent).toEqual([{ agentId: 'claude-code', role: null }]));
+describe('settings: agents have no role settings', () => {
+  it('the agent card has no role row', async () => {
+    render(<Settings agents={[cursor({ status: 'idle' })]} onChange={() => {}} section="agents" />);
+    await screen.findByTestId('agent-cursor');
+    expect(screen.queryByTestId('agent-role-cursor')).toBeNull();
+    expect(screen.getByTestId('agent-cursor').textContent).not.toContain('Role in Labeo chat');
   });
 });
 
@@ -242,7 +202,7 @@ describe('settings: Claude Code account (official CLI login)', () => {
   it('signed in: one "Connected" status, "CLI login · Max", no email, and one Sign out button that calls main', async () => {
     api.respond('agents:accounts', [{ agentId: 'claude-code' as never, account: { kind: 'signed-in', identifier: 'someone@example.com', plan: 'Max' } }]);
     api.respond('agents:account-sign-out', true);
-    render(<Settings agents={[claude]} projects={[]} onChange={() => {}} section="agents" />);
+    render(<Settings agents={[claude]} onChange={() => {}} section="agents" />);
     await waitFor(() => expect(screen.getByTestId('signin-line-claude-code').textContent).toBe('CLI login · Max'));
     expect(onlyStatus('claude-code')).toBe('connected');
     expect(screen.getByTestId('agent-claude-code').textContent).toContain('v2.1.0');
@@ -252,48 +212,40 @@ describe('settings: Claude Code account (official CLI login)', () => {
     await waitFor(() => expect(api.calls.find((c) => c.channel === 'agents:account-sign-out')?.req).toEqual({ agentId: 'claude-code' }));
   });
 
-  it('signed out: one "Not connected" status, plain text to run the login command in a terminal; no in-app sign-in button', async () => {
+  it('signed out: a Sign in button opens the official CLI login in a terminal', async () => {
     api.respond('agents:accounts', [{ agentId: 'claude-code' as never, account: { kind: 'signed-out' } }]);
-    render(<Settings agents={[claude]} projects={[]} onChange={() => {}} section="agents" />);
-    await waitFor(() => expect(screen.getByTestId('signin-line-claude-code').textContent).toContain('claude auth login'));
-    expect(screen.getByTestId('signin-line-claude-code').textContent).toContain('terminal');
+    api.respond('agents:account-sign-in', true);
+    render(<Settings agents={[claude]} onChange={() => {}} section="agents" />);
+    await waitFor(() => expect(screen.getByTestId('signin-line-claude-code').textContent).toContain('terminal'));
     expect(onlyStatus('claude-code')).toBe('not-connected');
-    expect(screen.queryByTestId('sign-in')).toBeNull();
     expect(screen.queryByTestId('sign-out')).toBeNull();
+    fireEvent.click(screen.getByTestId('sign-in'));
+    await waitFor(() => expect(api.calls.find((c) => c.channel === 'agents:account-sign-in')?.req).toEqual({ agentId: 'claude-code' }));
     const menu = openMenu('claude-code');
     expect(menu.textContent).toContain('Use an API key');
     expect(menu.textContent).toContain('View usage');
   });
 });
 
-describe('settings: appearance, projects, keyboard (Rev 16)', () => {
-  it('theme and group by project go to the preferences; projects and the shortcut list are here', () => {
+describe('settings: appearance, keyboard (Rev 16)', () => {
+  it('the theme goes to the preferences (no sidebar or browser-panel rows); the shortcut list and Back are here (no Projects page)', () => {
     const changes: unknown[] = [];
-    const prefs = { theme: 'dark' as const, groupByProject: false, sidebarWidth: 288, sidebarCollapsed: false, closedSections: [], lastProjectId: null };
-    render(<Settings agents={[]} projects={[{ id: 'p1', name: 'shop', repoRoot: 'D:\\shop', folderGrants: [] } as never]} onChange={() => {}} prefs={prefs} setPrefs={(p) => changes.push(p)} section="general" />);
+    const prefs = { theme: 'dark' as const, chatWidth: 380, chatHidden: false, lastProjectId: null };
+    const closed: number[] = [];
+    render(<Settings onClose={() => closed.push(1)} agents={[]} onChange={() => {}} prefs={prefs} setPrefs={(p) => changes.push(p)} section="general" />);
     expect(screen.getByTestId('theme-dark').getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByTestId('theme-light'));
-    fireEvent.click(screen.getByTestId('pref-group-by-project'));
-    expect(changes).toEqual([{ theme: 'light' }, { groupByProject: true }]);
-    fireEvent.click(screen.getByTestId('settings-nav-projects'));
-    expect(screen.getByTestId('project-card').textContent).toContain('D:\\shop');
-    expect(screen.getByTestId('project-path')).toBeTruthy();
+    expect(changes).toEqual([{ theme: 'light' }]);
+    expect(screen.queryByTestId('pref-group-by-project')).toBeNull();
+    expect(screen.queryByTestId('pref-browser-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('settings-back'));
+    expect(closed).toEqual([1]);
+    expect(screen.queryByTestId('settings-nav-projects')).toBeNull(); // projects live in the chat switcher
     fireEvent.click(screen.getByTestId('settings-nav-keyboard'));
     expect(screen.getByTestId('shortcuts').textContent).toContain('Ctrl+J');
-  });
-});
-
-describe('settings: browser privacy', () => {
-  it('"Clear browsing data" clears the browser partition and the remembered pages, then confirms', async () => {
-    localStorage.setItem('labeo.browser.url.t1', 'https://ex.com/');
-    localStorage.setItem('labeo.other', 'kept');
-    render(<Settings agents={[]} projects={[]} onChange={() => {}} />);
-    fireEvent.click(await screen.findByTestId('settings-clear-browsing-data'));
-    expect(api.browserCommands.at(-1)).toEqual({ kind: 'clear-data' });
-    expect(localStorage.getItem('labeo.browser.url.t1')).toBeNull();
-    expect(localStorage.getItem('labeo.other')).toBe('kept');
-    act(() => api.pushBrowserCleared(true));
-    expect(screen.getByTestId('browser-cleared').textContent).toBe('Browsing data cleared');
+    expect(screen.getByTestId('shortcuts').textContent).toContain('Hide or show the chat');
+    expect(screen.getByTestId('shortcuts').textContent).toContain('Ctrl+K');
+    expect(screen.getByTestId('shortcuts').textContent).toContain('Search chats');
   });
 });
 
@@ -306,9 +258,9 @@ describe('settings: Overview section', () => {
       stats: { mostActiveDay: null, longestStreak: 0, currentStreak: 0 },
     } as never);
     rememberSettingsSection('overview');
-    render(<Settings agents={[]} projects={[]} onChange={() => {}} />);
+    render(<Settings agents={[]} onChange={() => {}} />);
     const items = screen.getByTestId('settings-nav').querySelectorAll('[data-section]');
-    expect([...items].map((e) => e.getAttribute('data-section'))).toEqual(['overview', 'general', 'agents', 'integrations', 'projects', 'keyboard', 'about']);
+    expect([...items].map((e) => e.getAttribute('data-section'))).toEqual(['overview', 'general', 'agents', 'integrations', 'keyboard', 'about']);
     expect(screen.getByTestId('settings-nav-overview').getAttribute('aria-selected')).toBe('true');
     expect(await screen.findByTestId('overview')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Overview');

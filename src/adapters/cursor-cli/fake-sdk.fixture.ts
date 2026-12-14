@@ -1,18 +1,15 @@
 // Fake `@cursor/sdk` for the zero-cost Cursor contract tests: the worker loads it instead of the real SDK when the
-// adapter is built with `fakeSdkModule`. The local.fs pieces (`unionFs`, error classes) are the REAL SDK's, so Labeo's
-// tree runs exactly as in production; only the networked parts (Agent, Cursor.models, Cursor.auth) are scripted, with
-// the message shapes recorded in Phase 0 (spike/results/cursor-run.json, cursor-fs.json, cursor-login-timeout.json).
+// adapter is built with `fakeSdkModule`. The agent works on the real project folder (`local.cwd`), as the SDK's own
+// filesystem does; the networked parts (Agent, Cursor.models, Cursor.auth) are scripted, with the message shapes
+// recorded in Phase 0 (spike/results/cursor-run.json, cursor-login-timeout.json).
 // The prompt picks a scenario: `scenario:<name>`. Test code only.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 import { callMcpTools } from '../contract-tests/mcp-client';
-import { unionFs, FileNotFoundError, ReadOnlyMountError, PathError, InvalidGrepPatternError } from '@cursor/sdk';
 
-export { unionFs, FileNotFoundError, ReadOnlyMountError, PathError, InvalidGrepPatternError };
-
-interface Tree { write(p: string, c: string): Promise<void>; read(p: string): Promise<unknown>; list(p: string): AsyncIterable<{ path: string }>; stat(p: string): Promise<{ kind: string }> }
-interface Options { apiKey?: string; model?: { id: string; params?: { id: string; value: string }[] }; local?: { cwd?: string; fs?: Tree; reportedWorkspacePath?: string; settingSources?: string[]; sandboxOptions?: unknown }; disallowedTools?: string[]; mcpServers?: Record<string, { command: string; args?: string[]; env?: Record<string, string> }> }
+interface Options { apiKey?: string; model?: { id: string; params?: { id: string; value: string }[] }; local?: { cwd?: string; fs?: unknown; reportedWorkspacePath?: string; settingSources?: string[]; sandboxOptions?: { enabled?: boolean }; autoReview?: boolean }; disallowedTools?: string[]; mcpServers?: Record<string, { command: string; args?: string[]; env?: Record<string, string> }> }
 type Msg = Record<string, unknown>;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +73,7 @@ class FakeRun {
         return;
       }
       case 'e2e': {
-        // M6 E2E: progress and a choice through Labeo MCP, then the chosen greeting written through the local.fs tree.
+        // M6 E2E: progress and a choice through Labeo MCP, then the chosen greeting written into the project folder.
         const s = this.opts.mcpServers?.labeo;
         const out = s ? await callMcpTools(s, [
       { tool: 'labeo_report_progress', args: { message: 'Planning the greeting' } },
@@ -84,8 +81,8 @@ class FakeRun {
     ], 600_000) : { tools: [], results: [] };
         yield tool('mcp', 'completed', { providerIdentifier: 'labeo', toolName: 'labeo_request_decision' }, 'ok');
         const optionId = /"optionId":"([^"]+)"/.exec(out.results[1]?.text ?? '')?.[1] ?? 'hi';
-        await this.opts.local?.fs?.write('/workspace/greeting.txt', `${optionId}\n`);
-        yield tool('edit', 'completed', { path: '/workspace/greeting.txt' }, 'ok');
+        fs.writeFileSync(path.join(this.opts.local?.cwd ?? '.', 'greeting.txt'), `${optionId}\n`);
+        yield tool('edit', 'completed', { path: 'greeting.txt' }, 'ok');
         yield say(`Wrote ${optionId} into greeting.txt.`);
         this.result = { status: 'finished', result: `Wrote ${optionId} into greeting.txt.`, usage: USAGE };
         yield { type: 'status', ...base, status: 'FINISHED' };
@@ -101,20 +98,21 @@ class FakeRun {
         return;
       }
       case 'writes': {
-        const ops = JSON.parse(/ops=(\[.*\])/s.exec(this.prompt)?.[1] ?? '[]') as { op: 'write' | 'read' | 'list'; path: string }[];
+        // File operations as Cursor's own tools do them: on the real project folder, relative to `local.cwd`.
+        const ops = JSON.parse(/ops=(\[.*\])/s.exec(this.prompt)?.[1] ?? '[]') as { op: 'write' | 'read' | 'delete'; path: string }[];
         const outcomes: string[] = [];
-        const tree = this.opts.local?.fs;
+        const cwd = this.opts.local?.cwd ?? '.';
         for (const o of ops) {
+          const abs = path.resolve(cwd, o.path);
           try {
-            if (!tree) throw new Error('no tree');
-            if (o.op === 'write') await tree.write(o.path, 'x');
-            else if (o.op === 'read') await tree.read(o.path);
-            else { const seen: string[] = []; for await (const e of tree.list(o.path)) seen.push(e.path); outcomes.push(`ok:${seen.join('|')}`); yield tool('ls', 'completed', { path: o.path }, seen.length); continue; }
+            if (o.op === 'write') fs.writeFileSync(abs, 'x');
+            else if (o.op === 'read') fs.readFileSync(abs);
+            else fs.rmSync(abs);
             outcomes.push('ok');
-            yield tool(o.op === 'write' ? 'edit' : 'read', 'completed', { path: o.path }, 'ok');
+            yield tool(o.op === 'write' ? 'edit' : o.op, 'completed', { path: o.path }, 'ok');
           } catch (e) {
-            outcomes.push(`err:${(e as Error).name}`);
-            yield tool(o.op === 'write' ? 'edit' : 'read', 'error', { path: o.path }, (e as Error).name);
+            outcomes.push(`err:${(e as NodeJS.ErrnoException).code ?? 'error'}`);
+            yield tool(o.op === 'write' ? 'edit' : o.op, 'error', { path: o.path }, 'error');
           }
         }
         this.result = { status: 'finished', result: outcomes.join(','), usage: USAGE };
@@ -126,8 +124,8 @@ class FakeRun {
         this.result = { status: 'finished', usage: USAGE, result: JSON.stringify({
           apiKeyPassed: typeof o.apiKey === 'string' && o.apiKey.length > 0, envKeyLeft: process.env.CURSOR_API_KEY !== undefined,
           keyTail: (o.apiKey ?? '').slice(-6), // fake keys only: lets a test see which key a run used
-          disallowed: o.disallowedTools ?? [], sandbox: o.local !== undefined && 'sandboxOptions' in o.local, reported: o.local?.reportedWorkspacePath,
-          settingSources: o.local?.settingSources, model: o.model?.id, modelParams: o.model?.params ?? null, hasTree: !!o.local?.fs, mcpEnvLeft: process.env.LABEO_MCP_TOKEN !== undefined,
+          disallowed: o.disallowedTools ?? [], sandbox: o.local?.sandboxOptions?.enabled === true, autoReview: o.local?.autoReview === true, reported: o.local?.reportedWorkspacePath ?? null,
+          settingSources: o.local?.settingSources, model: o.model?.id, modelParams: o.model?.params ?? null, hasTree: !!o.local?.fs, cwd: o.local?.cwd, mcpEnvLeft: process.env.LABEO_MCP_TOKEN !== undefined,
           prompt: this.prompt.split('\n').slice(0, 3),
         }) };
         yield { type: 'status', ...base, status: 'FINISHED' };
@@ -141,11 +139,10 @@ class FakeRun {
         yield { type: 'status', ...base, status: 'FINISHED' };
         return;
       case 'attachments': {
-        // What arrived with the message: native images, and the attachment files readable through the tree.
-        const files: string[] = [];
-        try { for await (const e of this.opts.local!.fs!.list('/extra/attachments')) files.push(e.path); } catch { /* no mount */ }
-        const raw = files[0] ? await this.opts.local!.fs!.read(files[0].startsWith('/') ? files[0] : `/extra/attachments/${files[0]}`).catch(() => '') : '';
-        const firstFile = typeof raw === 'string' ? raw : raw instanceof Uint8Array ? new TextDecoder().decode(raw) : String(raw);
+        // What arrived with the message: native images, and the attachment files listed by their paths on disk.
+        const files = [...this.prompt.matchAll(/^- (.+?) \(/gm)].map((m) => m[1]!);
+        let firstFile = '';
+        try { firstFile = files[0] ? fs.readFileSync(files[0], 'utf8') : ''; } catch { /* unreadable */ }
         this.result = { status: 'finished', usage: USAGE, result: JSON.stringify({
           images: this.images.map((i) => ({ mimeType: i.mimeType, bytes: Buffer.from(i.data, 'base64').length })),
           prompt: this.prompt, files, firstFile,
@@ -184,7 +181,11 @@ class FakeAgent {
   readonly agentId: string;
   constructor(private readonly opts: Options, id?: string) {
     if (!opts.apiKey) throw Object.assign(new Error('no api key'), { name: 'AuthenticationError' });
-    if (opts.local?.sandboxOptions !== undefined) throw new Error('sandboxing is not supported in this environment');
+    // Where the sandbox is unsupported the real SDK refuses to start (its message, verbatim). Tests pick that case
+    // with a project folder whose name contains "nosandbox".
+    if (opts.local?.sandboxOptions?.enabled && /nosandbox/.test(opts.local.cwd ?? '')) {
+      throw Object.assign(new Error('Local SDK sandboxing was requested, but sandboxing is not supported in this environment. Disable local.sandboxOptions.enabled or remove ~/.cursor/sandbox.json to run without sandboxing.'), { name: 'ConfigurationError' });
+    }
     this.agentId = id ?? `agent-fake-${process.pid}`;
   }
   // `SDKUserMessage` (`{ text, images }`) or a plain string, as the real SDK accepts.

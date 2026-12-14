@@ -110,12 +110,6 @@ export type LabeoDirective =
       readonly kind: 'explanation-block';
       readonly formatVersion: 1;
       readonly depth: 'brief' | 'detailed';
-    }
-  | {
-      /** The teammate's role (a user-defined role chat): the agent stays in this role for the chat's turns. */
-      readonly kind: 'teammate-role';
-      readonly name: string;
-      readonly role: string;
     };
 
 /** How rules can physically reach an agent. Adapters declare which channels they support. */

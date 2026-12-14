@@ -1,10 +1,9 @@
-import { Check, FilePen, LayoutDashboard, ShieldCheck } from 'lucide-react';
+import { Check, LayoutDashboard } from 'lucide-react';
 import { implementationAgent } from '../../../shared/routing/implementation-agent';
 import { Button } from '../../design-system/Button';
 import { ButtonsPreview } from '../../design-system/ButtonsPreview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentAccountInfo } from '../../../core/types/account';
-import type { Project } from '../../../core/types/project';
 import type { AgentView, UiPreferences } from '../../../core/types/task-view';
 import type { VendorSignInState } from '../../../core/types/signin';
 import { t, type CopyKey } from '../../../shared/copy/catalogue';
@@ -13,18 +12,15 @@ import { SettingRow, Toggle } from './SettingRow';
 import { UpdateSettings } from './UpdateSettings';
 import { Overview } from '../overview/Overview';
 import { IntegrationSettings, integrationSearchText } from './IntegrationSettings';
-import { AddProjectForm, type Notice } from '../board/Board';
-import { Icon, type IconName, ProjectTile } from '../../design-system/icons';
+import { Icon, LucideIcon, type IconName } from '../../design-system/icons';
 import { FALLBACK_PREFS } from '../prefs/hooks';
 import { AgentCard, connectionOf } from './AgentCard';
-import type { AgentRoleView } from '../../../core/types/labeo-chat';
-import { clearBrowsingData } from '../browser/BrowserPanel';
 import {
   lastSettingsSection, rememberSettingsSection, resolveSettingsSection, SETTINGS_SECTIONS, type SettingsSectionId,
 } from './sections';
 
 const SHORTCUTS: readonly [string, CopyKey][] = [
-  ['↑ ↓', 'ws.kNav'], ['Enter', 'ws.kOpen'], ['Ctrl+N', 'ws.kNew'], ['Ctrl+Shift+N', 'ws.kNewHere'], ['Ctrl+L', 'ws.kComposer'], ['Ctrl+J', 'ws.kNext'],
+  ['Ctrl+N', 'ws.kNew'], ['Ctrl+Shift+N', 'ws.kNewHere'], ['Ctrl+L', 'ws.kComposer'], ['Ctrl+J', 'ws.kNext'],
   ['Ctrl+K', 'ws.kSearch'], ['Ctrl+B', 'ws.kSidebar'], ['Ctrl+Shift+H', 'ws.kHome'], ['Alt+2', 'ws.kInbox'], ['Alt+4', 'ws.kSettings'], ['Esc', 'ws.kEscape'],
 ];
 
@@ -33,11 +29,11 @@ function sectionLabel(id: SettingsSectionId): string {
   return t(row.labelKey);
 }
 
-export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, setPrefs = () => {}, section, onPick = () => {}, onAdd = () => {}, notice = null, sidebarCollapsed = false, onExpandSidebar = () => {}, onOpenChat = () => {} }: {
-  agents: readonly AgentView[] | null; projects: readonly Project[]; onChange: () => void;
-  prefs?: UiPreferences; setPrefs?: (p: Partial<UiPreferences>) => void; section?: SettingsSectionId | 'projects' | null;
-  onPick?: () => void; onAdd?: (path: string) => void; notice?: Notice;
-  sidebarCollapsed?: boolean; onExpandSidebar?: () => void;
+export function Settings({ agents, onChange, prefs = FALLBACK_PREFS, setPrefs = () => {}, section, onClose, onOpenChat = () => {} }: {
+  agents: readonly AgentView[] | null; onChange: () => void;
+  prefs?: UiPreferences; setPrefs?: (p: Partial<UiPreferences>) => void; section?: SettingsSectionId | null;
+  /** Back to the chat (also Esc). Absent: no back button. */
+  onClose?: () => void;
   /** Opens a chat (Overview → chat title). */
   onOpenChat?: (chatId: string) => void;
 }) {
@@ -57,19 +53,15 @@ export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, s
     } catch { /* keep prior memory snapshot */ }
   };
 
-  const [cleared, setCleared] = useState<boolean | null>(null);
-  useEffect(() => window.labeo.browser.onCleared(setCleared), []);
   useEffect(() => window.labeo.onSignIn((p) => {
     setSignIn((m) => ({ ...m, [p.agentId]: p.state }));
     if (p.state.status === 'succeeded' || p.state.status === 'failed') onChange();
     if (p.state.status === 'succeeded' || p.state.status === 'idle') void loadAccounts(p.agentId);
   }), [onChange]);
 
-  const [roles, setRoles] = useState<readonly AgentRoleView[]>([]);
-  const loadRoles = () => { void call('labeo:roles', {}).then(setRoles, () => setRoles([])); };
 
   useEffect(() => {
-    if (active === 'agents') { void loadAccounts(); loadRoles(); }
+    if (active === 'agents') { void loadAccounts(); }
   }, [active]);
 
   useEffect(() => {
@@ -89,15 +81,14 @@ export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, s
     return SETTINGS_SECTIONS.filter((s) => {
       if (sectionLabel(s.id).toLowerCase().includes(q)) return true;
       if (s.id === 'overview') return [t('usageView.totalTokens'), t('usageView.totalCost'), t('usageView.events'), t('usageView.byChat'), t('settings.usage'), 'usage tokens cost activity dashboard'].join(' ').toLowerCase().includes(q);
-      if (s.id === 'general') return [t('ws.theme'), t('settings.themeDesc'), t('ws.groupByProject'), t('ws.groupByProjectHint'), t('browser.clearData'), t('browser.clearDataDesc')].some((x) => x.toLowerCase().includes(q));
-      if (s.id === 'agents') return (agents ?? []).some((a) => a.displayName.toLowerCase().includes(q) || 'api key status account role labeo implementation agent'.includes(q)) || [t('settings.autoRunReadOnly'), t('settings.autoRunReadOnlyHint'), t('approvals.defaultMode')].join(' ').toLowerCase().includes(q);
+      if (s.id === 'general') return [t('ws.theme'), t('settings.themeDesc')].some((x) => x.toLowerCase().includes(q));
+      if (s.id === 'agents') return (agents ?? []).some((a) => a.displayName.toLowerCase().includes(q) || 'api key status account labeo implementation agent'.includes(q));
       if (s.id === 'integrations') return integrationSearchText().some((x) => x.toLowerCase().includes(q));
-      if (s.id === 'projects') return [t('settings.projects'), t('project.addTitle'), ...projects.map((p) => `${p.name} ${p.repoRoot}`)].some((x) => x.toLowerCase().includes(q));
       if (s.id === 'about') return ['version', 'update', t('update.folder'), t('update.folderHint'), t('update.checkNow')].some((x) => x.toLowerCase().includes(q));
       if (s.id === 'keyboard') return SHORTCUTS.some(([, label]) => t(label).toLowerCase().includes(q)) || t('ws.shortcuts').toLowerCase().includes(q);
       return false;
     });
-  }, [q, agents, projects]);
+  }, [q, agents]);
 
   useEffect(() => {
     if (navVisible.length === 0) return;
@@ -121,8 +112,6 @@ export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, s
     body = <Overview agents={agents} onOpenChat={onOpenChat} embedded />;
   } else if (active === 'general') {
     const themeMatch = !q || [t('ws.theme'), t('settings.themeDesc')].some((x) => x.toLowerCase().includes(q));
-    const groupMatch = !q || [t('ws.groupByProject'), t('ws.groupByProjectHint')].some((x) => x.toLowerCase().includes(q));
-    const clearMatch = !q || [t('browser.privacy'), t('browser.clearData'), t('browser.clearDataDesc')].some((x) => x.toLowerCase().includes(q));
     body = (
       <>
       <div className="settings-group" data-testid="appearance">
@@ -143,38 +132,8 @@ export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, s
               )}
             />
           ) : null}
-          {groupMatch ? (
-            <SettingRow
-              title={t('ws.groupByProject')}
-              description={t('ws.groupByProjectHint')}
-              control={(
-                <button
-                  type="button" role="switch" aria-checked={prefs.groupByProject} aria-label={t('ws.groupByProject')}
-                  className={`toggle${prefs.groupByProject ? ' on' : ''}`} data-testid="pref-group-by-project"
-                  onClick={() => setPrefs({ groupByProject: !prefs.groupByProject })}
-                />
-              )}
-            />
-          ) : null}
         </div>
       </div>
-      {clearMatch ? (
-        <div className="settings-group" data-testid="browser-privacy">
-          <p className="settings-group-label">{t('browser.privacy')}</p>
-          <div className="settings-panel">
-            <SettingRow
-              title={t('browser.clearData')}
-              description={t('browser.clearDataDesc')}
-              control={(
-                <span className="row">
-                  {cleared !== null ? <span className="muted small" role="status" data-testid="browser-cleared">{t(cleared ? 'browser.cleared' : 'browser.clearFailed')}</span> : null}
-                  <Button variant="secondary" size="md" onClick={() => { setCleared(null); clearBrowsingData(); }} data-testid="settings-clear-browsing-data">{t('browser.clearData')}</Button>
-                </span>
-              )}
-            />
-          </div>
-        </div>
-      ) : null}
       </>
     );
   } else if (active === 'agents') {
@@ -183,16 +142,14 @@ export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, s
       : (
         <>
           <div className="agent-cards">
-            {agents.filter((a) => !q || [a.displayName, t('settings.signInRow'), t('settings.roleRow'), t('settings.apiKey'), 'api key status account role labeo usage', ...(roles.find((r) => r.agentId === a.id)?.mentions ?? [])].join(' ').toLowerCase().includes(q)).map((a) => (
+            {agents.filter((a) => !q || [a.displayName, t('settings.signInRow'), t('settings.apiKey'), 'api key status account labeo usage'].join(' ').toLowerCase().includes(q)).map((a) => (
               <AgentCard
                 key={a.id}
                 a={a}
                 signIn={signIn[a.id] ?? a.auth.signIn}
                 account={accounts[a.id]}
-                role={roles.find((r) => r.agentId === a.id)}
                 onChange={onChange}
                 onAccountRefresh={(id) => void loadAccounts(id)}
-                onRolesChanged={loadRoles}
                 onViewUsage={() => select('overview')}
               />
             ))}
@@ -231,69 +188,11 @@ export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, s
               </div>
             );
           })() : null}
-          {!q || [t('settings.autoRunReadOnly'), t('settings.autoRunReadOnlyHint'), t('approvals.defaultMode'), t('approvals.defaultModeHint')].join(' ').toLowerCase().includes(q) ? (
-            <div className="settings-group" data-testid="agent-permissions">
-              <p className="settings-group-label">{t('settings.permissionsGroup')}</p>
-              <div className="settings-panel agent-card-panel">
-                <SettingRow
-                  title={t('approvals.defaultMode')}
-                  description={t('approvals.defaultModeHint')}
-                  control={(
-                    <span className="segmented edit-mode-seg" role="radiogroup" aria-label={t('approvals.defaultMode')}>
-                      {(['ask', 'auto-edit'] as const).map((m) => {
-                        const on = (prefs.defaultEditMode ?? 'auto-edit') === m;
-                        return (
-                          <Button
-                            key={m} variant="ghost" size="sm" role="radio" aria-checked={on} className={on ? 'on' : ''}
-                            icon={m === 'auto-edit' ? FilePen : ShieldCheck} onClick={() => setPrefs({ defaultEditMode: m })} data-testid={`default-mode-${m}`}
-                          >
-                            {t(m === 'auto-edit' ? 'approvals.autoEdit' : 'approvals.ask')}
-                          </Button>
-                        );
-                      })}
-                    </span>
-                  )}
-                />
-                <SettingRow
-                  title={t('settings.autoRunReadOnly')}
-                  description={t('settings.autoRunReadOnlyHint')}
-                  control={<Toggle checked={prefs.autoRunReadOnly !== false} onChange={(v) => setPrefs({ autoRunReadOnly: v })} testId="auto-run-read-only" label={t('settings.autoRunReadOnly')} />}
-                />
-              </div>
-            </div>
-          ) : null}
           <p className="muted settings-footnote" data-testid="agents-footnote">{t('settings.credentialsFootnote')}</p>
         </>
       );
   } else if (active === 'integrations') {
     body = <IntegrationSettings query={query} />;
-  } else if (active === 'projects') {
-    body = (
-      <>
-        <div className="settings-group">
-          <p className="settings-group-label">{t('settings.projects')}</p>
-          {projects.length === 0 ? <p className="muted">{t('tasks.noProjects')}</p> : (
-            <ul className="project-list" data-testid="project-list">
-              {projects.filter((p) => !q || `${p.name} ${p.repoRoot}`.toLowerCase().includes(q)).map((p) => (
-                <li key={p.id} className="settings-panel" aria-label={p.name} data-testid="project-card" style={{ padding: '12px' }}>
-                  <div className="row"><ProjectTile name={p.name} size={18} /><strong className="grow">{p.name}</strong></div>
-                  <span className="muted mono small">{p.repoRoot}</span>
-                  {p.hasGit ? <span className="muted small" data-testid="project-has-git">{t('detail.branch')}</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        {!q || t('project.addTitle').toLowerCase().includes(q) || t('project.pickFolder').toLowerCase().includes(q) ? (
-          <div className="settings-group">
-            <p className="settings-group-label">{t('project.addTitle')}</p>
-            <div className="settings-panel" style={{ padding: '12px' }}>
-              <AddProjectForm onPick={onPick} onAdd={onAdd} notice={notice} />
-            </div>
-          </div>
-        ) : null}
-      </>
-    );
   } else if (active === 'about') {
     body = <><UpdateSettings query={query} />{import.meta.env.DEV ? <ButtonsPreview /> : null}</>;
   } else {
@@ -317,8 +216,8 @@ export function Settings({ agents, projects, onChange, prefs = FALLBACK_PREFS, s
     <section className="page settings" data-testid="settings">
       <div className="settings-layout">
         <nav className="settings-nav" aria-label={t('settings.title')} data-testid="settings-nav">
-          {sidebarCollapsed ? (
-            <Button variant="ghost" size="icon" onClick={onExpandSidebar} aria-label={t('ws.expand')} data-testid="sidebar-expand"><Icon name="sidebar" /></Button>
+          {onClose ? (
+            <Button variant="ghost" size="sm" className="settings-back" onClick={onClose} title={`${t('common.back')} (Esc)`} data-testid="settings-back"><LucideIcon name="arrowLeft" size={14} />{t('common.back')}</Button>
           ) : null}
           <label className="settings-nav-search">
             <Icon name="search" size={14} />

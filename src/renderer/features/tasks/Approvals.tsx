@@ -23,7 +23,8 @@ function FileDiff({ load }: { load: () => Promise<string> }) {
   return text ? <Diff text={text} /> : <p className="muted small">{t('detail.diffEmpty')}</p>;
 }
 
-function TurnFileDiff({ taskId, turnId, path }: { taskId: string; turnId: string; path: string }) {
+/** One file's diff for one checkpointed turn (the Review bar, and the Labeo chat's change cards). */
+export function TurnFileDiff({ taskId, turnId, path }: { taskId: string; turnId: string; path: string }) {
   const load = useCallback(() => call('tasks:turn-diff', { taskId, turnId, path }), [taskId, turnId, path]);
   return <FileDiff load={load} />;
 }
@@ -36,7 +37,7 @@ export function FileEditRow({ taskId, path, lines, open, onToggle }: {
   return (
     <>
       <button
-        type="button" className="tl-file" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-expanded={open}
+        type="button" className="tl-file file-card" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-expanded={open}
         aria-label={open ? t('approvals.closeDiff') : t('approvals.openDiff', { file: path })} data-testid="file-edit-row" data-path={path}
       >
         <LucideIcon name="fileDiff" size={13} />

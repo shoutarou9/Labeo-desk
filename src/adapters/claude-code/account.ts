@@ -57,10 +57,20 @@ export async function fetchClaudeAccount(host: AdapterHost): Promise<AgentAccoun
 }
 
 /**
- * Official Claude Code CLI sign-out (`claude auth logout`). Output is never logged (`quiet`). Labeo has no sign-in
- * counterpart on purpose: sign-in to a Claude account must complete through Anthropic's own flow, which the user starts
- * in a terminal with `claude auth login` (docs/07).
+ * Official Claude Code CLI login (`claude auth login`) in a console the user can see. The window's output is not
+ * read. Sign-in still finishes in Anthropic's own flow (docs/07).
  */
+async function openClaudeLogin(host: AdapterHost): Promise<boolean> {
+  const exe = await host.resolveExecutable(['claude']);
+  if (!exe) return false;
+  try {
+    return await host.openConsole({ executable: exe, args: ['auth', 'login'], cwd: dirOf(exe) });
+  } catch {
+    return false;
+  }
+}
+
+/** Official Claude Code CLI sign-out (`claude auth logout`). Output is never logged (`quiet`). */
 async function runClaudeAuth(host: AdapterHost, sub: 'logout', timeoutMs: number): Promise<boolean> {
   const exe = await host.resolveExecutable(['claude']);
   if (!exe) return false;
@@ -73,6 +83,7 @@ async function runClaudeAuth(host: AdapterHost, sub: 'logout', timeoutMs: number
 }
 
 export const claudeAccountSession = {
+  signIn: (host: AdapterHost) => openClaudeLogin(host),
   signOut: (host: AdapterHost) => runClaudeAuth(host, 'logout', 30_000),
 };
 

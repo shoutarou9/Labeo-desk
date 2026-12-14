@@ -85,6 +85,44 @@ describe('usage aggregation', () => {
     expect(s.series.at(-2)!.byAgent).toEqual({ 'agent-b': 1050 });
   });
 
+  it('top model and top project by tokens in the filtered range; ties break by name; none when there are no tokens', () => {
+    const flat = { outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estCostUsd: null };
+    const chat = (id: string) => {
+      if (id === 'c-a') return { title: 'A', projectId: 'p-zoo', projectName: 'Zoo' };
+      if (id === 'c-b') return { title: 'B', projectId: 'p-alpha', projectName: 'Alpha' };
+      return null;
+    };
+    const rows = [
+      rec({ at: at(2026, 11, 25), model: 'zeta', inputTokens: 100, chatId: 'c-b', ...flat }),
+      rec({ at: at(2026, 11, 25), model: 'alpha', inputTokens: 100, chatId: 'c-a', ...flat }),
+      rec({ at: at(2026, 11, 24), model: 'zeta', inputTokens: 50, chatId: 'c-none', ...flat }),
+      rec({ at: at(2026, 11, 10), model: 'old', inputTokens: 9999, chatId: 'c-a', ...flat }),
+      rec({ at: at(2026, 11, 25), model: 'zeta', inputTokens: 10, agentId: 'other', chatId: 'c-a', ...flat }),
+    ];
+    const s = summarizeUsage(rows, { range: '7d', agentId: 'agent-a' }, { now: NOW, chat });
+    expect(s.topModel).toEqual({ name: 'zeta', share: 60 });
+    expect(s.topProject).toEqual({ name: 'Alpha', share: 40 });
+    const tied = [
+      rec({ at: at(2026, 11, 25), model: 'beta', inputTokens: 40, chatId: 'c-a', ...flat }),
+      rec({ at: at(2026, 11, 25), model: 'alpha', inputTokens: 40, chatId: 'c-b', ...flat }),
+    ];
+    expect(summarizeUsage(tied, { range: '7d', agentId: null }, { now: NOW, chat }).topModel).toEqual({ name: 'alpha', share: 50 });
+    const noProject = [
+      rec({ at: at(2026, 11, 25), model: 'default', inputTokens: 30, chatId: 'gone', ...flat }),
+      rec({ at: at(2026, 11, 25), model: '', inputTokens: 10, chatId: 'c-a', ...flat }),
+    ];
+    const np = summarizeUsage(noProject, { range: '7d', agentId: null }, { now: NOW, chat });
+    expect(np.topModel).toEqual({ name: 'default', share: 75 });
+    expect(np.topProject).toEqual({ name: '', share: 75 });
+    const none = summarizeUsage(rows, { range: '7d', agentId: 'missing' }, { now: NOW, chat });
+    expect(none.topModel).toBeNull();
+    expect(none.topProject).toBeNull();
+    expect(summarizeUsage([], { range: 'all', agentId: null }, { now: NOW }).topModel).toBeNull();
+    expect(summarizeUsage([], { range: 'all', agentId: null }, { now: NOW }).topProject).toBeNull();
+    const zero = [rec({ at: at(2026, 11, 25), inputTokens: 0, ...flat })];
+    expect(summarizeUsage(zero, { range: '7d', agentId: null }, { now: NOW }).topModel).toBeNull();
+  });
+
   it('heatmap: a Monday-aligned 12-month grid through today; stats over it', () => {
     const s = summarizeUsage(records, { range: '7d', agentId: null }, { now: NOW });
     expect(s.days[0]!.date).toBe(dayKey(heatmapStart(NOW)));

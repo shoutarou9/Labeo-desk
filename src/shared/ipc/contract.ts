@@ -3,7 +3,6 @@
  * handler runs; unknown channels and malformed input are rejected. Types only flow to the renderer.
  */
 import { z } from 'zod';
-import type { OverlayAction, OverlayPayload } from '../overlay';
 import type { AddProjectError, CreateProjectError, Project } from '../../core/types/project';
 import type { ActivityEntry, DomainEventEnvelope } from '../../core/types/events';
 import type { AgentId, IsoTimestamp, Result, TaskId } from '../../core/types/primitives';
@@ -11,13 +10,11 @@ import type { AgentAccountInfo } from '../../core/types/account';
 import type { AgentView, TaskDetail, TaskSummary, UiPreferences } from '../../core/types/task-view';
 import type { ModelOption } from '../../core/types/adapter';
 import type { VendorSignInState } from '../../core/types/signin';
-import type { BrowserCommand, BrowserQuote, BrowserState } from '../browser';
 import type { RuleSet } from '../../core/types/rules';
 import type { NotificationCounts, NotificationFocus, NotificationRecord } from '../../core/types/notification';
 import type { RecentFolder } from '../../core/types/ports';
 import type { UsageSummary } from '../../core/types/usage';
-import type { AgentRoleView, LabeoChatSummary, LabeoChatView } from '../../core/types/labeo-chat';
-import { TEAMMATE_NAME_MAX, TEAMMATE_ROLE_MAX } from '../teammates';
+import type { LabeoChatSummary, LabeoChatView } from '../../core/types/labeo-chat';
 import type { IntegrationView } from '../integrations';
 import type { GitHubIssue, GitHubPullRequest, GitHubRepo } from '../github';
 import { ATTACH_MAX_BYTES, ATTACH_MAX_FILES, type AttachResult, type PdfState } from '../attachments';
@@ -26,10 +23,6 @@ const empty = z.object({}).strict();
 const noNul = (s: string) => !s.includes('\0');
 const id = z.string().min(1).max(100).refine(noNul, 'NUL in id');
 const winPath = z.string().min(3).max(32_767).refine(noNul, 'NUL in path');
-// Teammate text: a generous transport cap only. Main checks the real limits on the trimmed text and answers with its
-// own error code for each cause, so the dialog can say exactly what is wrong.
-const TEAMMATE_NAME_CAP = TEAMMATE_NAME_MAX * 4;
-const TEAMMATE_ROLE_CAP = TEAMMATE_ROLE_MAX * 4;
 const text = (max: number) => z.string().max(max).refine(noNul, 'NUL in text');
 const taskReq = z.object({ taskId: id }).strict();
 const agentReq = z.object({ agentId: id }).strict();
@@ -56,10 +49,12 @@ export const requestSchemas = {
   'projects:add': z.object({ path: winPath }).strict(),
   'projects:pick-folder': empty,
   'projects:pick-parent': empty,
+  /** Open existing files inside this project folder. Relative paths; empty when cancelled. */
+  'projects:pick-files': z.object({ root: winPath }).strict(),
   'projects:create': z.object({ parentPath: winPath, name: text(100).pipe(z.string().min(1)) }).strict(),
   'rules:list': empty,
   'agents:list': z.object({ refresh: z.boolean() }).strict(),
-  /** The agent's model menu from its SDK (cached for the session; a built-in list when it cannot be fetched). */
+  /** The agent's model menu from its SDK. A built-in list when it cannot be fetched; that fallback is not cached. */
   'agents:models': agentReq,
   /** CLI account snapshots for Settings. Memory only; never persisted. `agentId` refreshes one agent. */
   'agents:accounts': z.object({ refresh: z.boolean(), agentId: id.optional() }).strict(),
@@ -73,6 +68,7 @@ export const requestSchemas = {
   'agents:open-login': agentReq,
   'agents:open-usage': agentReq,
   /** Official CLI login/logout for agents without a Labeo sign-in (Claude Code). Account refreshed afterwards. */
+  'agents:account-sign-in': agentReq,
   'agents:account-sign-out': agentReq,
   'tasks:list': empty,
   'tasks:get': taskReq,
@@ -112,11 +108,6 @@ export const requestSchemas = {
   /** "Review changes" bar: the latest turn's files with +/− lines; per-file Undo. */
   'tasks:turn-changes': taskReq,
   'tasks:undo-file': z.object({ taskId: id, turnId: id, path: z.string().min(1).max(4096).refine(noNul) }).strict(),
-  /** Approval mode (composer chip): per chat, remembered per project; the project's mode for a new chat. */
-  'tasks:edit-mode': taskReq,
-  'tasks:set-edit-mode': z.object({ taskId: id, mode: z.enum(['auto-edit', 'ask']) }).strict(),
-  'projects:edit-mode': z.object({ projectId: id }).strict(),
-  'projects:set-edit-mode': z.object({ projectId: id, mode: z.enum(['auto-edit', 'ask']) }).strict(),
   'decisions:answer': z.object({ decisionId: id, answer }).strict(),
   'notifications:list': empty,
   'notifications:counts': empty,
@@ -125,14 +116,13 @@ export const requestSchemas = {
   /** The task the window shows now (null: not a task). No toast for it while the window is focused. */
   'ui:prefs': empty,
   'ui:set-prefs': z.object({
-    theme: z.enum(['dark', 'light', 'system']), groupByProject: z.boolean(), sidebarWidth: z.number().int().min(200).max(480),
-    sidebarCollapsed: z.boolean(), closedSections: z.array(text(120)).max(200),
+    theme: z.enum(['dark', 'light', 'system']), chatWidth: z.number().int().min(320).max(4000), chatHidden: z.boolean(),
     lastProjectId: id.nullable(),
     lastModelByAgent: z.record(id, text(100).nullable()).optional(),
     lastEffortByAgent: z.record(id, text(100).nullable()).optional(),
-    autoRunReadOnly: z.boolean().optional(),
-    defaultEditMode: z.enum(['auto-edit', 'ask']).optional(),
     implementationAgent: id.nullable().optional(),
+    openFoldersByProject: z.record(id, z.object({ paths: z.array(text(240)).max(20), active: text(240).nullable() }).strict()).optional(),
+    openProjectIds: z.array(id).max(40).optional(),
   }).strict(),
   /** File → Open recent (paths only). */
   /** Overview page: Labeo-tracked usage, aggregated in main (counts, ids, chat and project titles only). */
@@ -159,7 +149,7 @@ export const requestSchemas = {
   ]),
   /** Stop running agent work for a folder (after Close folder confirm). */
   'folder:close': z.object({ projectId: id }).strict(),
-  // Labeo chat: one chat that routes each message to an agent by the user's role descriptions.
+  // Labeo chat: each message goes to the agent picked in the composer.
   'labeo:list': empty,
   'labeo:get': z.object({ chatId: id }).strict(),
   /** `chatId: null` starts a new Labeo chat. `agent`: the composer chip ('auto' or an agent id). Routing runs after the reply. */
@@ -167,22 +157,16 @@ export const requestSchemas = {
     chatId: id.nullable(), projectId: id, text: text(20_000).pipe(z.string().trim().min(1)),
     agent: id, attachments: tokens.optional(), attachmentNames: z.array(text(260)).max(ATTACH_MAX_FILES).optional(),
     models: labeoModels.optional(),
+    /** Relative project paths the agent should edit. Unsafe paths are dropped in the service. */
+    files: z.array(text(240)).max(20).optional(),
   }).strict(),
   /** Remembers the composer's model picks for this Labeo chat. */
   'labeo:set-models': z.object({ chatId: id, models: labeoModels }).strict(),
-  /** The user's pick on an "unclear" choice card. */
+  /** The user's pick on a choice card left from an older chat. */
   'labeo:choose': z.object({ chatId: id, entryId: id, agentId: id }).strict(),
   'labeo:rename': z.object({ chatId: id, title: text(200).pipe(z.string().trim().min(1)) }).strict(),
   /** Removes the Labeo chat; its child chats stay as ordinary chats. */
   'labeo:delete': z.object({ chatId: id }).strict(),
-  /** A new teammate (a role chat) in the project: its name and the role description that goes into its system prompt. */
-  'labeo:create-teammate': z.object({ projectId: id, name: text(TEAMMATE_NAME_CAP), role: text(TEAMMATE_ROLE_CAP).nullish() }).strict(),
-  /** Renames a teammate and / or changes its role description. */
-  'labeo:update-teammate': z.object({ chatId: id, name: text(TEAMMATE_NAME_CAP), role: text(TEAMMATE_ROLE_CAP).nullish() }).strict(),
-  /** Role descriptions per agent (Settings → Agents). */
-  'labeo:roles': empty,
-  /** `role: null` = back to the default. */
-  'labeo:set-role': z.object({ agentId: id, role: text(2000).nullable() }).strict(),
   // Settings → Integrations. Only non-secret metadata and status cross this boundary; tokens stay in main.
   'integrations:list': empty,
   'integrations:connect': z.object({ id: integrationId }).strict(),
@@ -201,8 +185,6 @@ export const requestSchemas = {
 
 export type Channel = keyof typeof requestSchemas;
 export type RequestOf<C extends Channel> = z.infer<(typeof requestSchemas)[C]>;
-/** Why creating or editing a teammate failed: one code per cause, so each gets its own message. */
-export type TeammateErrorCode = 'name-missing' | 'name-too-long' | 'role-too-long' | 'project-not-found' | 'chat-not-found';
 
 export interface Responses {
   'app:info': { readonly version: string; readonly locale: string; readonly testAgents: boolean };
@@ -210,6 +192,7 @@ export interface Responses {
   'projects:add': Result<Project, AddProjectError>;
   'projects:pick-folder': string | null;
   'projects:pick-parent': string | null;
+  'projects:pick-files': readonly string[];
   'projects:create': Result<Project, CreateProjectError>;
   'rules:list': readonly Pick<RuleSet, 'id' | 'name' | 'scope'>[];
   'agents:list': readonly AgentView[];
@@ -224,6 +207,7 @@ export interface Responses {
   'agents:sign-out': boolean;
   'agents:open-login': boolean;
   'agents:open-usage': boolean;
+  'agents:account-sign-in': boolean;
   'agents:account-sign-out': boolean;
   'tasks:list': readonly TaskSummary[];
   'tasks:get': TaskDetail | null;
@@ -251,10 +235,6 @@ export interface Responses {
   'tasks:turn-diff': string;
   'tasks:turn-changes': import('../../core/types/task-view').TurnChangesView | null;
   'tasks:undo-file': { readonly ok: true; readonly restored: number; readonly skipped: readonly string[] } | { readonly ok: false; readonly error: string };
-  'tasks:edit-mode': 'auto-edit' | 'ask';
-  'tasks:set-edit-mode': boolean;
-  'projects:edit-mode': 'auto-edit' | 'ask';
-  'projects:set-edit-mode': boolean;
   'tasks:restore-turn': { readonly ok: true; readonly restored: number; readonly skipped: readonly string[] } | { readonly ok: false; readonly error: string };
   'decisions:answer': boolean;
   'notifications:list': readonly NotificationRecord[];
@@ -279,10 +259,6 @@ export interface Responses {
   'labeo:set-models': boolean;
   'labeo:rename': boolean;
   'labeo:delete': boolean;
-  'labeo:create-teammate': { readonly ok: true; readonly chatId: string } | { readonly ok: false; readonly error: TeammateErrorCode };
-  'labeo:update-teammate': { readonly ok: true } | { readonly ok: false; readonly error: TeammateErrorCode };
-  'labeo:roles': readonly AgentRoleView[];
-  'labeo:set-role': boolean;
   'integrations:list': readonly IntegrationView[];
   'integrations:connect': IntegrationView | null;
   'integrations:cancel': boolean;
@@ -384,10 +360,6 @@ export interface LabeoApi {
   readonly chrome: ChromeApi;
   /** File → Open recent: list and clear (paths only). */
   readonly recentFolders: RecentFoldersApi;
-  /** The built-in browser panel (the web view itself lives in main, isolated from Labeo). */
-  readonly browser: BrowserApi;
-  /** The overlay layer above the browser panel (src/shared/overlay.ts). */
-  readonly overlay: OverlayApi;
   /** Chat attachments (images and files on the composer). Never exposes ipcRenderer or a file path. */
   readonly attachments: AttachmentsApi;
   /** Local-folder updates (Help → Check for Updates…). Folder picking and installing happen in main. */
@@ -433,22 +405,6 @@ export interface AttachmentsApi {
   pdfState(token: string): Promise<PdfState | null>;
   /** An image as a data URL for a thumbnail or preview, or null. */
   preview(ref: { readonly token: string } | { readonly taskId: string; readonly runId: string; readonly path: string }): Promise<string | null>;
-}
-
-export interface OverlayApi {
-  /** The overlays that overlap the browser panel, to draw in the layer above it; null hides the layer. */
-  show(payload: OverlayPayload | null): void;
-  /** What the user did on a copy in the layer, to replay on the real element. */
-  onAction(listener: (a: OverlayAction) => void): () => void;
-}
-
-export interface BrowserApi {
-  send(cmd: BrowserCommand): void;
-  onState(listener: (s: BrowserState) => void): () => void;
-  onQuote(listener: (q: BrowserQuote) => void): () => void;
-  /** The browser partition was cleared (true) or clearing failed (false). */
-  onCleared(listener: (ok: boolean) => void): () => void;
-  onToggle(listener: () => void): () => void;
 }
 
 /** One renderer error for the app log. Main validates sender and shape, caps lengths and redacts before writing. */

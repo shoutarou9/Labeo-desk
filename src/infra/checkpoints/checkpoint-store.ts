@@ -1,8 +1,14 @@
 /**
  * Per-task, per-turn file checkpoints: originals saved before an agent's first write in a turn.
  * Stored under Labeo's app data (not in the project). Replaces git worktree snapshots as the safety net.
+ *
+ * In a git project each turn also takes a git snapshot of the working tree under a hidden ref
+ * (`refs/labeo/checkpoints/<taskId>/<turnId>`): a temporary index, `write-tree` and `commit-tree`, so nothing is added
+ * to the user's branch, index or HEAD. When a turn ends, files that changed without a write hook (Cursor's own
+ * filesystem, shell commands) get their original from that snapshot, so they can still be reviewed and undone.
  */
 import { removeInside } from '../fs/remove-inside';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -47,6 +53,48 @@ const okRel = (p: string): string | null => {
 };
 
 const ignored = (rel: string): boolean => rel.split('/').some((s) => IGNORE_SEGMENTS.has(s));
+
+/** Hidden ref for a turn's git snapshot. Never a branch or tag: `git log`, `git push` and the branch list skip it. */
+export const snapshotRef = (taskId: string, turnId: string) => `refs/labeo/checkpoints/${taskId}/${turnId}`;
+
+interface Snapshot { readonly root: string; readonly commit: string; readonly prefix: string }
+
+function git(root: string, args: readonly string[], env: Record<string, string> = {}): Buffer {
+  return execFileSync('git', ['-C', root, ...args], {
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env }, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+  });
+}
+
+/**
+ * Snapshot of the working tree (tracked and untracked files, minus .gitignore'd ones) as a commit under a hidden ref.
+ * Uses its own temporary index, so the user's index, HEAD and branches are untouched. Null outside git or on error.
+ */
+function takeSnapshot(root: string, indexFile: string, ref: string): Snapshot | null {
+  try {
+    const prefix = git(root, ['rev-parse', '--show-prefix']).toString().trim();
+    const env = { GIT_INDEX_FILE: indexFile };
+    try { git(root, ['read-tree', 'HEAD'], env); } catch { /* no commits yet: start empty */ }
+    git(root, ['add', '-A', '--', '.'], env);
+    const tree = git(root, ['write-tree'], env).toString().trim();
+    const who = { GIT_AUTHOR_NAME: 'Labeo', GIT_AUTHOR_EMAIL: 'checkpoint@labeo.invalid', GIT_COMMITTER_NAME: 'Labeo', GIT_COMMITTER_EMAIL: 'checkpoint@labeo.invalid' };
+    const commit = git(root, ['commit-tree', tree, '-m', 'Labeo checkpoint'], { ...env, ...who }).toString().trim();
+    git(root, ['update-ref', ref, commit]);
+    return { root, commit, prefix };
+  } catch {
+    return null;
+  } finally {
+    try { fs.rmSync(indexFile, { force: true }); } catch { /* */ }
+  }
+}
+
+/** A file's content in the snapshot, as it was on disk (`--filters` applies eol / smudge). Null when absent. */
+function snapshotFile(s: Snapshot, rel: string): Buffer | null {
+  try { return git(s.root, ['cat-file', '--filters', `${s.commit}:${s.prefix}${rel}`]); } catch { return null; }
+}
+
+function dropSnapshotRef(s: Snapshot, ref: string): void {
+  try { git(s.root, ['update-ref', '-d', ref]); } catch { /* already gone */ }
+}
 
 export function createCheckpointStore(opts: { readonly root: string; readonly now?: () => IsoTimestamp }): CheckpointStore {
   const now = opts.now ?? (() => new Date().toISOString() as IsoTimestamp);
@@ -103,6 +151,14 @@ export function createCheckpointStore(opts: { readonly root: string; readonly no
   };
 
   const baselinePath = (taskId: string, turnId: string) => path.join(turnDir(taskId, turnId), 'baseline.json');
+  const snapshotPath = (taskId: string, turnId: string) => path.join(turnDir(taskId, turnId), 'snapshot.json');
+  const readSnapshot = (taskId: string, turnId: string): Snapshot | null => {
+    try { return JSON.parse(fs.readFileSync(snapshotPath(taskId, turnId), 'utf8')) as Snapshot; } catch { return null; }
+  };
+  const dropTurnSnapshot = (taskId: string, turnId: string) => {
+    const s = readSnapshot(taskId, turnId);
+    if (s) dropSnapshotRef(s, snapshotRef(taskId, turnId));
+  };
 
   async function walkHashes(root: string): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
@@ -143,6 +199,8 @@ export function createCheckpointStore(opts: { readonly root: string; readonly no
       ensureTurn(taskId, turnId, runId);
       const hashes = await walkHashes(projectRoot);
       fs.writeFileSync(baselinePath(taskId, turnId), JSON.stringify(hashes));
+      const snap = takeSnapshot(projectRoot, path.join(turnDir(taskId, turnId), 'snapshot.index'), snapshotRef(taskId, turnId));
+      if (snap) fs.writeFileSync(snapshotPath(taskId, turnId), JSON.stringify(snap));
       return turnId;
     },
 
@@ -202,38 +260,37 @@ export function createCheckpointStore(opts: { readonly root: string; readonly no
     async endTurn(taskId, turnId, projectRoot) {
       const m = readManifest(taskId, turnId);
       if (!m) return null;
-      // Import Cursor worker sidecars (meta-*.json + optional blob-*) written into this turn dir.
       const dir = turnDir(taskId, turnId);
-      try {
-        for (const name of fs.readdirSync(dir)) {
-          if (!name.startsWith('meta-') || !name.endsWith('.json')) continue;
-          try {
-            const meta = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as {
-              path?: string; kind?: string; didNotExist?: boolean; blob?: string | null;
-            };
-            const rel = okRel(meta.path ?? '');
-            if (!rel || m.files.some((f) => f.path === rel)) continue;
-            const kind: CheckpointFileKind = meta.didNotExist ? 'created' : meta.kind === 'delete' ? 'deleted' : 'modified';
-            m.files.push({
-              path: rel, kind, blob: meta.blob ?? null, didNotExist: meta.didNotExist === true,
-            });
-          } catch { /* skip bad meta */ }
-        }
-      } catch { /* no dir */ }
       // Fold baseline-detected changes into the manifest so turns without write hooks still show up.
       let baseline: Record<string, string> = {};
       try { baseline = JSON.parse(fs.readFileSync(baselinePath(taskId, turnId), 'utf8')) as Record<string, string>; } catch { /* */ }
       const after = await walkHashes(projectRoot);
       const known = new Set(m.files.map((f) => f.path));
+      const snap = readSnapshot(taskId, turnId);
+      /** The original from the turn's git snapshot, saved as a blob like a write-hook checkpoint. */
+      const fromSnapshot = (rel: string): string | null => {
+        if (!snap) return null;
+        const buf = snapshotFile(snap, rel);
+        if (!buf || buf.length > MAX_CHECKPOINT_BYTES) return null;
+        const blobName = `blob-${Buffer.from(rel).toString('base64url')}`;
+        fs.writeFileSync(path.join(dir, blobName), buf);
+        return blobName;
+      };
       for (const rel of new Set([...Object.keys(baseline), ...Object.keys(after)])) {
         if (known.has(rel) || ignored(rel)) continue;
         const b = baseline[rel];
         const a = after[rel];
         if (b === a) continue;
         // Baseline-only detections: creations can still be undone (delete). Modifications without a blob cannot.
-        if (b && !a) m.files.push({ path: rel, kind: 'deleted', reason: 'deleted without write-hook checkpoint', didNotExist: false });
-        else if (!b && a) m.files.push({ path: rel, kind: 'created', reason: 'created without write-hook checkpoint', didNotExist: true });
-        else m.files.push({ path: rel, kind: 'not-checkpointed', reason: 'modified without checkpoint', didNotExist: false });
+        // Originals come from the git snapshot when there is one.
+        if (b && !a) {
+          const blob = fromSnapshot(rel);
+          m.files.push(blob ? { path: rel, kind: 'deleted', blob, didNotExist: false } : { path: rel, kind: 'deleted', reason: 'deleted without write-hook checkpoint', didNotExist: false });
+        } else if (!b && a) m.files.push({ path: rel, kind: 'created', reason: 'created without write-hook checkpoint', didNotExist: true });
+        else {
+          const blob = fromSnapshot(rel);
+          m.files.push(blob ? { path: rel, kind: 'modified', blob, didNotExist: false } : { path: rel, kind: 'not-checkpointed', reason: 'modified without checkpoint', didNotExist: false });
+        }
       }
       writeManifest(m);
       store.prune(taskId);
@@ -314,6 +371,7 @@ export function createCheckpointStore(opts: { readonly root: string; readonly no
     },
 
     removeTask(taskId) {
+      for (const t of store.listTurns(taskId)) dropTurnSnapshot(taskId, t.turnId);
       removeInside(opts.root, taskId);
     },
 
@@ -333,6 +391,7 @@ export function createCheckpointStore(opts: { readonly root: string; readonly no
       void keep;
       for (const t of turns) {
         if (keepFinal.has(t.turnId)) continue;
+        dropTurnSnapshot(taskId, t.turnId);
         try { fs.rmSync(turnDir(taskId, t.turnId), { recursive: true, force: true }); } catch { /* best effort */ }
       }
     },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentRoleView, LabeoChatSummary, LabeoChatView } from '../../../core/types/labeo-chat';
+import type { LabeoChatSummary, LabeoChatView } from '../../../core/types/labeo-chat';
 import { t, type CopyKey, type Locale } from '../../../shared/copy/catalogue';
 import { call } from '../../api';
 import type { Loadable } from '../tasks/hooks';
@@ -11,14 +11,6 @@ import type { Loadable } from '../tasks/hooks';
 export const UI_LOCALE: Locale = 'en';
 export function useLocale(): Locale {
   return UI_LOCALE;
-}
-
-/** The role text to show: the user's own words as typed, or the adapter default in the UI language. */
-export function roleText(r: AgentRoleView, locale: string): string {
-  if (r.custom || !r.defaultRoleKey?.startsWith('agentRole.')) return r.role;
-  // t() returns the key itself when the catalogue has no such entry: then keep the adapter's text.
-  const text = t(r.defaultRoleKey as CopyKey, {}, locale);
-  return text === r.defaultRoleKey ? r.role : text;
 }
 
 function useSoon(fn: () => void, ms = 120) {

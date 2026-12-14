@@ -1,22 +1,22 @@
-// The Labeo chat (manager chat): the user writes here, Labeo routes each message to an agent by the user's role
-// descriptions (router.ts), and the turn runs in this chat. The run itself happens in the chat's agent session (a Task
+// The Labeo chat: the user writes here, each message goes to the agent picked in the composer (router.ts; Auto = the
+// Implementation agent), and the turn runs in this chat. The run itself happens in the chat's agent session (a Task
 // created or reused through TaskViewService so the same run/worker code runs it); a session is never a separate chat in
 // the UI. Its status, answer and open decisions show here, with the agent and model that ran each reply.
-import { implementationAgent } from '../../shared/routing/implementation-agent';
 import type { AgentAdapter } from '../../core/types/adapter';
 import type { AnyDecisionRequest, DecisionAnswer } from '../../core/types/decision';
 import { decisionQuestionText, endsWithQuestion, isQuestionDecision, replaceDecisionBlock } from '../../core/policy/question-text';
 import type { ActivityEntry } from '../../core/types/events';
 import type {
-  AgentRoleView, ExplainCard, FallbackReason, HandoffBlock, HandoffStatus, LabeoChat, LabeoModelPick, LabeoModelPicks, LabeoChatSummary, LabeoChatView, LabeoEntry, LabeoItemView, RouteBy, Teammate,
+  ExplainCard, FallbackReason, HandoffBlock, HandoffStatus, LabeoChat, LabeoModelPick, LabeoModelPicks, LabeoChatSummary, LabeoChatView, LabeoEntry, LabeoItemView, ReplyTiming, RouteBy,
 } from '../../core/types/labeo-chat';
-import { TEAMMATE_NAME_MAX, TEAMMATE_ROLE_MAX } from '../../core/policy/teammate-role';
-import type { AgentRoleStore, Clock, IdFactory, LabeoChatStore } from '../../core/types/ports';
+import type { Clock, IdFactory, LabeoChatStore } from '../../core/types/ports';
 import type { AgentId, DecisionId, ProjectId, Result, RunId, TaskId } from '../../core/types/primitives';
 import type { NewTaskRequest, TaskDetail } from '../../core/types/task-view';
 import type { Failure, Run, RunState, Task } from '../../core/types/task';
 import type { Uow } from '../orchestrator/run-orchestrator';
-import { parseMention, route, type RouteRole } from './router';
+import { withTargetFiles } from '../../shared/chat-files';
+import { buildHandoffNote, type HandoffNoteTurn } from './handoff-note';
+import { parseMention, route, type RouteAgent } from './router';
 
 type Handoff = Extract<LabeoEntry, { kind: 'handoff' }>;
 
@@ -25,7 +25,6 @@ export interface LabeoChatDeps {
   readonly clock: Clock;
   readonly ids: IdFactory;
   readonly store: LabeoChatStore;
-  readonly roles: AgentRoleStore;
   readonly adapters: () => readonly AgentAdapter[];
   /** False when the agent is known not to be able to run (not installed, not signed in). Unknown = true. */
   readonly usable: (agentId: AgentId) => boolean;
@@ -38,16 +37,18 @@ export interface LabeoChatDeps {
     create(req: NewTaskRequest): Result<TaskId, unknown>;
     followUp(taskId: TaskId, message: string, attachments?: readonly string[]): boolean;
     get(taskId: TaskId): TaskDetail | null;
+    /** Deletes an agent session: stops a live run first, then Labeo's records, run files and checkpoints (never project files). */
+    remove(taskId: TaskId): Promise<boolean>;
     setModel(taskId: TaskId, model: string | null): boolean;
     setEffort(taskId: TaskId, effort: string | null): boolean;
   };
   readonly activity: { read(runId: RunId, afterSeq?: number): ActivityEntry[] };
-  /** The routing model call through an agent that offers `ask` (orchestrator.ask). */
-  readonly ask: (agentId: AgentId, prompt: string) => Promise<string | null>;
   /** Answers an open decision (orchestrator.answer). Used when the user replies to an old-style question decision. */
   readonly answer?: (decisionId: DecisionId, answer: DecisionAnswer) => Promise<boolean>;
-  /** Settings → Agents "Implementation agent" (saved id, or null). Auto sends a turn there when routing is unsure. */
+  /** Settings → Agents "Implementation agent" (saved id, or null): the agent Auto sends each turn to. */
   readonly implementationAgent?: () => string | null | undefined;
+  /** Scrubs secrets from a handoff note before it is given to an agent. Absent: the note is passed as written. */
+  readonly redact?: (text: string) => string;
 }
 
 /** A handoff waiting for the user's reply: its agent asked a question (plain text, or an old question decision). */
@@ -62,25 +63,13 @@ export interface SendRequest {
   readonly agent: 'auto' | AgentId;
   /** The composer's model picks; remembered on the chat and used for this and later handoffs. */
   readonly models?: LabeoModelPicks | undefined;
+  /** Sidebar paths the agent should edit in the project. The stored user message stays the typed text. */
+  readonly files?: readonly string[] | undefined;
 }
 
 export type SendError = 'empty' | 'project-not-found' | 'chat-not-found';
-/** Each failure has its own code, so the dialog never shows one problem as another. */
-export type TeammateError = 'name-missing' | 'name-too-long' | 'role-too-long' | 'project-not-found' | 'chat-not-found';
-
-/**
- * Trims and checks a teammate's name (required) and role description (optional), within their length limits. A
- * missing, empty or whitespace-only role is saved as "no role" (an empty string).
- */
-export function cleanTeammate(name: string, role: string | null | undefined): Teammate | TeammateError {
-  const n = name.replace(/\s+/g, ' ').trim();
-  const r = (role ?? '').trim();
-  if (!n) return 'name-missing';
-  if (n.length > TEAMMATE_NAME_MAX) return 'name-too-long';
-  if (r.length > TEAMMATE_ROLE_MAX) return 'role-too-long';
-  return { name: n, role: r };
-}
-
+/** Run states after which a run is over (its turn's timing is recorded). */
+const ENDED_RUN: readonly RunState['status'][] = ['succeeded', 'failed', 'cancelled', 'interrupted'];
 /** Run states during which a run may still edit files (used for the same-file warning). */
 const LIVE_RUN: readonly RunState['status'][] = ['preparing', 'running', 'awaiting-input'];
 
@@ -91,6 +80,10 @@ function fileKey(p: string): string { return p.replace(/\\/g, '/').replace(/^\.\
 export const REPLY_CONTEXT = '---\nContext for this reply: you asked the user:';
 const SUMMARY_ITEMS = 8;
 const SUMMARY_MAX = 1500;
+const SUMMARY_USER = 160;
+const SUMMARY_REPLY = 200;
+/** Recent lines sent with a handoff note: fewer lines, longer each, still capped. */
+const RECENT_LIMITS = { lines: 6, max: 2_500, user: 300, reply: 400 };
 /** How long Auto keeps routing around an agent after its run hit a usage limit or a missing sign-in. */
 export const BLOCK_TTL_MS = 30 * 60_000;
 /** Routes Auto made (the model's pick, or the only agent): only these turns are retried on another agent. */
@@ -115,24 +108,6 @@ export class LabeoChatService {
 
   constructor(private readonly d: LabeoChatDeps) {}
 
-  // ---- roles ---------------------------------------------------------------------------------------------------
-
-  roles(): AgentRoleView[] {
-    const custom = this.d.roles.all();
-    return this.d.adapters().map((a) => {
-      const defaultRole = a.defaultRole ?? '';
-      const mine = custom[a.id];
-      return { agentId: a.id, displayName: a.displayName, mark: a.mark, role: mine ?? defaultRole, defaultRole, defaultRoleKey: a.defaultRoleKey, custom: mine !== undefined, mentions: a.mentions ?? [] };
-    });
-  }
-
-  /** `role: null` (or blank) goes back to the default. */
-  setRole(agentId: AgentId, role: string | null): boolean {
-    if (!this.d.adapters().some((a) => a.id === agentId)) return false;
-    this.d.roles.set(agentId, role);
-    return true;
-  }
-
   // ---- queries -------------------------------------------------------------------------------------------------
 
   list(): LabeoChatSummary[] {
@@ -140,7 +115,7 @@ export class LabeoChatService {
     return this.d.store.list().map((c) => {
       const kids = childIds(c).filter((id) => this.taskExists(id));
       const needsYou = open.some((x) => kids.includes(x.taskId)) || pendingChoice(c) || this.waiting(c) !== null;
-      return { id: c.id, projectId: c.projectId, title: c.title, updatedAt: c.updatedAt, childTaskIds: kids, needsYou, ...(c.teammate ? { teammate: c.teammate } : {}) };
+      return { id: c.id, projectId: c.projectId, title: c.title, updatedAt: c.updatedAt, childTaskIds: kids, needsYou };
     }).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
   }
 
@@ -162,7 +137,7 @@ export class LabeoChatService {
       } : null;
       return { ...e, agentName: nameOf(e.agentId), agentMark: markOf(e.agentId), ...state, ran };
     });
-    return { id: c.id, projectId: c.projectId, title: c.title, items, models: c.models ?? {}, ...(c.teammate ? { teammate: c.teammate } : {}) };
+    return { id: c.id, projectId: c.projectId, title: c.title, items, models: c.models ?? {} };
   }
 
   // ---- commands ------------------------------------------------------------------------------------------------
@@ -188,42 +163,10 @@ export class LabeoChatService {
     const userEntry: LabeoEntry = { kind: 'user', id: this.d.ids.next<string>(), at, text, attachmentNames: req.attachmentNames.slice(0, 20) };
     const summary = this.summary(chat);
     this.save({ ...chat, updatedAt: at, entries: [...chat.entries, userEntry] });
-    const done = this.dispatch(chat.id, userEntry.id, text, req.attachments, req.agent, summary).catch(() => {
+    const done = this.dispatch(chat.id, userEntry.id, text, req.attachments, req.agent, summary, req.files ?? []).catch(() => {
       this.append(chat.id, { kind: 'notice', id: this.d.ids.next<string>(), at: this.d.clock.now(), code: 'handoff-failed', agentId: null });
     });
     return { ok: true, value: { chatId: chat.id, done } };
-  }
-
-  // ---- teammates ---------------------------------------------------------------------------------------------------
-
-  /** A new teammate: an empty chat in the project with the user's name and role description. */
-  createTeammate(projectId: ProjectId, name: string, role?: string | null): Result<string, TeammateError> {
-    const tm = cleanTeammate(name, role);
-    if (typeof tm === 'string') return { ok: false, error: tm };
-    if (!this.d.uow.transaction((tx) => tx.projects.get(projectId))) return { ok: false, error: 'project-not-found' };
-    const at = this.d.clock.now();
-    const chat: LabeoChat = { id: this.d.ids.next<string>(), projectId, title: tm.name, createdAt: at, updatedAt: at, entries: [], teammate: tm };
-    this.save(chat);
-    return { ok: true, value: chat.id };
-  }
-
-  /**
-   * Renames a teammate and / or changes its role. The new role applies from the next turn: the teammate's agent
-   * sessions carry it, so they are updated too.
-   */
-  updateTeammate(chatId: string, name: string, role?: string | null): Result<true, TeammateError> {
-    const c = this.d.store.get(chatId);
-    if (!c?.teammate) return { ok: false, error: 'chat-not-found' };
-    const tm = cleanTeammate(name, role);
-    if (typeof tm === 'string') return { ok: false, error: tm };
-    this.save({ ...c, title: tm.name, teammate: tm });
-    for (const id of childIds(c)) {
-      this.d.uow.transaction((tx) => {
-        const task = tx.tasks.get(id);
-        if (task && (task.teammate?.name !== tm.name || task.teammate?.role !== tm.role)) tx.tasks.put({ ...task, teammate: tm }, tx.tasks.revisionOf(id));
-      });
-    }
-    return { ok: true, value: true };
   }
 
   // ---- same-file warning -------------------------------------------------------------------------------------------
@@ -232,7 +175,7 @@ export class LabeoChatService {
    * A run reported the files it edited (live `files` activity). When another task's run in the same project is still
    * live and has edited one of the same files, both chats get a warning naming the file and the other chat, once per
    * pair and file. Agents write straight to the project folder, so this cannot block the write; it makes sure one
-   * teammate never overwrites another's work without the user knowing.
+   * chat never overwrites another's work without the user knowing.
    */
   filesTouched(taskId: TaskId, runId: RunId, paths: readonly string[]): void {
     if (paths.length === 0) return;
@@ -263,7 +206,7 @@ export class LabeoChatService {
   private warnSameFile(a: TaskId, b: TaskId, path: string): void {
     const ca = this.chatOfTask(a);
     const cb = this.chatOfTask(b);
-    const nameOf = (c: LabeoChat | null, id: TaskId) => c?.teammate?.name ?? c?.title ?? this.d.uow.transaction((tx) => tx.tasks.get(id)?.title) ?? '';
+    const nameOf = (c: LabeoChat | null, id: TaskId) => c?.title ?? this.d.uow.transaction((tx) => tx.tasks.get(id)?.title) ?? '';
     const at = this.d.clock.now();
     for (const [c, other, otherId] of [[ca, cb, b], [cb, ca, a]] as const) {
       if (!c) continue;
@@ -271,7 +214,8 @@ export class LabeoChatService {
     }
   }
 
-  private chatOfTask(taskId: TaskId): LabeoChat | null {
+  /** The Labeo chat this task belongs to, or null when the task is not a chat handoff. */
+  chatOfTask(taskId: TaskId): LabeoChat | null {
     return this.d.store.list().find((c) => c.entries.some((e) => e.kind === 'handoff' && e.childTaskId === taskId)) ?? null;
   }
 
@@ -297,16 +241,29 @@ export class LabeoChatService {
     const c = this.d.store.get(chatId);
     const name = title.trim();
     if (!c || !name || name.length > 200) return false;
-    if (c.teammate) return this.updateTeammate(chatId, name, c.teammate.role).ok;
     this.save({ ...c, title: name });
     return true;
   }
 
-  /** Removes the Labeo chat only. Its child chats stay as ordinary chats in the list. */
-  remove(chatId: string): boolean {
-    if (!this.d.store.get(chatId)) return false;
+  /**
+   * Deletes the Labeo chat with its messages and its agent sessions. Each session goes through the task view's delete,
+   * which stops a live run first and removes Labeo's own records, run files and checkpoint refs; project files, the
+   * user's branch, index, HEAD and commits are never touched. Returns the removed session ids (the caller clears their
+   * approvals and notifications), or null when nothing was found or a session could not be stopped (the chat stays).
+   */
+  async remove(chatId: string): Promise<TaskId[] | null> {
+    const c = this.d.store.get(chatId);
+    if (!c) return null;
+    const sessions = [...new Set(c.entries.flatMap((e) => (e.kind === 'handoff' ? [e.childTaskId] : [])))];
+    const removed: TaskId[] = [];
+    for (const id of sessions) {
+      this.touched.delete(id);
+      if (!this.d.taskView.get(id)) { removed.push(id); continue; } // already deleted on its own
+      if (!(await this.d.taskView.remove(id))) return null;
+      removed.push(id);
+    }
     this.d.uow.transaction((tx) => { this.d.store.remove(chatId); tx.appendEvent({ type: 'labeo-chat.updated', chatId }); });
-    return true;
+    return removed;
   }
 
   /**
@@ -318,6 +275,7 @@ export class LabeoChatService {
     const run = this.d.uow.transaction((tx) => tx.runs.get(runId));
     if (!LIVE_RUN.includes(to.status) && this.touched.get(taskId)?.runId === runId) this.touched.delete(taskId);
     if (!run) return;
+    if (ENDED_RUN.includes(to.status)) this.recordTiming(taskId, runId, to.since);
     if (to.status === 'succeeded') { this.blockedAgents.delete(run.agentId); return; }
     if (to.status !== 'failed') return;
     const reason = blockOf(to.failure);
@@ -334,7 +292,7 @@ export class LabeoChatService {
       const user = c.entries.find((e): e is Extract<LabeoEntry, { kind: 'user' }> => e.kind === 'user' && e.id === h.userEntryId);
       if (!user) continue;
       let other: AgentId | null = null;
-      for (const r of this.routeRoles()) {
+      for (const r of this.routeAgents()) {
         if (r.agentId !== h.agentId && !(await this.unavailable(r.agentId).catch(() => 'not-ready' as const))) { other = r.agentId; break; }
       }
       if (!other) continue; // the failed turn already says why, with its button
@@ -391,8 +349,33 @@ export class LabeoChatService {
    * Every agent, not only the ones the cached status calls usable: a stale "not ready" must not take an agent out of
    * Auto for good. Whether the picked agent can run is checked per turn (`unavailable`), with a visible fallback.
    */
-  private routeRoles(): RouteRole[] {
-    return this.roles().map((r) => ({ agentId: r.agentId, name: r.displayName, role: r.role, mentions: r.mentions }));
+  private routeAgents(): RouteAgent[] {
+    return this.d.adapters().map((a) => ({ agentId: a.id, mentions: a.mentions ?? [] }));
+  }
+
+  /**
+   * A run of a turn ended: stores how fast the reply came on that turn (send → first streamed chunk, send → end), all
+   * from main's own clock. A later run of the same turn (retry, answer) updates it. Best effort: never throws.
+   */
+  private recordTiming(taskId: TaskId, runId: RunId, endedAt: string): void {
+    for (const c of this.d.store.list()) {
+      const all = c.entries.filter((e): e is Handoff => e.kind === 'handoff');
+      const task = this.d.uow.transaction((tx) => tx.tasks.get(taskId));
+      if (!task) return;
+      const h = [...all].reverse().find((e) => e.childTaskId === taskId && this.runsOf(e, all, task).runIds.includes(runId));
+      if (!h) continue;
+      const user = c.entries.find((e) => e.kind === 'user' && e.id === h.userEntryId);
+      const sent = Date.parse(user?.at ?? h.at);
+      let first: number | null = null;
+      for (const r of this.runsOf(h, all, task).runIds) {
+        const chunk = this.d.activity.read(r).find((a) => a.kind === 'message' && a.source === 'agent-stream' && a.text.length > 0);
+        if (chunk) { first = Date.parse(chunk.at); break; }
+      }
+      const timing: ReplyTiming = { firstTokenMs: first === null ? null : Math.max(0, first - sent), totalMs: Math.max(0, Date.parse(endedAt) - sent) };
+      if (!Number.isFinite(timing.totalMs)) return;
+      this.save({ ...c, entries: c.entries.map((e) => (e === h ? { ...h, timing } : e)) });
+      return;
+    }
   }
 
   private unavailable(agentId: AgentId): Promise<FallbackReason | null> {
@@ -402,61 +385,25 @@ export class LabeoChatService {
     return this.d.unavailable ? this.d.unavailable(agentId) : Promise.resolve(this.d.usable(agentId) ? null : 'not-ready');
   }
 
-  private async dispatch(chatId: string, userEntryId: string, text: string, attachments: readonly string[], agent: 'auto' | AgentId, summary: string): Promise<void> {
-    const roles = this.routeRoles();
-    if (roles.length === 0) {
-      this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at: this.d.clock.now(), code: 'no-agent', agentId: null });
-      return;
-    }
-    // A reply: an agent asked a question and waits. With the chip on that agent, or an open question decision, the next
-    // message goes to that thread. In Auto a plain-text question (agents often end with "Shall I…?") must not capture
-    // the conversation: the turn is still routed, and goes back to the waiting thread only when routing picks that
-    // agent or cannot tell. "@claude" / "@cursor" or a different chip still wins.
+  private async dispatch(chatId: string, userEntryId: string, text: string, attachments: readonly string[], agent: 'auto' | AgentId, summary: string, files: readonly string[]): Promise<void> {
+    const agents = this.routeAgents();
+    // A reply: an agent asked a question and waits. With Auto or the picker on that agent, the next message goes to
+    // that thread. "@claude" / "@cursor" or a different pick still wins.
     const c = this.d.store.get(chatId);
     const w = c ? this.waiting(c) : null;
-    const replyable = w && !parseMention(text, roles) && (agent === 'auto' || agent === w.handoff.agentId);
-    if (w && replyable && (agent !== 'auto' || w.decision)) {
+    if (w && !parseMention(text, agents) && (agent === 'auto' || agent === w.handoff.agentId)) {
       await this.reply(chatId, userEntryId, text, attachments, w);
       return;
     }
-    const asker = this.d.adapters().find((a) => a.ask && this.d.usable(a.id)) ?? this.d.adapters().find((a) => a.ask);
     const r = await route({
-      text, override: agent, roles, summary,
-      ask: (prompt) => (asker ? this.d.ask(asker.id, prompt) : Promise.resolve(null)),
+      text, override: agent, agents, defaultAgent: this.d.implementationAgent?.() ?? null,
       unavailable: (id) => this.unavailable(id),
     });
-    if (w && replyable && (r.kind === 'unclear' || (r.kind === 'chosen' && r.agentId === w.handoff.agentId && !r.fallback))) {
-      await this.reply(chatId, userEntryId, text, attachments, w);
-      return;
-    }
     if (r.kind === 'none') {
       this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at: this.d.clock.now(), code: 'no-agent', agentId: null });
       return;
     }
-    if (r.kind === 'unclear') {
-      const options = roles.map((x) => x.agentId).filter((id) => this.d.usable(id));
-      // A teammate's chat never asks "Who should handle this?": the message is for this teammate. Routing only picks
-      // which agent runs the teammate's turn: the Implementation agent, else the first one that can run.
-      if (c?.teammate) {
-        const pick = implementationAgent(this.d.implementationAgent?.() ?? null, options.length > 0 ? options : roles.map((x) => x.agentId)).agentId as AgentId;
-        await this.handoff(chatId, userEntryId, r.text, attachments, pick, r.reason, 'implementation-agent', summary);
-        return;
-      }
-      // Auto does not ask: the Implementation agent takes the turn. The card stays only when no agent is connected, or
-      // nothing is set and more than one agent is connected.
-      const saved = this.d.implementationAgent?.() ?? null;
-      if (agent === 'auto' && options.length > 0 && (saved || options.length === 1)) {
-        const pick = implementationAgent(saved, options).agentId as AgentId;
-        await this.handoff(chatId, userEntryId, r.text, attachments, pick, r.reason, 'implementation-agent', summary);
-        return;
-      }
-      this.append(chatId, {
-        kind: 'choice', id: this.d.ids.next<string>(), at: this.d.clock.now(), userEntryId, reason: r.reason, text: r.text,
-        attachments: [...attachments], options: options.length > 0 ? options : roles.map((x) => x.agentId), resolved: null,
-      });
-      return;
-    }
-    await this.handoff(chatId, userEntryId, r.text, attachments, r.agentId, r.reason, r.by, summary, r.fallback);
+    await this.handoff(chatId, userEntryId, withTargetFiles(r.text, files), attachments, r.agentId, '', r.by, summary, r.fallback);
   }
 
   /** Creates the child chat for this agent, or continues the one this Labeo chat already has with it. */
@@ -464,8 +411,13 @@ export class LabeoChatService {
     const fb = fallback ? { fallback } : {};
     const c = this.d.store.get(chatId);
     if (!c) return;
-    const message = summary ? `${text}\n\n---\nContext from the Labeo chat so far (for reference):\n${summary}` : text;
     const previous = [...c.entries].reverse().find((e): e is Handoff => e.kind === 'handoff' && e.agentId === agentId && this.taskExists(e.childTaskId));
+    const previousChild = previous ? this.d.taskView.get(previous.childTaskId) : null;
+    const continuing = !!(previous && previousChild && previousChild.task.state.status !== 'cancelled');
+    // The note and the recent lines are capped, and the user's own words stay in front, so create and follow-up
+    // still receive one instruction of the same shape as before.
+    const context = this.contextFor(c, userEntryId, agentId, summary, continuing);
+    const message = context ? `${text}\n\n---\nContext from the Labeo chat so far (for reference):\n${context}` : text;
     const at = this.d.clock.now();
     // A model pick applies only while that model is selected (the chip / menu named this agent). Auto, @mentions and
     // choice cards run with routing's model: Claude's tier model, Cursor's default. Picks remembered from an earlier
@@ -473,32 +425,29 @@ export class LabeoChatService {
     const manual = by === 'chip';
     const pick = manual ? c.models?.[agentId] : undefined;
     const model = pick ? { model: pick.model } : {};
-    if (previous) {
-      const child = this.d.taskView.get(previous.childTaskId);
-      if (child && child.task.state.status !== 'cancelled') {
-        if (!child.controls.followUp) {
-          this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'busy', agentId });
-          return;
-        }
-        const runIndex = child.task.runIds.length;
-        // The chat's pick applies from this turn on, like a pick in the child's own composer.
-        // Not manual: clear a model left on the session by an earlier manual turn, so routing decides again.
-        const want: LabeoModelPick = pick ?? { model: null, effort: null };
-        if ((child.task.model ?? null) !== want.model) this.d.taskView.setModel(previous.childTaskId, want.model);
-        if ((child.task.effort ?? null) !== want.effort) this.d.taskView.setEffort(previous.childTaskId, want.effort);
-        if (!this.d.taskView.followUp(previous.childTaskId, message, attachments)) {
-          this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
-          return;
-        }
-        this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: previous.childTaskId, runIndex, reused: true, ...model, ...fb });
+    if (previous && continuing && previousChild) {
+      const child = previousChild;
+      if (!child.controls.followUp) {
+        this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'busy', agentId });
         return;
       }
+      const runIndex = child.task.runIds.length;
+      // The chat's pick applies from this turn on, like a pick in the child's own composer.
+      // Not manual: clear a model left on the session by an earlier manual turn, so routing decides again.
+      const want: LabeoModelPick = pick ?? { model: null, effort: null };
+      if ((child.task.model ?? null) !== want.model) this.d.taskView.setModel(previous.childTaskId, want.model);
+      if ((child.task.effort ?? null) !== want.effort) this.d.taskView.setEffort(previous.childTaskId, want.effort);
+      if (!this.d.taskView.followUp(previous.childTaskId, message, attachments)) {
+        this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
+        return;
+      }
+      this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: previous.childTaskId, runIndex, reused: true, ...model, ...fb });
+      return;
     }
     const created = this.d.taskView.create({
       projectId: c.projectId, agentId, title: titleOf(text, 40), instruction: message, ruleSetIds: [], start: true,
       ...(pick ? { model: pick.model, effort: pick.effort } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
-      ...(c.teammate ? { teammate: c.teammate } : {}),
     });
     if (!created.ok) {
       this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
@@ -608,26 +557,89 @@ export class LabeoChatService {
     return { childTitle: task.title, childExists: true, status, answer, explain, decisions: open.filter((x) => !isQuestionDecision(x)), question, questionDecision, blocked, ranRun };
   }
 
-  /** A short text summary of the chat so far (before `beforeEntryId`, or all of it), for the routing model and the child. */
-  summary(chat: LabeoChat, beforeEntryId?: string): string {
+  /**
+   * A short text summary of the chat so far (before `beforeEntryId`, or all of it), for the agent's context.
+   * With no limits: the last 8 lines, user text to 160, replies to 200, 1,500 overall.
+   */
+  summary(chat: LabeoChat, beforeEntryId?: string, limits?: { readonly lines: number; readonly max: number; readonly user: number; readonly reply: number }): string {
+    const linesN = limits?.lines ?? SUMMARY_ITEMS;
+    const max = limits?.max ?? SUMMARY_MAX;
+    const userN = limits?.user ?? SUMMARY_USER;
+    const replyN = limits?.reply ?? SUMMARY_REPLY;
     const cut = beforeEntryId ? chat.entries.findIndex((e) => e.id === beforeEntryId) : -1;
     const entries = cut >= 0 ? chat.entries.slice(0, cut) : chat.entries;
     const names = new Map(this.d.adapters().map((a) => [a.id as string, a.displayName]));
     const all = entries.filter((e): e is Handoff => e.kind === 'handoff');
     const lines: string[] = [];
     for (const e of entries) {
-      if (e.kind === 'user') lines.push(`You: ${clip(e.text, 160)}`);
+      if (e.kind === 'user') lines.push(`You: ${clip(e.text, userN)}`);
       else if (e.kind === 'handoff') {
         const task = this.d.uow.transaction((tx) => tx.tasks.get(e.childTaskId));
         let reply: string | null = null;
         if (task) for (const r of this.runsOf(e, all, task).runIds) for (const a of this.d.activity.read(r)) if (a.kind === 'message' && a.source === 'agent-stream') reply = a.text;
         const answer = splitExplain(reply).answer;
-        lines.push(`${names.get(e.agentId) ?? e.agentId}: ${answer ? clip(answer, 200) : '(working on it)'}`);
+        lines.push(`${names.get(e.agentId) ?? e.agentId}: ${answer ? clip(answer, replyN) : '(working on it)'}`);
       }
     }
-    let out = lines.slice(-SUMMARY_ITEMS).join('\n');
-    if (out.length > SUMMARY_MAX) out = out.slice(out.length - SUMMARY_MAX);
+    let out = lines.slice(-linesN).join('\n');
+    if (out.length > max) out = out.slice(out.length - max);
     return out;
+  }
+
+  /**
+   * Context after the user's words. The ordinary summary when this AI is continuing its own session.
+   * A handoff note plus a longer recent excerpt when the turn is moving over from another AI, or this AI has no session left.
+   * Entries at and after `userEntryId` are left out, so an automatic retry does not describe the turn that just failed.
+   */
+  private contextFor(c: LabeoChat, userEntryId: string, agentId: AgentId, summary: string, continuing: boolean): string {
+    const cut = c.entries.findIndex((e) => e.id === userEntryId);
+    const prior = cut >= 0 ? c.entries.slice(0, cut) : c.entries;
+    const handoffs = prior.filter((e): e is Handoff => e.kind === 'handoff' && e.userEntryId !== userEntryId);
+    const last = handoffs.at(-1);
+    if (handoffs.length === 0 || (continuing && last?.agentId === agentId)) return summary;
+    const body = [
+      'This chat was worked on by another AI before you. Continue from this handoff note.',
+      buildHandoffNote(this.noteInput(c, prior, userEntryId)),
+      'Recent messages:',
+      this.summary(c, userEntryId, RECENT_LIMITS),
+    ].join('\n');
+    return (this.d.redact ?? ((s: string) => s))(body);
+  }
+
+  /** Turns before this user message: explain card, reply, and files of a succeeded run that changed something. */
+  private noteInput(c: LabeoChat, prior: readonly LabeoEntry[], userEntryId: string): { firstUser: string; turns: HandoffNoteTurn[] } {
+    const names = new Map(this.d.adapters().map((a) => [a.id as string, a.displayName]));
+    const all = c.entries.filter((e): e is Handoff => e.kind === 'handoff');
+    const first = prior.find((e): e is Extract<LabeoEntry, { kind: 'user' }> => e.kind === 'user');
+    const turns = prior.filter((e): e is Handoff => e.kind === 'handoff' && e.userEntryId !== userEntryId).map((h): HandoffNoteTurn => {
+      const user = prior.find((e): e is Extract<LabeoEntry, { kind: 'user' }> => e.kind === 'user' && e.id === h.userEntryId);
+      const state = this.handoffState(h, all);
+      return {
+        userText: user?.text ?? '',
+        agentName: names.get(h.agentId) ?? h.agentId,
+        explain: state.explain,
+        reply: state.answer ?? '',
+        files: this.filesOf(h, all),
+        ended: state.status,
+      };
+    });
+    return { firstUser: first?.text ?? '', turns };
+  }
+
+  /** Paths the handoff's last run changed, or none when the run or its ChangeSet is missing. A rename counts as its new path. */
+  private filesOf(h: Handoff, all: readonly Handoff[]): string[] {
+    return this.d.uow.transaction((tx) => {
+      const task = tx.tasks.get(h.childTaskId);
+      if (!task) return [];
+      const lastId = this.runsOf(h, all, task).runIds.at(-1);
+      if (!lastId) return [];
+      const run = tx.runs.get(lastId);
+      const st = run?.state;
+      if (!st || st.status !== 'succeeded' || st.result.kind !== 'changes') return [];
+      const cs = tx.changeSets.get(st.result.changeSetId);
+      if (!cs) return [];
+      return cs.files.map((f) => (f.kind === 'renamed' ? f.to : f.path));
+    });
   }
 }
 

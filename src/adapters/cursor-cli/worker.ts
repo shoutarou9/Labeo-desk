@@ -9,7 +9,6 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import type { CursorModelRow, HostLine, RunConfig, SignInConfig, WorkerLine } from './protocol';
-import { hostDirFs, type TreeErrors, type TreeFileSystem } from './host-dir-fs';
 import { CURSOR_SDK_VERSION } from './capabilities';
 
 // stdout carries protocol lines only; anything the SDK logs goes to stderr (the host logs it, redacted).
@@ -25,8 +24,6 @@ function errCode(e: unknown): string | null {
 interface SdkModule {
   Agent: { create(o: unknown): Promise<SdkAgent>; resume(id: string, o: unknown): Promise<SdkAgent> };
   Cursor: { models: { list(o: { apiKey: string }): Promise<CursorModelRow[]> }; auth: { login(o: unknown): Promise<{ apiKey: string; apiKeyExpiresAtMs?: number }> } };
-  unionFs(mounts: Record<string, unknown>): unknown;
-  FileNotFoundError: TreeErrors['FileNotFoundError']; ReadOnlyMountError: TreeErrors['ReadOnlyMountError']; PathError: TreeErrors['PathError']; InvalidGrepPatternError: TreeErrors['InvalidGrepPatternError'];
 }
 interface SdkAgent { agentId: string; send(m: string | { text: string; images?: { data: string; mimeType: string }[] }): Promise<SdkRun>; close(): void; getUsage?(o: { runId: string }): Promise<{ cost?: { chargedCents: number; rawCostCents: number } }> }
 interface SdkRun { id: string; stream(): AsyncIterable<Record<string, unknown>>; wait(): Promise<{ status: 'finished' | 'error' | 'cancelled'; result?: string; durationMs?: number; error?: { message: string; code?: string }; usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } }>; cancel(): Promise<void> }
@@ -79,34 +76,6 @@ async function run(cfg: RunConfig, lines: AsyncIterator<string>) {
   const mcpEnv: Record<string, string> = {};
   for (const n of cfg.labeoMcp?.envNames ?? []) { const v = process.env[n]; if (v !== undefined) mcpEnv[n] = v; delete process.env[n]; }
 
-  const errors: TreeErrors = { FileNotFoundError: sdk.FileNotFoundError, ReadOnlyMountError: sdk.ReadOnlyMountError, PathError: sdk.PathError, InvalidGrepPatternError: sdk.InvalidGrepPatternError };
-  const seen = new Set<string>();
-  const beforeMutate = cfg.checkpointDir
-    ? async (rel: string, kind: 'write' | 'delete') => {
-        if (!rel || seen.has(rel)) return;
-        seen.add(rel);
-        const dir = cfg.checkpointDir as string;
-        fs.mkdirSync(dir, { recursive: true });
-        const abs = path.join(cfg.workdir, ...rel.split('/'));
-        const metaPath = path.join(dir, `meta-${Buffer.from(rel).toString('base64url')}.json`);
-        let didNotExist = false;
-        let blob: string | null = null;
-        try {
-          const st = fs.statSync(abs);
-          if (st.isFile() && st.size <= 5 * 1024 * 1024) {
-            blob = `blob-${Buffer.from(rel).toString('base64url')}`;
-            fs.copyFileSync(abs, path.join(dir, blob));
-          }
-        } catch { didNotExist = true; }
-        fs.writeFileSync(metaPath, JSON.stringify({ path: rel, kind, didNotExist, blob }));
-      }
-    : undefined;
-  const mounts: Record<string, TreeFileSystem> = {
-    '/workspace': hostDirFs(cfg.workdir, errors, { readOnly: cfg.readOnly, ...(beforeMutate ? { beforeMutate } : {}) }),
-  };
-  for (const m of cfg.mounts) mounts[`/extra/${m.mountName}`] = hostDirFs(m.path, errors, { readOnly: cfg.readOnly || m.mode === 'read-only' });
-  const tree = sdk.unionFs(mounts);
-
   let modelId = cfg.model;
   if (!modelId) {
     const ids = (await sdk.Cursor.models.list({ apiKey })).map((m) => m.id);
@@ -115,9 +84,10 @@ async function run(cfg: RunConfig, lines: AsyncIterator<string>) {
   const options = {
     apiKey,
     model: { id: modelId, ...(effortParam(cfg.effort) ? { params: [effortParam(cfg.effort)!] } : {}) },
-    // No `sandboxOptions` on Windows (refused there). The tree is the only file access; the shell is never registered.
-    local: { cwd: cfg.workdir, settingSources: ['project'], fs: tree, reportedWorkspacePath: '/workspace' },
-    disallowedTools: ['shell', ...cfg.disallow],
+    // Cursor's own permissions only, like T3 Code's Supervised mode: its own filesystem and shell, the user's own
+    // and the project's Cursor settings, and Auto-review on. macOS and Linux require the sandbox (enabled: true).
+    // Windows cannot start one, so those runs omit sandboxOptions; Auto-review and the setting sources stay.
+    local: { cwd: cfg.workdir, settingSources: ['project', 'user'], autoReview: true, ...(process.platform === 'win32' ? {} : { sandboxOptions: { enabled: true } }) },
     ...(cfg.labeoMcp ? { mcpServers: { [cfg.labeoMcp.serverName]: { type: 'stdio', command: cfg.labeoMcp.command, args: [...cfg.labeoMcp.args], env: mcpEnv } } } : {}),
   };
   const agent = cfg.resumeAgentId ? await sdk.Agent.resume(cfg.resumeAgentId, options) : await sdk.Agent.create(options);

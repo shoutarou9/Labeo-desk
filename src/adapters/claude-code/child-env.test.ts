@@ -29,6 +29,7 @@ async function captureSpawn(spec: Partial<RunSpec>): Promise<{ spawned: SpawnSpe
     resolveExecutable: async () => { resolved++; return 'C:\\other\\claude.exe' as AbsolutePath; },
     spawn: (s) => { spawned = s; return deadProcess(); },
     exec: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    openConsole: async () => false,
     log: () => {},
     spawnNodeWorker: () => deadProcess(),
     now: () => '2026-11-23T00:00:00.000Z' as IsoTimestamp,

@@ -7,9 +7,11 @@ import { t } from '../../../shared/copy/catalogue';
 import { call } from '../../api';
 import { agentReady } from './agent-ready';
 import { implementationAgent } from '../../../shared/routing/implementation-agent';
+import { withTargetFiles } from '../../../shared/chat-files';
 import { ModelMenu, type ModelChoice } from './ModelPicker';
 import { Icon, ProjectTile } from '../../design-system/icons';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
+import { useChatNav } from '../../design-system/ChatLayout';
 
 
 /** Short list title from the first message (editable later via rename). */
@@ -19,21 +21,27 @@ function titleFrom(message: string): string {
 }
 
 export function ChatDraftView({
-  project, agents, onStarted, sidebarCollapsed = false, onExpandSidebar = () => {}, implementationAgentId = null, onModelPicked = () => {}, onEffortPicked = () => {},
+  project, agents, onStarted, implementationAgentId = null, onModelPicked = () => {}, onEffortPicked = () => {},
+  initialAgentId = null, onAgentChange = () => {}, targetFiles = [],
 }: {
   /** Settings → Agents "Implementation agent": the agent Auto runs on when it is connected. */
   implementationAgentId?: string | null;
   onModelPicked?: (agentId: string, model: string | null) => void;
   onEffortPicked?: (agentId: string, effort: string | null) => void;
+  /** Left rail: open this draft already aimed at an agent (null = Auto). */
+  initialAgentId?: string | null;
+  /** The agent the draft will run on changed (null = Auto). */
+  onAgentChange?: (agentId: string | null) => void;
+  /** Sidebar paths this message asks the agent to edit in the project. */
+  targetFiles?: readonly string[];
   project: Project;
   /** Kept for call-site compatibility; one window shows one folder. */
   projects?: readonly Project[];
   agents: readonly AgentView[];
   onStarted: (taskId: string) => void;
-  sidebarCollapsed?: boolean;
-  onExpandSidebar?: () => void;
 }) {
   const readyAgents = agents.filter((a) => agentReady(a).ok);
+  const nav = useChatNav();
   // Auto's agent: Settings → Agents "Implementation agent" when it is connected, else the first connected agent.
   const autoAgentId = implementationAgent(implementationAgentId, readyAgents.map((a) => a.id)).agentId;
   const [msg, setMsg] = useState('');
@@ -41,15 +49,26 @@ export function ChatDraftView({
   const [error, setError] = useState<string | null>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const att = useAttachments();
-  // New chats start on Auto (the agent's default model); picking a model of an agent switches to that agent.
-  const [choice, setChoice] = useState<ModelChoice>({ agentId: null, model: null, effort: null });
+  // New chats start on Auto (the agent's default model), unless the left rail already picked an agent.
+  const [choice, setChoice] = useState<ModelChoice>(initialAgentId ? { agentId: initialAgentId, model: null, effort: null } : { agentId: null, model: null, effort: null });
+  // The rail can retarget this draft without throwing away the unsent text.
+  useEffect(() => {
+    if (!initialAgentId) return;
+    setChoice((cur) => (cur.agentId === initialAgentId ? cur : { agentId: initialAgentId, model: null, effort: null }));
+  }, [initialAgentId]);
   // A picked agent that is no longer connected falls back to Auto.
-  useEffect(() => { if (choice.agentId && !readyAgents.some((a) => a.id === choice.agentId)) setChoice({ agentId: null, model: null, effort: null }); }, [agents]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (choice.agentId && !readyAgents.some((a) => a.id === choice.agentId)) {
+      setChoice({ agentId: null, model: null, effort: null });
+      onAgentChange(null);
+    }
+  }, [agents]); // eslint-disable-line react-hooks/exhaustive-deps
   const agentId = choice.agentId ?? autoAgentId ?? agents[0]?.id ?? '';
   const agent = agents.find((a) => a.id === agentId);
   const ready = agentReady(agent);
   const pick = (c: ModelChoice) => {
     setChoice(c);
+    onAgentChange(c.agentId);
     const a = c.agentId ?? autoAgentId;
     if (!a) return;
     if (c.agentId !== choice.agentId || c.model !== choice.model) onModelPicked(a, c.model);
@@ -68,7 +87,7 @@ export function ChatDraftView({
         projectId: project.id,
         agentId,
         title: titleFrom(text),
-        instruction: text,
+        instruction: withTargetFiles(text, targetFiles),
         ruleSetIds: [],
         start: true,
         model: choice.model,
@@ -82,39 +101,38 @@ export function ChatDraftView({
   };
 
   return (
-    <article className="task-view chat-draft" data-testid="chat-draft" aria-label={t('ws.newChat')}>
+    <article className="task-view chat-draft is-empty" data-testid="chat-draft" aria-label={t('ws.newChat')}>
       <header className="topbar" data-testid="topbar">
-        {sidebarCollapsed ? <Button variant="ghost" size="icon" onClick={onExpandSidebar} aria-label={t('ws.expand')} data-testid="sidebar-expand"><Icon name="sidebar" /></Button> : null}
-        <h1 className="topbar-title muted">{t('ws.newChat')}</h1>
+        <h1 className={nav ? 'sr-only' : 'topbar-title muted'}>{t('ws.newChat')}</h1>
+        {nav}
         <span className="topbar-meta">
           <ProjectTile name={project.name} size={14} />
           <span data-testid="draft-project-name">{project.name}</span>
         </span>
       </header>
       <div className="chat-empty" data-testid="chat-empty">
-        <p className="chat-prompt muted">{t('ws.chatPrompt')}</p>
+        <p className="chat-prompt">{t('ws.chatPrompt')}</p>
       </div>
       <div className="composer-dock">
-        <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }} onDragOver={att.onDragOver} onDrop={att.onDrop} aria-label={t('ws.composer')} data-testid="composer">
+        <form className="composer composer-line" onSubmit={(e) => { e.preventDefault(); void send(); }} onDragOver={att.onDragOver} onDrop={att.onDrop} aria-label={t('ws.composer')} data-testid="composer">
           <ComposerAttachments a={att} />
-          <textarea
-            ref={ta}
-            data-composer
-            rows={2}
-            value={msg}
-            disabled={busy}
-            placeholder={t('ws.composerPlaceholder')}
-            aria-label={t('ws.composer')}
-            onChange={(e) => setMsg(e.target.value)}
-            onPaste={att.onPaste}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
-            data-testid="draft-composer"
-          />
           <div className="composer-bar">
             <AttachButton onClick={() => void att.pick()} disabled={busy} />
+            <textarea
+              ref={ta}
+              data-composer
+              rows={1}
+              value={msg}
+              disabled={busy}
+              placeholder={t('ws.composerPlaceholder')}
+              aria-label={t('ws.composer')}
+              onChange={(e) => setMsg(e.target.value)}
+              onPaste={att.onPaste}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
+              data-testid="draft-composer"
+            />
             <ModelMenu agents={readyAgents} value={choice} onChange={pick} autoAgentId={autoAgentId} disabled={busy} testId="draft-model" />
             {!ready.ok && ready.why ? <span className="muted small" data-testid="draft-agent-why">{ready.why}</span> : null}
-            <span className="grow" />
             <Button variant="primary" size="icon" type="submit" className="send-btn" disabled={busy || !msg.trim() || !ready.ok || att.reading} aria-label={t('controls.send')} title={t('ws.composerHint')} data-testid="draft-send">
               <Icon name="send" size={14} />
             </Button>

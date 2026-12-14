@@ -15,5 +15,7 @@ export function labeoPaths(env: NodeJS.ProcessEnv = process.env, packaged = fals
     logs: path.join(root, 'logs'),
     checkpoints: path.join(root, 'checkpoints'),
     runs: path.join(root, 'runs'),
+    /** User-wide skill vault. Dev: %LOCALAPPDATA%\Labeo\skills. Installed: %LOCALAPPDATA%\Labeo-App\skills. */
+    skills: path.join(root, 'skills'),
   } as const;
 }
