@@ -690,8 +690,62 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
     sidecar
 }
 
+fn normalize_project(mut doc: Value) -> Result<Value, ()> {
+    let obj = doc.as_object_mut().ok_or(())?;
+    if !obj.get("hasGit").is_some_and(|v| v.is_boolean()) {
+        obj.insert("hasGit".to_string(), json!(true));
+    }
+    Ok(doc)
+}
+
+fn rule_summary(doc: &Value) -> Result<Value, ()> {
+    let obj = doc.as_object().ok_or(())?;
+    let mut out = serde_json::Map::new();
+    for key in ["id", "name", "scope"] {
+        if let Some(v) = obj.get(key) { out.insert(key.to_string(), v.clone()); }
+    }
+    Ok(Value::Object(out))
+}
+
+fn rows_of(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Value>, ()> {
+    let mut stmt = conn.prepare(sql).map_err(|_| ())?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|_| ())?;
+    rows.map(|row| serde_json::from_str(&row.map_err(|_| ())?).map_err(|_| ())).collect()
+}
+
+fn read_channel(channel: &str) -> Result<Value, ()> {
+    let root = DATA_ROOT.lock().ok().and_then(|g| g.clone()).ok_or(())?;
+    let conn = open_secret_db(&root, true)?;
+    let docs = match channel {
+        "projects:list" => rows_of(&conn, "SELECT doc FROM projects ORDER BY json_extract(doc, '$.createdAt'), id")?,
+        "rules:list" => rows_of(&conn, "SELECT doc FROM rule_sets")?,
+        _ => return Err(()),
+    };
+    drop(conn);
+    let rows = match channel {
+        "projects:list" => docs.into_iter().map(normalize_project).collect::<Result<Vec<_>, _>>()?,
+        "rules:list" => docs.iter().map(rule_summary).collect::<Result<Vec<_>, _>>()?,
+        _ => return Err(()),
+    };
+    Ok(Value::Array(rows))
+}
+
+fn try_rust_read(channel: &str, request: &Value) -> Option<Value> {
+    if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
+    if !matches!(channel, "projects:list" | "rules:list") { return None; }
+    if !request.as_object().is_some_and(|m| m.is_empty()) { return None; }
+    match read_channel(channel) {
+        Ok(value) => Some(json!({ "ok": true, "value": value })),
+        Err(()) => {
+            eprintln!("{channel}: Node に回した");
+            None
+        }
+    }
+}
+
 #[tauri::command]
 async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result<Value, String> {
+    if let Some(reply) = try_rust_read(&channel, &request) { return Ok(reply); }
     let sidecar = Arc::clone(&*app.state::<Arc<Sidecar>>());
     let Some(rx) = sidecar.begin(&channel, &request) else { return Ok(internal_error()) };
     match tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_else(|_| internal_error())).await {
@@ -865,6 +919,37 @@ mod tests {
         super::ss_remove(&conn, "ss:1").unwrap();
         assert_eq!(conn.query_row::<String, _, _>("SELECT ref FROM secrets", [], |r| r.get(0)).unwrap(), "ss:2");
         assert_eq!(conn.query_row::<i64, _, _>("SELECT id FROM other", [], |r| r.get(0)).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_projects_and_rules_like_node() {
+        let dir = std::env::temp_dir().join(format!("labeo-read-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL); CREATE TABLE rule_sets (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, doc TEXT NOT NULL);").unwrap();
+        for (id, doc) in [
+            ("b", r#"{"id":"b","createdAt":"2020-01-01T00:00:00.000Z","name":"b"}"#),
+            ("c", r#"{"id":"c","createdAt":"2021-01-01T00:00:00.000Z","hasGit":false}"#),
+            ("a", r#"{"id":"a","createdAt":"2020-01-01T00:00:00.000Z","hasGit":true}"#),
+        ] {
+            conn.execute("INSERT INTO projects (id, revision, repo_root_key, doc) VALUES (?1, 1, ?1, ?2)", (id, doc)).unwrap();
+        }
+        conn.execute("INSERT INTO rule_sets (id, revision, doc) VALUES ('r', 1, ?1)", [r#"{"id":"r","name":"Mine","scope":{"kind":"global"},"rules":[]}"#]).unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        let projects = super::read_channel("projects:list").unwrap();
+        let rules = super::read_channel("rules:list").unwrap();
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        assert_eq!(projects, serde_json::json!([
+            {"id":"a","createdAt":"2020-01-01T00:00:00.000Z","hasGit":true},
+            {"id":"b","createdAt":"2020-01-01T00:00:00.000Z","name":"b","hasGit":true},
+            {"id":"c","createdAt":"2021-01-01T00:00:00.000Z","hasGit":false}
+        ]));
+        assert_eq!(rules, serde_json::json!([{"id":"r","name":"Mine","scope":{"kind":"global"}}]));
+        assert!(super::try_rust_read("projects:add", &serde_json::json!({})).is_none());
+        assert!(super::try_rust_read("projects:list", &serde_json::json!({"x":1})).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
