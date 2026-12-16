@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
-  // Same two build-time flags as electron.vite.config.ts main.
+  // Build-time flags for the sidecar.
   define: {
     __LABEO_BUILD_CHANNEL__: JSON.stringify(process.env.LABEO_BUILD_CHANNEL === 'staging' ? 'staging' : 'stable'),
     __LABEO_GITHUB_CLIENT_ID__: JSON.stringify(/^[A-Za-z0-9._-]{0,64}$/.test(process.env.LABEO_GITHUB_CLIENT_ID ?? '') ? (process.env.LABEO_GITHUB_CLIENT_ID ?? '') : ''),

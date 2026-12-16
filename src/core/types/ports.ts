@@ -179,7 +179,7 @@ export interface NotificationStore {
 
 /**
  * Encrypted at rest with Windows DPAPI, scoped to the Windows user. Two backings, encoded in the returned ref:
- * `safe-storage` (Electron safeStorage blob in SQLite) for pasted API keys, and `credential-manager` (a Windows
+ * `safe-storage` (a DPAPI blob in SQLite) for pasted API keys, and `credential-manager` (a Windows
  * Credential Manager generic credential) for keys minted by a Labeo-run vendor sign-in (Cursor, signin.ts).
  * Values never reach plain files, logs or the renderer.
  */

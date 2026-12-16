@@ -1,4 +1,4 @@
-// Tauri only. Same shape as the Electron preload. Calls go to the Node sidecar through labeo_invoke.
+// Tauri only. Fills window.labeo. Calls go to the Node sidecar through labeo_invoke.
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';

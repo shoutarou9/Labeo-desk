@@ -22,7 +22,7 @@ _Coming soon._
 
 - Windows 10 or 11
 - [Node.js](https://nodejs.org/) 24 or later
-- A Rust toolchain ([rustup](https://rustup.rs/)) to build the bundled process supervisor
+- A Rust toolchain ([rustup](https://rustup.rs/)) to build the app and the bundled process supervisor
 - At least one agent, installed and signed in:
   - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (the `claude` CLI), and/or
   - [Cursor](https://cursor.com/)
@@ -37,23 +37,19 @@ npm run build
 npm run dev
 ```
 
-`npm run dev` starts the app with hot reload. Other useful scripts:
+`npm run dev` starts the Tauri app. The window reloads from the Vite dev server. Other useful scripts:
 
 | Command | What it does |
 | --- | --- |
 | `npm run typecheck` | TypeScript type check |
 | `npm test` | Unit and integration tests (Vitest) |
 | `npm run ci` | Type check, boundary lint, contrast check, native and unit tests |
-| `npm run dist` | Builds an unsigned Windows installer into `release/` |
-
-Local builds are not code-signed, so Windows SmartScreen may warn on first run of an installer you built
-(**More info → Run anyway**).
+| `npm run build` | Builds the supervisor, the Node sidecar, and the window |
 
 ## Data location
 
-App data (chats, runs, logs, settings) lives under `%LOCALAPPDATA%\Labeo` for development builds and
-`%LOCALAPPDATA%\Labeo-App` for the installed app, outside the repository and the install folder. API keys you choose
-to save are stored in Windows Credential Manager.
+App data (chats, runs, logs, settings) lives under `%LOCALAPPDATA%\Labeo-Tauri`, outside the repository.
+API keys you choose to save are stored in Windows Credential Manager.
 
 ## Contributing and security
 

@@ -1,6 +1,6 @@
 // Generates the app icon files from build/labeo-icon-source.png (1024 px, transparent rounded corners):
-//   build/icon.ico                        16–256 px, Windows exe / installer / uninstaller (electron-builder.yml)
-//   build/icon.png                        256 px, window + taskbar icon and tray icon (src/main/index.ts)
+//   build/icon.ico                        16–256 px, Windows exe and the Tauri bundle
+//   build/icon.png                        256 px, window, taskbar, and tray icon
 //   src/renderer/assets/icon/labeo-icon.png  64 px, the in-app logo in the title bar (AppMark)
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { mkdirSync, writeFileSync } from 'node:fs';

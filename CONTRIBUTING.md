@@ -17,8 +17,7 @@ Thanks for your interest! Bug reports, ideas and pull requests are welcome.
 
 - Keep changes focused; one topic per pull request.
 - User-facing text goes through `src/shared/copy/catalogue.ts`, not hard-coded strings.
-- Do not weaken Electron security settings (context isolation, sandbox, no Node integration in the renderer,
-  no raw `ipcRenderer` exposure).
+- The window talks to the app through `window.labeo` (`src/renderer/tauri-bridge.ts`). Do not give the window Node or a raw invoke.
 - Never commit secrets, credentials, personal data or machine-specific paths, including in test fixtures.
 - Add or update tests for behavior you change.
 

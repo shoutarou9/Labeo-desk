@@ -277,7 +277,7 @@ export type PushedEvent = DomainEventEnvelope;
 /** The login URL is live only: shown and opened on the user's click, never persisted or logged. */
 export interface SignInPush { readonly agentId: AgentId; readonly state: VendorSignInState }
 
-/** Main-side dispatch, kept free of Electron so it can be tested directly. */
+/** Main-side dispatch, kept free of the window so it can be tested directly. */
 export async function dispatch(handlers: Handlers, channel: unknown, raw: unknown, onError: (e: unknown) => void = () => {}): Promise<IpcReply<Channel>> {
   if (typeof channel !== 'string' || !Object.hasOwn(requestSchemas, channel)) {
     return { ok: false, error: { kind: 'unknown-channel', message: 'unknown channel' } };
@@ -311,7 +311,7 @@ export interface ChromeApi {
   toggleMaximize(): void;
   close(): void;
   setOverlay(theme: 'dark' | 'light'): void;
-  /** The page draws the caption buttons. Absent when the OS draws them (Electron's titleBarOverlay). */
+  /** The page draws the caption buttons. */
   readonly ownCaption?: true;
 }
 

@@ -1,5 +1,4 @@
-// Local-folder updates for the Tauri sidecar. Same check as Electron (src/main/local-update.ts). Installing waits
-// until a Tauri installer exists: the release folder still holds the Electron installer.
+// Local-folder updates for the Tauri sidecar (src/main/local-update.ts). Installing waits until a Tauri installer exists.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { t } from '../shared/copy/catalogue';
@@ -105,7 +104,7 @@ export function createUpdater(opts: {
           level: 'question', title: t('app.name'), message: t('update.availableBody', { version }),
           buttons: [t('update.updateRestart'), t('update.later')],
         });
-        // shortcut: the release folder is the Electron installer, install once a Tauri installer exists
+        // shortcut: no Tauri installer yet, install once one exists
         if (choice === 0) {
           await opts.choose({
             level: 'info', title: t('app.name'),

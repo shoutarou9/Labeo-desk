@@ -1,4 +1,4 @@
-// One encrypted token per integration, in userData. Electron safeStorage only: if encryption is unavailable, refuse.
+// One encrypted token per integration, in the data dir. If encryption is unavailable, refuse.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Encryptor } from '../../infra/secrets/secret-store';

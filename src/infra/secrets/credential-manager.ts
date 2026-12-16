@@ -2,7 +2,7 @@ import { Entry } from '@napi-rs/keyring';
 import type { CredentialEntryFactory } from './secret-store';
 
 /**
- * Windows Credential Manager generic credentials through `@napi-rs/keyring` (N-API, prebuilt, no rebuild for Electron).
+ * Windows Credential Manager generic credentials through `@napi-rs/keyring` (N-API, prebuilt).
  * DPAPI-protected and scoped to the Windows user by the OS.
  */
 export const credentialManager: CredentialEntryFactory = (service, account) => {

@@ -1,6 +1,5 @@
-// Local-folder updates: no network. `npm run dist:win` writes Labeo-Setup-x.y.z.exe and latest.yml into release\;
-// this reads latest.yml from a folder the user picked, compares versions and verifies the installer's sha512.
-// Pure Node (no Electron) so it can be tested directly. The Electron side lives in updater.ts.
+// Local-folder updates: no network. Reads latest.yml from a folder the user picked, compares versions and
+// verifies the installer's sha512. The Tauri sidecar calls this.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -46,7 +45,7 @@ export interface LatestInfo {
   readonly version: string;
   /** Installer file name, relative to the folder holding latest.yml. */
   readonly path: string;
-  /** base64 sha512 of the installer, as electron-builder writes it. */
+  /** base64 sha512 of the installer, as latest.yml writes it. */
   readonly sha512: string;
 }
 
@@ -57,7 +56,7 @@ const unquote = (s: string) => {
 };
 
 /**
- * Reads electron-builder's latest.yml. Only the top-level `version`, `path` and `sha512` are needed; when `path` or
+ * Reads latest.yml. Only the top-level `version`, `path` and `sha512` are needed; when `path` or
  * `sha512` is missing, the first `files` entry (`url`, `sha512`) is used. Returns null if it is not usable.
  */
 export function parseLatestYml(text: string): LatestInfo | null {
@@ -135,5 +134,5 @@ export async function verifyInstaller(folder: string, info: LatestInfo): Promise
   return file;
 }
 
-/** NSIS (electron-builder) arguments: silent install, then start the app again (`--force-run`). */
+/** NSIS arguments: silent install, then start the app again (`--force-run`). */
 export const INSTALLER_ARGS: readonly string[] = ['/S', '--updated', '--force-run'];

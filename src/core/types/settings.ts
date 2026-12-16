@@ -4,7 +4,7 @@ import type { SignInCredentialInfo } from './signin';
 
 /**
  * Per-Windows-user settings, stored under the user's own data dir. Nothing machine-wide, nothing hardcoded.
- * Paths are derived at runtime from Electron's app.getPath('userData') / %LOCALAPPDATA%.
+ * Paths are derived at runtime from the data root (%LOCALAPPDATA%\Labeo-Tauri for the app).
  */
 export interface UserSettings {
   readonly schemaVersion: number;

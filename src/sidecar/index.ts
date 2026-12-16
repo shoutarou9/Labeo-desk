@@ -1,4 +1,4 @@
-// Tauri sidecar: the Electron-free Node process. stdout is JSON lines only.
+// Tauri sidecar: the Node process. stdout is JSON lines only.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -32,7 +32,7 @@ import { createUpdater, type UpdateDialog } from './updater';
 
 const ACTIVE = new Set(['queued', 'running', 'needs-decision']);
 
-/** Tray status line, same join as the Electron tray. */
+/** Tray status line. */
 export function trayStatus(running: number, need: number): string {
   return [running > 0 ? t('notify.trayRunning', { n: String(running) }) : t('notify.trayIdle'), need > 0 ? t('notify.trayNeedYou', { n: String(need) }) : null].filter((s): s is string => s !== null).join(' · ');
 }
@@ -51,7 +51,7 @@ export function stageRequest(channel: string, request: unknown): unknown {
   return { ...(request as Record<string, unknown>), bytes: new Uint8Array(Buffer.from(bytes, 'base64')) };
 }
 
-/** Same Windows spelling as app-menu's acceleratorText. File rows stay blank, as on Electron. */
+/** Same Windows spelling as the menu accelerator. File rows stay blank. */
 const MODS = ['Ctrl', 'Shift', 'Alt'] as const;
 function acceleratorText(accelerator: string): string {
   const mods = new Set<string>();
@@ -94,7 +94,7 @@ function findItem(items: readonly MenuItemDesc[], id: string): MenuItemDesc | nu
   return null;
 }
 
-/** Windows bar: File from the shared spec, then Edit / View / Window / Help with Electron's role labels. */
+/** Windows bar: File from the shared spec, then Edit / View / Window / Help. */
 export function describeMenus(ctx: MenuContext, recent: readonly RecentFolder[], dev: boolean): MenuDesc[] {
   const view = [
     item('view.home', 'Home', shown('CmdOrCtrl+Shift+H')), sep('view.sep-home'),
@@ -134,7 +134,7 @@ const EDIT: Record<string, string> = {
   'edit.paste': 'paste', 'edit.delete': 'delete', 'edit.select-all': 'selectAll',
 };
 
-/** An enabled row in the described menu. Same id shape as Electron's invokeMenuItem. */
+/** An enabled row in the described menu. */
 export function menuAction(id: string, ctx: MenuContext, recent: readonly RecentFolder[], dev: boolean): MenuAct | null {
   if (!/^[\w.-]{1,80}$/.test(id)) return null;
   const found = describeMenus(ctx, recent, dev).map((m) => findItem(m.items, id)).find((row) => row) ?? null;
@@ -230,12 +230,13 @@ async function main(): Promise<void> {
     runWaits.set(id, resolve);
     write({ id, ...body });
   });
-  const rustSaves = process.env.LABEO_RUST_READS !== '0';
   let publishTray = () => {};
   const services = composeHeadless({
     dataRoot: paths.root,
     secretStore: createRustSecretStore(askSecret),
-    ...(rustSaves ? { saveClerk: createRustSaveClerk(askSave), rustTasks: createRustTaskOps(askTask), rustRunStart: createRustRunStart(askRun) } : {}),
+    saveClerk: createRustSaveClerk(askSave),
+    rustTasks: createRustTaskOps(askTask),
+    rustRunStart: createRustRunStart(askRun),
     onSaveError: (message, error) => {
       if (logger) logger.log('error', 'sidecar', message, { error });
       else console.error(message, error instanceof Error ? error.message : String(error));
@@ -248,8 +249,8 @@ async function main(): Promise<void> {
       createCursorAdapter({ workerModule: path.join(repo, 'out', 'sidecar', 'cursor-worker.js') }),
     ],
     allowPendingAuthModes,
-    autoSchedule: !rustSaves,
-    ...(rustSaves ? { scheduleKick: () => write({ scheduler: 'check' }) } : {}),
+    autoSchedule: false,
+    scheduleKick: () => write({ scheduler: 'check' }),
     onSignInState: (agentId, state) => { write({ channel: SIGN_IN_CHANNEL, payload: { agentId, state } }); },
     onSignInWarning: (message, data) => { logger?.log('warn', 'sign-in', message, data); },
     notify: { onChange: (counts) => { write({ channel: NOTIFICATIONS_CHANNEL, payload: counts }); publishTray(); } },
@@ -484,15 +485,7 @@ async function main(): Promise<void> {
   });
 
   try { await services.startup; } catch (e) { log.error('chat import failed', { error: e }); }
-  if (rustSaves) {
-    write({ scheduler: 'ready' });
-  } else {
-    try {
-      const rec = await services.recovery.recover();
-      if (rec.interrupted.length > 0) log.info('recovered', { interrupted: rec.interrupted.length });
-    } catch (e) { log.error('recovery failed', { error: e }); }
-    services.scheduler.kick();
-  }
+  write({ scheduler: 'ready' });
 
   void services.orchestrator.warmUp('claude-code' as AgentId).catch(() => {});
   void services.agentPanel.refresh();

@@ -3,7 +3,7 @@ import type { Db } from '../db/database';
 import type { SecretStore } from '../../core/types/ports';
 import type { SecretRef } from '../../core/types/primitives';
 
-/** Electron `safeStorage` (DPAPI) in production; tests pass their own. Never a no-op: unavailable = refuse to store. */
+/** DPAPI encryptor. Tests pass their own. Never a no-op: unavailable = refuse to store. */
 export interface Encryptor {
   isEncryptionAvailable(): boolean;
   encryptString(plain: string): Buffer;

@@ -1,5 +1,5 @@
-// Headless composition (no Electron): the same wiring the app uses, for the M2 orchestration tests and the crash
-// stand-in. The Electron entry composes the same pieces with safeStorage and the packaged supervisor.
+// Composition for the Tauri sidecar and the orchestration tests. The sidecar passes Rust for saves.
+// Tests and scripts that omit those options keep the Node writes.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -94,7 +94,7 @@ export interface HeadlessOptions {
   readonly notify?: NotifyShell;
 }
 
-/** What the notification service tells the shell (Electron main, or a test). No desktop notifications are shown. */
+/** What the notification service tells the shell (the sidecar tray, or a test). No desktop notifications are shown. */
 export interface NotifyShell {
   onChange?(counts: NotificationCounts): void;
 }

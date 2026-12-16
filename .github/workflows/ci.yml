@@ -1,5 +1,4 @@
-# Labeo CI (docs/12 M1). Not yet run: the project has no git remote. Signing and the staging feed need the
-# decisions listed in docs/12 "M1 status" (Trusted Signing account, publisher name, feed host).
+# Labeo CI. Signing and a release installer are not part of this workflow.
 name: ci
 on:
   push:
@@ -13,51 +12,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - run: node node_modules/electron/install.js # npm 11 skips install scripts; fetch the Electron binary explicitly
       - run: npm run ci # typecheck, boundary lint, agent-id check, contrast check, Rust supervisor tests, unit + contract + integration tests (builds labeo-supervisor.exe; the runner has Rust)
       # The real-CLI suites (claude.live, m3-claude.live) are opt-in with LABEO_LIVE_CLAUDE=1 and never run here: they
       # need an installed, signed-in `claude` and spend tokens. Claude contract tests run here against the replay CLI.
-      - run: npm run test:e2e
       - name: Scan logs and test output for secrets
         shell: pwsh
         run: |
           $hits = Get-ChildItem -Recurse -File test-results, $env:TEMP -Include *.log,*.json -ErrorAction SilentlyContinue |
             Select-String -Pattern 'sk-ant-[A-Za-z0-9_-]{16,}','key_[A-Za-z0-9]{24,}','sk-fake-SECRET' -List
           if ($hits) { $hits | ForEach-Object { Write-Error $_ }; exit 1 }
-
-  package:
-    needs: check
-    runs-on: windows-latest
-    if: github.ref == 'refs/heads/main'
-    environment: staging
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - run: node node_modules/electron/install.js
-      - run: npm run build
-      - name: Build and sign the installer (Azure Trusted Signing)
-        env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: >
-          npx electron-builder --win --publish never
-          -c.win.azureSignOptions.publisherName="${{ vars.SIGN_PUBLISHER_NAME }}"
-          -c.win.azureSignOptions.endpoint="${{ vars.SIGN_ENDPOINT }}"
-          -c.win.azureSignOptions.codeSigningAccountName="${{ vars.SIGN_ACCOUNT }}"
-          -c.win.azureSignOptions.certificateProfileName="${{ vars.SIGN_PROFILE }}"
-          -c.publish.url="${{ vars.STAGING_FEED_URL }}"
-      - name: Installer smoke test (install, self-test, update, uninstall)
-        run: node scripts/installer-smoke.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: installer
-          path: |
-            release/Labeo-Setup-*.exe
-            release/Labeo-Setup-*.exe.blockmap
-            release/latest.yml
-            release/installer-smoke.json
-      # Upload to the staging feed: depends on the chosen host (decision). latest.yml, the installer and its blockmap
-      # go to STAGING_FEED_URL; electron-updater reads them from there.

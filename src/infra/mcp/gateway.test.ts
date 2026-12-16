@@ -133,8 +133,7 @@ describe('Labeo MCP gateway', () => {
   it('M7 step 0: a broken pipe while a decision call is blocked never escapes as an uncaught exception', async () => {
     // The M6 "freeze": the relay died while labeo_request_decision was blocked; the late reply hit a broken pipe
     // (EPIPE) before Node had seen the end of the stream; readline re-emitted the error on its interface, which had no
-    // listener, so it was an uncaught exception, and Electron's default handler opened a modal error box that blocked
-    // main. Here the session runs on an in-memory stream whose writes fail like a broken pipe.
+    // listener, so it was an uncaught exception. Here the session runs on an in-memory stream whose writes fail like a broken pipe.
     let release: (() => void) | null = null;
     const handler: LabeoMcpHandler = { handle: () => new Promise((resolve) => { release = () => resolve({ ok: false, error: { kind: 'run-ended' } }); }) };
     const gw = createLabeoMcpGateway({ handler, supervisorExe: SUPERVISOR, endedGraceMs: 50, lockdown: false });

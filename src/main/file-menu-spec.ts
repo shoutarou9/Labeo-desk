@@ -1,4 +1,4 @@
-// Pure File menu shape for the agent-workspace model (no Electron). Used by app-menu and unit tests.
+// Pure File menu shape for the agent-workspace model. Used by the sidecar menu and unit tests.
 import type { RecentFolder } from '../core/types/ports';
 import type { MenuContext } from '../shared/ipc/contract';
 

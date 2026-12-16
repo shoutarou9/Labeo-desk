@@ -10,7 +10,7 @@ import { sanitizedEnv } from './env';
 import { consoleLaunch, openConsoleWindow } from './open-console';
 import { resolveExecutable } from './resolve';
 
-/** How JS entry points (npm shims, the Cursor worker) are run: Labeo's bundled Node (Electron with ELECTRON_RUN_AS_NODE). */
+/** How JS entry points (npm shims, the Cursor worker) are run: Labeo's Node. */
 export interface ScriptRunner {
   readonly exe: string;
   readonly args: readonly string[];

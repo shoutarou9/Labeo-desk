@@ -55,8 +55,7 @@ export function createLabeoMcpGateway(o: GatewayOptions): LabeoMcpGateway & {
     const toolError = (id: unknown, e: LabeoMcpError) => reply(id, { content: [{ type: 'text', text: JSON.stringify({ error: e }) }], isError: true });
     const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
     // readline re-emits its input's errors on the interface. Without this listener a broken pipe (EPIPE when the relay
-    // died mid-call) is an unhandled 'error' event, i.e. an uncaught exception, which in Electron's main process opens a
-    // modal error box that blocks the main thread: the M6 "freeze" (root cause found in M7 step 0).
+    // died mid-call) is an unhandled 'error' event, i.e. an uncaught exception that takes down the process.
     rl.on('error', () => {});
     rl.on('line', (line) => {
       if (line.length > MAX_LINE) { fail(null, -32600, 'message too large'); stream.destroy(); return; }

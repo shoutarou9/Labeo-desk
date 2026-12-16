@@ -3,7 +3,7 @@ import { openDatabase } from '../db/database';
 import { createSecretStore, type Encryptor } from './secret-store';
 import { credentialManager } from './credential-manager';
 
-/** Stand-in for safeStorage in Node tests: reversible but not plaintext. The Electron self-test covers real DPAPI. */
+/** Stand-in for the encryptor in Node tests: reversible but not plaintext. */
 const fakeDpapi: Encryptor = {
   isEncryptionAvailable: () => true,
   encryptString: (s) => Buffer.from(Buffer.from(s, 'utf8').map((b) => b ^ 0x5a)),

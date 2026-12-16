@@ -7,7 +7,7 @@ import { countRunning, trayStatus } from './index';
 import { createUpdater, type UpdateDialog } from './updater';
 
 describe('tray status', () => {
-  it('joins running and needs-you the way the Electron tray does', () => {
+  it('joins running and needs-you for the tray', () => {
     expect(trayStatus(0, 0)).toBe('Nothing running');
     expect(trayStatus(2, 0)).toBe('2 running');
     expect(trayStatus(0, 1)).toBe('Nothing running · 1 need you');

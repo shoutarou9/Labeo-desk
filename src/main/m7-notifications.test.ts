@@ -1,13 +1,11 @@
 // M7 notifications at zero cost, on the real composition (supervisor, git, SQLite, outbox) with the fake agent and the
-// Claude replay CLI. Notifications live in the in-app inbox only: Labeo never shows a desktop (OS) notification. The
-// Electron shell (tray, taskbar overlay) runs against a mocked `electron` module so the test can prove that.
+// Claude replay CLI. Notifications live in the in-app inbox only.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { composeHeadless, type NotifyShell } from './headless';
-import { createNotifyShell } from './notify-shell';
 import { createFakeAdapter } from '../adapters/fake/fake-adapter';
 import { createClaudeCodeAdapter, CLAUDE_AGENT_ID } from '../adapters/claude-code';
 import { REPLAY_CLI } from '../adapters/claude-code/harness.test-util';
@@ -15,30 +13,6 @@ import { FAKE_AGENT, SUPERVISOR, TSX_LOADER, TSX_RUNNER, waitFor } from '../infr
 import type { NotificationCounts } from '../core/types/notification';
 import type { DomainEventEnvelope } from '../core/types/events';
 import type { AgentId, TaskId } from '../core/types/primitives';
-
-// A stand-in for Electron: any desktop notification Labeo tried to create or show would be recorded here.
-const electron = vi.hoisted(() => {
-  const created: unknown[] = [];
-  const shown: unknown[] = [];
-  class Notification {
-    static isSupported = () => true;
-    static handleActivation = () => {};
-    constructor(o: unknown) { created.push(o); }
-    on() { return this; }
-    show() { shown.push(this); }
-    close() {}
-  }
-  class Tray { on() {} setToolTip() {} setImage() {} setContextMenu() {} destroy() {} }
-  return {
-    created, shown,
-    module: {
-      Notification, Tray, BrowserWindow: class {},
-      Menu: { buildFromTemplate: (t: unknown) => t },
-      nativeImage: { createFromBitmap: () => ({}) },
-    },
-  };
-});
-vi.mock('electron', () => electron.module);
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'labeo m7 ラベオ ')));
 afterAll(async () => { for (let i = 0; i < 40; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 250)); } } }, 30_000);
@@ -85,34 +59,16 @@ const create = async (a: ReturnType<typeof labeo>['a'], projectId: string, instr
 const statusOf = (a: ReturnType<typeof labeo>['a'], id: TaskId) => a.taskView.get(id)?.task.state.status;
 
 describe('M7 notifications (in-app inbox only)', () => {
-  it('finishing a run sends no OS notification: the inbox gets the result, the Electron shell only updates counts', async () => {
-    const sent: { channel: string; payload: unknown }[] = [];
-    const win = {
-      isDestroyed: () => false, isFocused: () => false, isVisible: () => true, isMinimized: () => false,
-      setOverlayIcon: () => {}, flashFrame: () => {}, restore: () => {}, show: () => {}, focus: () => {},
-      webContents: { send: (channel: string, payload: unknown) => { sent.push({ channel, payload }); } },
-    };
-    const desktop = createNotifyShell({ window: () => win as never, trayIcon: {} as never });
-    desktop.startTray(() => {});
-    const a = composeHeadless({
-      dataRoot: dir('data'), supervisorExe: SUPERVISOR, scriptRunner: TSX_RUNNER, encryptor: enc, graceMs: 2000, autoSchedule: true,
-      adapters: () => [createFakeAdapter({ profile: 'live', graceMs: 1000 })], knownExecutables: { 'fake-agent': FAKE_AGENT }, notify: desktop.shell,
-    });
-    const projectId = await setup(a as never);
-    const id = await a.taskView.create({ projectId: projectId as never, agentId: FAKE, title: 'Finish me', instruction: 'scenario:simple', ruleSetIds: [], start: true });
-    if (!id.ok) throw new Error('create');
+  it('finishing a run puts the result in the inbox and updates counts', async () => {
+    const { a, counts } = labeo();
+    const projectId = await setup(a);
+    const id = await create(a, projectId, 'scenario:simple', 'Finish me');
     await a.scheduler.idle();
     expect(await waitFor(() => a.notifications.list().some((x) => x.kind === 'done'), 10_000)).toBe(true);
-    expect(a.taskView.get(id.value)?.task.state.status).toBe('review');
-    expect(a.notifications.list()[0]).toMatchObject({ taskId: id.value, kind: 'done', title: 'Finish me is ready to review', readAt: null });
-    // No desktop notification was created or shown, and nothing but count updates reached the window.
-    expect(electron.created).toHaveLength(0);
-    expect(electron.shown).toHaveLength(0);
-    expect(sent.length).toBeGreaterThan(0);
-    expect(new Set(sent.map((x) => x.channel))).toEqual(new Set(['labeo:notifications']));
-    // The service has no toast API left.
+    expect(a.taskView.get(id)?.task.state.status).toBe('review');
+    expect(a.notifications.list()[0]).toMatchObject({ taskId: id, kind: 'done', title: 'Finish me is ready to review', readAt: null });
+    expect(counts.length).toBeGreaterThan(0);
     for (const k of ['act', 'flushAll', 'showMissed', 'prefs', 'setPrefs']) expect(k in a.notifications).toBe(false);
-    desktop.destroy();
     a.close();
   });
 

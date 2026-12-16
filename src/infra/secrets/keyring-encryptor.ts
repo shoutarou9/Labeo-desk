@@ -22,7 +22,7 @@ function loadKey(credentials: CredentialEntryFactory): Buffer | null {
   }
 }
 
-/** Encryptor for the Tauri sidecar. The key name is not the Electron app's. */
+/** Encryptor for the Tauri sidecar. */
 export function createKeyringEncryptor(credentials: CredentialEntryFactory = credentialManager): Encryptor {
   const key = loadKey(credentials);
   return {

@@ -613,7 +613,7 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                 });
             }
             Line::SchedReady => {
-                if rust_schedules() && !STARTUP_ONCE.swap(true, Ordering::SeqCst) {
+                if !STARTUP_ONCE.swap(true, Ordering::SeqCst) {
                     let sidecar = Arc::clone(&sidecar);
                     std::thread::spawn(move || {
                         if recover(&sidecar).is_err() { eprintln!("recovery failed"); }
@@ -621,7 +621,7 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                     });
                 }
             }
-            Line::SchedCheck => { if rust_schedules() { queue_check(&sidecar); } }
+            Line::SchedCheck => queue_check(&sidecar),
             Line::Unknown => eprintln!("sidecar: unknown line"),
         }
     }
@@ -1296,13 +1296,6 @@ fn record_recent(conn: &rusqlite::Connection, path: &str) -> Result<(), ()> {
 
 fn clear_recent(conn: &rusqlite::Connection) -> Result<(), ()> { upsert_setting(conn, "recent-folders", "[]") }
 
-fn read_forward(channel: &str, value: Result<Value, ()>) -> Option<Value> {
-    match value {
-        Ok(v) => Some(ok_value(v)),
-        Err(()) => { eprintln!("{channel}: Node に回した"); None }
-    }
-}
-
 fn write_result(value: Result<Value, ()>) -> Option<Value> {
     Some(match value {
         Ok(v) => ok_value(v),
@@ -1517,9 +1510,8 @@ fn project_chats(request: &Value) -> (Value, Option<String>) {
     reply_chats(save_project(&path, true))
 }
 
-/// `None` only when `LABEO_RUST_READS=0` (or a channel this does not own). A bad body is `invalid-request`, never `None`.
+/// `None` when this process does not own the channel. A bad body is `invalid-request`, never `None`.
 fn try_rust_project(channel: &str, request: &Value) -> Option<(Value, Option<String>)> {
-    if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
     Some(match channel {
         "projects:add" => project_add(request),
         "projects:chats" => project_chats(request),
@@ -1534,10 +1526,6 @@ fn notify_outbox(sidecar: &Sidecar, request: &Value) {
         Ok(reply) if reply.get("ok").and_then(|v| v.as_bool()) == Some(true) => {}
         _ => fail(),
     }
-}
-
-fn rust_schedules() -> bool {
-    !std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0")
 }
 
 fn now_ms() -> i64 {
@@ -2669,9 +2657,8 @@ fn task_transition_cmd(request: &Value, event_type: &str) -> (Value, Option<Valu
     }
 }
 
-/// `None` only when `LABEO_RUST_READS=0` (or a channel this does not own). A bad body is `invalid-request`, never `None`.
+/// `None` when this process does not own the channel. A bad body is `invalid-request`, never `None`.
 fn try_rust_task(channel: &str, request: &Value) -> Option<(Value, Option<Value>)> {
-    if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
     Some(match channel {
         "tasks:rename" => task_rename(request),
         "tasks:set-effort" => task_set_effort(request),
@@ -2684,13 +2671,12 @@ fn try_rust_task(channel: &str, request: &Value) -> Option<(Value, Option<Value>
 }
 
 fn try_rust_read(channel: &str, request: &Value) -> Option<Value> {
-    if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
     match channel {
-        "projects:list" if empty_obj(request) => read_forward(channel, read_channel(channel)),
-        "ui:prefs" if empty_obj(request) => read_forward(channel, with_settings(false, ui_prefs)),
-        "recent:list" if empty_obj(request) => read_forward(channel, with_settings(false, recent_list)),
-        "notifications:list" if empty_obj(request) => read_forward(channel, with_settings(false, notification_list)),
-        "notifications:counts" if empty_obj(request) => read_forward(channel, with_settings(false, notification_counts)),
+        "projects:list" if empty_obj(request) => write_result(read_channel(channel)),
+        "ui:prefs" if empty_obj(request) => write_result(with_settings(false, ui_prefs)),
+        "recent:list" if empty_obj(request) => write_result(with_settings(false, recent_list)),
+        "notifications:list" if empty_obj(request) => write_result(with_settings(false, notification_list)),
+        "notifications:counts" if empty_obj(request) => write_result(with_settings(false, notification_counts)),
         "recent:clear" if empty_obj(request) => write_result(with_settings(true, clear_recent).map(|()| json!(true))),
         "ui:set-prefs" => match validate_prefs(request) {
             Some(prefs) => write_result(with_settings(true, |conn| save_prefs(conn, prefs)).map(|()| json!(true))),
@@ -2736,8 +2722,7 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
         }).await;
         match joined {
             Ok(Some(reply)) => return Ok(reply),
-            Ok(None) => {}
-            Err(_) => return Ok(internal_error()),
+            _ => return Ok(internal_error()),
         }
     }
     let sidecar = Arc::clone(&*app.state::<Arc<Sidecar>>());
@@ -3017,11 +3002,6 @@ mod tests {
         prefs["chatWidth"] = serde_json::json!(320);
         prefs["lastProjectId"] = serde_json::json!("a\0b");
         invalid(super::try_rust_read("ui:set-prefs", &prefs));
-        let flag = std::env::var_os("LABEO_RUST_READS");
-        std::env::set_var("LABEO_RUST_READS", "0");
-        assert!(super::try_rust_read("ui:set-prefs", &set).is_none());
-        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": "C:\\ok"})).is_none());
-        match flag { Some(v) => std::env::set_var("LABEO_RUST_READS", v), None => std::env::remove_var("LABEO_RUST_READS") }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3062,9 +3042,9 @@ mod tests {
         assert_eq!(rows[0]["id"], "x199");
         assert_eq!(rows[199]["id"], "x000");
         conn.execute("UPDATE notifications SET doc = '{' WHERE id = 'x000'", []).unwrap();
-        assert!(super::try_rust_read("notifications:list", &serde_json::json!({})).is_none());
+        assert_eq!(super::try_rust_read("notifications:list", &serde_json::json!({})).unwrap()["error"]["kind"], "internal");
         conn.execute("UPDATE decisions SET doc = '{' WHERE id = 'd1'", []).unwrap();
-        assert!(super::try_rust_read("notifications:counts", &serde_json::json!({})).is_none());
+        assert_eq!(super::try_rust_read("notifications:counts", &serde_json::json!({})).unwrap()["error"]["kind"], "internal");
         assert!(super::try_rust_read("notifications:list", &serde_json::json!({"x":1})).is_none());
         assert!(super::try_rust_read("notifications:mark-read", &serde_json::json!({})).is_none());
         assert!(super::try_rust_read("usage:summary", &serde_json::json!({})).is_none());
@@ -3154,20 +3134,6 @@ mod tests {
             assert_eq!(reply["error"]["kind"], "invalid-request");
         }
         assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap(), before);
-        struct PutBack(Option<std::ffi::OsString>);
-        impl Drop for PutBack {
-            fn drop(&mut self) {
-                match self.0.take() {
-                    Some(v) => std::env::set_var("LABEO_RUST_READS", v),
-                    None => std::env::remove_var("LABEO_RUST_READS"),
-                }
-            }
-        }
-        let _flag = PutBack(std::env::var_os("LABEO_RUST_READS"));
-        std::env::set_var("LABEO_RUST_READS", "0");
-        assert!(super::try_rust_project("projects:add", &serde_json::json!({"path": real})).is_none());
-        assert!(super::try_rust_project("projects:chats", &serde_json::json!({})).is_none());
-        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap(), before);
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);
@@ -3239,8 +3205,6 @@ mod tests {
         conn.execute("INSERT INTO tasks (id, revision, project_id, status, doc) VALUES ('t1', 4, 'p', 'draft', ?1)", [doc.to_string()]).unwrap();
         let prev = super::DATA_ROOT.lock().unwrap().clone();
         *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
-        let flag = std::env::var_os("LABEO_RUST_READS");
-        std::env::set_var("LABEO_RUST_READS", "1");
         let (reply, saved) = super::try_rust_task("tasks:rename", &serde_json::json!({"taskId":"t1","title":"  New name  "})).unwrap();
         assert!(saved.is_some());
         assert_eq!(reply, serde_json::json!({"ok": true, "value": true}));
@@ -3258,10 +3222,6 @@ mod tests {
         assert_eq!(missing, serde_json::json!({"ok": true, "value": false}));
         assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM tasks WHERE id = 't1'", [], |r| r.get(0)).unwrap(), 5);
         assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 1);
-        std::env::set_var("LABEO_RUST_READS", "0");
-        assert!(super::try_rust_task("tasks:rename", &serde_json::json!({"taskId":"t1","title":"Again"})).is_none());
-        assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM tasks WHERE id = 't1'", [], |r| r.get(0)).unwrap(), 5);
-        match flag { Some(v) => std::env::set_var("LABEO_RUST_READS", v), None => std::env::remove_var("LABEO_RUST_READS") }
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);
@@ -3286,8 +3246,6 @@ mod tests {
         let kept: String = conn.query_row("SELECT doc FROM tasks WHERE id = 't2'", [], |r| r.get(0)).unwrap();
         let prev = super::DATA_ROOT.lock().unwrap().clone();
         *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
-        let flag = std::env::var_os("LABEO_RUST_READS");
-        std::env::set_var("LABEO_RUST_READS", "1");
         assert!(matches!(super::parse_line(r#"{"id":1,"task":"cancel-idle","taskId":"t1"}"#), super::Line::Task(_)));
         let (bad, notify) = super::try_rust_task("tasks:start", &serde_json::json!({})).unwrap();
         assert!(notify.is_none());
@@ -3318,9 +3276,6 @@ mod tests {
         assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM tasks WHERE id = 't2'", [], |r| r.get(0)).unwrap(), 1);
         assert_eq!(conn.query_row::<String, _, _>("SELECT status FROM tasks WHERE id = 't2'", [], |r| r.get(0)).unwrap(), "cancelled");
         assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 1);
-        std::env::set_var("LABEO_RUST_READS", "0");
-        assert!(super::try_rust_task("tasks:start", &serde_json::json!({"taskId":"t1"})).is_none());
-        match flag { Some(v) => std::env::set_var("LABEO_RUST_READS", v), None => std::env::remove_var("LABEO_RUST_READS") }
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);

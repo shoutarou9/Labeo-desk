@@ -1,5 +1,5 @@
 // Taskbar overlay and tray bitmaps (M7), drawn in code: no image assets (the app icon is a release gate, M1-5).
-// Returns raw BGRA pixels for Electron's nativeImage.createFromBitmap.
+// Returns raw BGRA pixels.
 
 // 3×5 digits, one row per string ('#' = on).
 const DIGITS: Record<string, readonly string[]> = {

@@ -4,7 +4,7 @@ module.exports = {
   forbidden: [
     {
       name: 'core-is-pure',
-      comment: 'Rule 1: core imports nothing outside core: no Node, Electron, SDKs or other layers.',
+      comment: 'Rule 1: core imports nothing outside core: no Node, SDKs or other layers.',
       severity: 'error',
       from: { path: '^src/core/', pathNot: '\\.test(-util)?\\.ts$' },
       to: { pathNot: '^src/core/', dependencyTypesNot: ['type-only'] },

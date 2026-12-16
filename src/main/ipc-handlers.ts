@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentView } from '../core/types/task-view';
-// IPC handlers (M6). Electron-free: the window, dialogs and the shell come in through `ui`, so the handlers can be
+// IPC handlers (M6). The window, dialogs and the shell come in through `ui`, so the handlers can be
 // tested headless. Every request was already validated by `dispatch`; every task command is checked again against the
 // task's controls in app/task-view.
 import type { Handlers } from '../shared/ipc/contract';

@@ -39,7 +39,7 @@ describe('compareVersions', () => {
 });
 
 describe('parseLatestYml', () => {
-  it('reads what electron-builder writes', () => {
+  it('reads a latest.yml', () => {
     expect(parseLatestYml(REAL_YML)).toEqual({ version: '0.1.1', path: 'Labeo-Setup-0.1.1.exe', sha512: 'AAAA==' });
     expect(parseLatestYml(REAL_YML.replace(/\n/g, '\r\n'))?.version).toBe('0.1.1');
   });

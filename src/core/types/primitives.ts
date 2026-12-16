@@ -2,7 +2,7 @@
  * Shared primitive types for the Labeo core domain.
  *
  * Rules for everything under src/core:
- *  - No imports from Node, Electron, or any agent SDK. Core is pure TypeScript.
+ *  - No imports from Node or any agent SDK. Core is pure TypeScript.
  *  - Every identifier is a branded string so a TaskId can never be passed where a RunId is expected.
  *  - Every state is a discriminated union, so data that only exists in one state lives only in that state.
  */

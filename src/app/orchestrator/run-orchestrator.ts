@@ -102,8 +102,8 @@ export interface OrchestratorDeps {
     readonly classifyTimeoutMs?: number;
   };
   /**
-   * Tauri, when Rust owns saves: the writes before the agent process starts. Absent: this process saves them
-   * (Electron, and Tauri with `LABEO_RUST_READS=0`). A false result is a failed run; this process does not write it instead.
+   * Tauri: the writes before the agent process starts. Absent: this process saves them (tests and scripts).
+   * A false result is a failed run; this process does not write it instead.
    */
   readonly rustRunStart?: RustRunStart;
   readonly onSaveError?: (message: string, error: unknown) => void;
