@@ -34,10 +34,19 @@ enum Line {
     Host { kind: &'static str, script: String },
     Tray { running: u32, status: String, open: String, quit: String },
     Message { id: u64, level: &'static str, title: String, message: String, detail: String, buttons: Vec<String> },
+    Secret(SecretCall),
     Unknown,
 }
 
+enum SecretCall {
+    Put { id: u64, secret_ref: String, label: String, value: String, created: String },
+    Reveal { id: u64, secret_ref: String },
+    Remove { id: u64, secret_ref: String },
+    Bad { id: u64 },
+}
+
 static QUITTING: AtomicBool = AtomicBool::new(false);
+static DATA_ROOT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 static RUNNING: AtomicU32 = AtomicU32::new(0);
 static NEED: AtomicU32 = AtomicU32::new(0);
 
@@ -60,9 +69,27 @@ fn known_host(kind: &str) -> Option<&'static str> {
     })
 }
 
+fn parse_secret(id: u64, v: &Value) -> Option<Line> {
+    let kind = v.get("secret")?.as_str()?;
+    let secret_ref = v.get("ref").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let call = match kind {
+        "put" => match (v.get("label").and_then(|x| x.as_str()), v.get("value").and_then(|x| x.as_str()), v.get("createdAt").and_then(|x| x.as_str())) {
+            (Some(label), Some(value), Some(created)) if !secret_ref.is_empty() => SecretCall::Put { id, secret_ref, label: label.to_string(), value: value.to_string(), created: created.to_string() },
+            _ => SecretCall::Bad { id },
+        },
+        "reveal" | "remove" if !secret_ref.is_empty() => if kind == "reveal" { SecretCall::Reveal { id, secret_ref } } else { SecretCall::Remove { id, secret_ref } },
+        "reveal" | "remove" => SecretCall::Bad { id },
+        _ => return None,
+    };
+    Some(Line::Secret(call))
+}
+
 fn parse_line(line: &str) -> Line {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return Line::Unknown };
     if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
+        if v.get("secret").is_some() {
+            if let Some(line) = parse_secret(id, &v) { return line; }
+        }
         if let Some(reply) = v.get("reply") {
             return Line::Reply { id, reply: reply.clone() };
         }
@@ -331,6 +358,12 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                     let _ = sidecar.write_line(&json!({ "id": id, "paths": paths }));
                 });
             }
+            Line::Secret(call) => {
+                let sidecar = Arc::clone(&sidecar);
+                std::thread::spawn(move || {
+                    let _ = sidecar.write_line(&secret_reply(&call));
+                });
+            }
             Line::Unknown => eprintln!("sidecar: unknown line"),
         }
     }
@@ -446,6 +479,164 @@ fn backup_db(db: &std::path::Path) -> Result<(), String> {
     run
 }
 
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let s = s.as_bytes();
+    if s.is_empty() || s.len() % 4 != 0 { return None; }
+    let mut out = Vec::new();
+    for chunk in s.chunks(4) {
+        let (a, b, c, d) = (chunk[0], chunk[1], chunk[2], chunk[3]);
+        if c == b'=' && d != b'=' { return None; }
+        let (av, bv) = (val(a)?, val(b)?);
+        let cv = if c == b'=' { 0 } else { val(c)? };
+        let dv = if d == b'=' { 0 } else { val(d)? };
+        out.push((av << 2) | (bv >> 4));
+        if c != b'=' { out.push((bv << 4) | (cv >> 2)); }
+        if d != b'=' { out.push((cv << 6) | dv); }
+    }
+    Some(out)
+}
+
+fn decode_data_key(stored: &str) -> Option<[u8; 32]> {
+    let bytes = b64_decode(stored)?;
+    if bytes.len() != 32 { return None; }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&bytes);
+    Some(key)
+}
+
+fn fill_random(buf: &mut [u8]) -> bool {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(alg: *mut core::ffi::c_void, buf: *mut u8, len: u32, flags: u32) -> i32;
+    }
+    unsafe { BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32, 2) == 0 }
+}
+
+fn seal_with_nonce(key: &[u8; 32], nonce: &[u8; 12], plain: &str) -> Result<Vec<u8>, ()> {
+    use aes_gcm::aead::Aead;
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::{Aes256Gcm, KeyInit};
+    let cipher = Aes256Gcm::new(GenericArray::from_slice(key));
+    let mut out = cipher.encrypt(GenericArray::from_slice(nonce), plain.as_bytes()).map_err(|_| ())?;
+    if out.len() < 16 { return Err(()); }
+    let tag = out.split_off(out.len() - 16);
+    let mut blob = Vec::with_capacity(28 + out.len());
+    blob.extend_from_slice(nonce);
+    blob.extend_from_slice(&tag);
+    blob.extend_from_slice(&out);
+    Ok(blob)
+}
+
+fn seal(key: &[u8; 32], plain: &str) -> Result<Vec<u8>, ()> {
+    let mut nonce = [0u8; 12];
+    if !fill_random(&mut nonce) { return Err(()); }
+    seal_with_nonce(key, &nonce, plain)
+}
+
+fn open_blob(key: &[u8; 32], blob: &[u8]) -> Option<String> {
+    use aes_gcm::aead::Aead;
+    use aes_gcm::aead::generic_array::GenericArray;
+    use aes_gcm::{Aes256Gcm, KeyInit};
+    if blob.len() < 28 { return None; }
+    let cipher = Aes256Gcm::new(GenericArray::from_slice(key));
+    let mut combined = Vec::with_capacity(blob.len() - 12);
+    combined.extend_from_slice(&blob[28..]);
+    combined.extend_from_slice(&blob[12..28]);
+    let plain = cipher.decrypt(GenericArray::from_slice(&blob[..12]), combined.as_slice()).ok()?;
+    String::from_utf8(plain).ok()
+}
+
+fn data_key() -> Option<[u8; 32]> {
+    let entry = keyring::Entry::new("Labeo-Tauri", "data-key").ok()?;
+    // Missing or the wrong length stays as it is: never create or replace the key.
+    decode_data_key(&entry.get_password().ok()?)
+}
+
+fn open_secret_db(root: &std::path::Path, read_only: bool) -> Result<rusqlite::Connection, ()> {
+    let flags = if read_only { rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY } else { rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE };
+    let conn = rusqlite::Connection::open_with_flags(root.join("data").join("labeo.db"), flags).map_err(|_| ())?;
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|_| ())?;
+    Ok(conn)
+}
+
+fn ss_put(conn: &rusqlite::Connection, secret_ref: &str, label: &str, plain: &str, created: &str, key: &[u8; 32]) -> Result<(), ()> {
+    let blob = seal(key, plain)?;
+    conn.execute("INSERT INTO secrets (ref, label, blob, created_at) VALUES (?1, ?2, ?3, ?4)", (secret_ref, label, blob, created)).map_err(|_| ()).map(|_| ())
+}
+
+fn ss_reveal(conn: &rusqlite::Connection, secret_ref: &str, key: &[u8; 32]) -> Option<String> {
+    let blob: Vec<u8> = conn.query_row("SELECT blob FROM secrets WHERE ref = ?1", [secret_ref], |row| row.get(0)).ok()?;
+    open_blob(key, &blob)
+}
+
+fn ss_remove(conn: &rusqlite::Connection, secret_ref: &str) -> Result<(), ()> {
+    conn.execute("DELETE FROM secrets WHERE ref = ?1", [secret_ref]).map_err(|_| ()).map(|_| ())
+}
+
+fn put_secret(secret_ref: &str, label: &str, value: &str, created: &str) -> bool {
+    if secret_ref.starts_with("ss:") {
+        let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { eprintln!("secret: put failed"); return false };
+        let Some(key) = data_key() else { eprintln!("secret: put failed"); return false };
+        let Ok(conn) = open_secret_db(&root, false) else { eprintln!("secret: put failed"); return false };
+        ss_put(&conn, secret_ref, label, value, created, &key).is_ok() || { eprintln!("secret: put failed"); false }
+    } else if secret_ref.starts_with("cm:") {
+        let Ok(entry) = keyring::Entry::new("Labeo", secret_ref) else { eprintln!("secret: put failed"); return false };
+        entry.set_password(value).is_ok() || { eprintln!("secret: put failed"); false }
+    } else {
+        eprintln!("secret: put failed");
+        false
+    }
+}
+
+fn reveal_secret(secret_ref: &str) -> Option<String> {
+    if secret_ref.starts_with("ss:") {
+        let root = DATA_ROOT.lock().ok().and_then(|g| g.clone())?;
+        let key = data_key()?;
+        let conn = open_secret_db(&root, true).ok()?;
+        ss_reveal(&conn, secret_ref, &key)
+    } else if secret_ref.starts_with("cm:") {
+        let entry = keyring::Entry::new("Labeo", secret_ref).ok()?;
+        entry.get_password().ok()
+    } else {
+        None
+    }
+}
+
+fn remove_secret(secret_ref: &str) -> bool {
+    if secret_ref.starts_with("ss:") {
+        let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { eprintln!("secret: remove failed"); return false };
+        let Ok(conn) = open_secret_db(&root, false) else { eprintln!("secret: remove failed"); return false };
+        ss_remove(&conn, secret_ref).is_ok() || { eprintln!("secret: remove failed"); false }
+    } else if secret_ref.starts_with("cm:") {
+        let Ok(entry) = keyring::Entry::new("Labeo", secret_ref) else { eprintln!("secret: remove failed"); return false };
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => true,
+            Err(_) => { eprintln!("secret: remove failed"); false }
+        }
+    } else {
+        true
+    }
+}
+
+fn secret_reply(call: &SecretCall) -> Value {
+    match call {
+        SecretCall::Bad { id } => json!({ "id": id, "ok": false, "value": null }),
+        SecretCall::Put { id, secret_ref, label, value, created } => json!({ "id": id, "ok": put_secret(secret_ref, label, value, created), "value": null }),
+        SecretCall::Reveal { id, secret_ref } => json!({ "id": id, "ok": true, "value": reveal_secret(secret_ref) }),
+        SecretCall::Remove { id, secret_ref } => json!({ "id": id, "ok": remove_secret(secret_ref), "value": null }),
+    }
+}
+
 fn backup_if_db(root: &std::path::Path) -> Result<(), String> {
     let db = root.join("data").join("labeo.db");
     if !db.is_file() { return Ok(()); }
@@ -459,6 +650,7 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
             eprintln!("backup: {}", e.replace('\n', " "));
         }
     }
+    *DATA_ROOT.lock().expect("data root") = root.clone();
     // Dev shortcut: the repo root is this crate's parent, fixed when the binary is built.
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let script = repo.join("out").join("sidecar").join("index.js");
@@ -585,6 +777,8 @@ mod tests {
         assert!(matches!(parse_line(r#"{"id":4,"dialog":"message","level":"info","message":"Up to date","buttons":["OK"]}"#), Line::Message { id: 4, .. }));
         assert!(matches!(parse_line(r#"{"id":5,"dialog":"message","level":"nope","message":"x","buttons":["OK"]}"#), Line::Unknown));
         assert!(matches!(parse_line("not json"), Line::Unknown));
+        assert!(matches!(parse_line(r#"{"id":9,"secret":"reveal","ref":"ss:x"}"#), Line::Secret(_)));
+        assert!(matches!(parse_line(r#"{"id":9,"secret":"nope"}"#), Line::Unknown));
         assert_eq!(choice_index(&rfd::MessageDialogResult::Ok, &["OK".into()]), 0);
         assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Update and Restart".into()), &["Update and Restart".into(), "Later".into()]), 0);
         assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Later".into()), &["Update and Restart".into(), "Later".into()]), 1);
@@ -640,6 +834,37 @@ mod tests {
         std::fs::write(&db, b"not a database").unwrap();
         assert!(backup_if_db(&root).is_err());
         assert!(!backups.join("labeo.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secret_blob_matches_node_and_a_bad_blob_stays() {
+        assert_eq!(super::decode_data_key("YQ=="), None);
+        let key = super::decode_data_key("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+        let blob = super::seal_with_nonce(&key, &[9u8; 12], "hello").unwrap();
+        let hex: String = blob.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "090909090909090909090909fc25ff3169b9a70c07f91710331a0ef54fe0e8f8d1");
+        assert_eq!(super::open_blob(&key, &blob).as_deref(), Some("hello"));
+        let mut bad = blob.clone();
+        bad[30] ^= 1;
+        assert_eq!(super::open_blob(&key, &bad), None);
+
+        let dir = std::env::temp_dir().join(format!("labeo-secret-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("CREATE TABLE secrets (ref TEXT PRIMARY KEY, label TEXT NOT NULL, blob BLOB NOT NULL, created_at TEXT NOT NULL); CREATE TABLE other (id INTEGER); INSERT INTO other VALUES (1);").unwrap();
+        super::ss_put(&conn, "ss:1", "pasted", "hello", "2020-01-01T00:00:00.000Z", &key).unwrap();
+        super::ss_put(&conn, "ss:2", "other", "stay", "2020-01-01T00:00:00.000Z", &key).unwrap();
+        assert_eq!(super::ss_reveal(&conn, "ss:1", &key).as_deref(), Some("hello"));
+        let stored: Vec<u8> = conn.query_row("SELECT blob FROM secrets WHERE ref = 'ss:1'", [], |r| r.get(0)).unwrap();
+        assert!(stored.windows(5).all(|w| w != b"hello"));
+        conn.execute("UPDATE secrets SET blob = X'00' WHERE ref = 'ss:1'", []).unwrap();
+        assert_eq!(super::ss_reveal(&conn, "ss:1", &key), None);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM secrets", [], |r| r.get(0)).unwrap(), 2);
+        super::ss_remove(&conn, "ss:1").unwrap();
+        assert_eq!(conn.query_row::<String, _, _>("SELECT ref FROM secrets", [], |r| r.get(0)).unwrap(), "ss:2");
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT id FROM other", [], |r| r.get(0)).unwrap(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -22,6 +22,7 @@ import { ATTACH_EXTENSIONS } from '../shared/attachments';
 import type { MenuDesc, MenuItemDesc } from '../shared/chrome';
 import { t } from '../shared/copy/catalogue';
 import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, UPDATE_STATUS_CHANNEL, type MenuCommand, type MenuContext } from '../shared/ipc/contract';
+import { createRustSecretStore, type SecretReply } from './rust-secret-store';
 import { createUpdater, type UpdateDialog } from './updater';
 
 const ACTIVE = new Set(['queued', 'running', 'needs-decision']);
@@ -205,9 +206,19 @@ async function main(): Promise<void> {
     ...(process.env.LABEO_DATA_ROOT ? {} : { LABEO_DATA_ROOT: path.join(local as string, 'Labeo-Tauri') }),
   });
   const encryptor = createKeyringEncryptor();
+  let seq = 0;
+  const waiters = new Map<number, (paths: readonly string[]) => void>();
+  const choices = new Map<number, (choice: number) => void>();
+  const secretWaits = new Map<number, (reply: SecretReply) => void>();
+  const askSecret = (body: Record<string, unknown>) => new Promise<SecretReply>((resolve) => {
+    const id = ++seq;
+    secretWaits.set(id, resolve);
+    write({ id, ...body });
+  });
   let publishTray = () => {};
   const services = composeHeadless({
     dataRoot: paths.root,
+    secretStore: createRustSecretStore(askSecret),
     supervisorExe: path.join(repo, 'build', 'bin', 'labeo-supervisor.exe'),
     scriptRunner: { exe: process.execPath, args: [], env: {} },
     encryptor,
@@ -250,9 +261,6 @@ async function main(): Promise<void> {
     else if (act.kind === 'learn-more') void openExternal('https://design-layer.com');
     else write({ host: 'about' });
   };
-  let seq = 0;
-  const waiters = new Map<number, (paths: readonly string[]) => void>();
-  const choices = new Map<number, (choice: number) => void>();
   const askChoice = (dialog: UpdateDialog) => new Promise<number>((resolve) => {
     const id = ++seq;
     choices.set(id, resolve);
@@ -362,6 +370,12 @@ async function main(): Promise<void> {
       const done = waiters.get(o.id);
       waiters.delete(o.id);
       done?.(o.paths.filter((p): p is string => typeof p === 'string'));
+      return;
+    }
+    if (typeof o.id === 'number' && typeof o.ok === 'boolean' && 'value' in o) {
+      const done = secretWaits.get(o.id);
+      secretWaits.delete(o.id);
+      done?.({ ok: o.ok, value: typeof o.value === 'string' ? o.value : null });
     }
   });
   rl.on('close', () => {
@@ -369,6 +383,8 @@ async function main(): Promise<void> {
     waiters.clear();
     for (const done of choices.values()) done(1);
     choices.clear();
+    for (const done of secretWaits.values()) done({ ok: false, value: null });
+    secretWaits.clear();
     try { services.close(); } catch (e) { log.error('close failed', { error: e }); }
     process.exit(0);
   });

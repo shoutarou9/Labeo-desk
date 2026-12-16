@@ -9,6 +9,8 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+aes-gcm = "0.10"
+keyring = "4.2"
 rfd = { version = "0.15", features = ["common-controls-v6"] }
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 serde = "1"

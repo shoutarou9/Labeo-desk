@@ -20,6 +20,7 @@ import { chatSummary } from '../app/routing/routing';
 import { RunOrchestrator, type RunHostFactory, type RunPoint } from '../app/orchestrator/run-orchestrator';
 import { Recovery } from '../app/recovery/recovery-service';
 import type { AgentAdapter } from '../core/types/adapter';
+import type { SecretStore } from '../core/types/ports';
 import type { AgentId, IsoTimestamp, RunId, SecretRef } from '../core/types/primitives';
 import os from 'node:os';
 import type { VendorSignInState } from '../core/types/signin';
@@ -55,6 +56,8 @@ export interface HeadlessOptions {
   readonly supervisorExe: string;
   readonly scriptRunner: ScriptRunner;
   readonly encryptor: Encryptor;
+  /** Tauri passes a store that asks Rust. Absent: this process stores secrets itself. */
+  readonly secretStore?: SecretStore;
   /** The agents of this composition. A function gets what adapters need from infra (protected locations). */
   readonly adapters: readonly AgentAdapter[] | ((ctx: AdapterContext) => readonly AgentAdapter[]);
   /** Build flag: allow auth modes that are `pending-legal-review` (Claude subscription login). Default off. */
@@ -105,7 +108,7 @@ export function composeHeadless(o: HeadlessOptions) {
   const redactor = new Redactor();
   // User-wide skills (not per project). Read again on every run; an empty vault is the same bundle as before.
   const skills = createSkillStore({ root: paths.skills, now: clock.now, redact: (t) => redactor.redact(t) });
-  const secrets = createSecretStore({ db, encryptor: o.encryptor, credentials: credentialManager, now: clock.now });
+  const secrets = o.secretStore ?? createSecretStore({ db, encryptor: o.encryptor, credentials: credentialManager, now: clock.now });
   const turns = new Map<string, string>();
   const checkpoints = createCheckpointStore({ root: paths.checkpoints, now: clock.now });
   const workspaces = createDirectWorkspaceManager({
