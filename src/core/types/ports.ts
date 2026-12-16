@@ -122,7 +122,6 @@ export interface WorkspaceManager {
   /** Files changed between two snapshots (from the checkpoint of `to` in the direct workspace). */
   diff(ws: Workspace, from: GitSha, to: GitSha): Promise<readonly FileChange[]>;
   release(ws: Workspace, opts: { readonly keepBranch: boolean }): Promise<Result<void, WorkspaceError>>;
-  findOrphans(project: Project): Promise<readonly { readonly path: AbsolutePath; readonly branch: BranchName }[]>;
 }
 
 export type WorkspaceError =
@@ -218,7 +217,7 @@ export interface Scheduler {
 }
 
 export interface RecoveryService {
-  /** Startup: mark active runs interrupted, decide resume vs ask, clean orphans. */
+  /** Startup: mark active runs interrupted, then ask the user (or auto-resume in tests). */
   recover(): Promise<{ readonly interrupted: readonly RunId[] }>;
 }
 

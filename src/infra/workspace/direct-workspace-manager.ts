@@ -124,10 +124,6 @@ export function createDirectWorkspaceManager(opts: DirectWorkspaceOptions): Work
       // Never delete the project folder. The workspace record is just marked released by the caller.
       return ok(undefined);
     },
-
-    async findOrphans() {
-      return [];
-    },
   };
 
   return manager;

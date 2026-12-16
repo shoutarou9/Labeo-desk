@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentId, TaskId } from '../core/types/primitives';
+import type { AgentId, RunId, TaskId, WorkspaceId } from '../core/types/primitives';
 import { createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
@@ -328,6 +328,33 @@ async function main(): Promise<void> {
         );
         return;
       }
+      if (o.channel === 'labeo:rust-close-checkpoint') {
+        const req = o.request && typeof o.request === 'object' ? o.request as { workspaceId?: unknown; runId?: unknown } : {};
+        if (typeof req.workspaceId !== 'string' || req.workspaceId.length === 0 || typeof req.runId !== 'string' || req.runId.length === 0) {
+          write({ id, reply: { ok: false, error: { kind: 'invalid-request', message: 'invalid request' } } });
+          return;
+        }
+        const workspaceId = req.workspaceId as WorkspaceId;
+        const runId = req.runId as RunId;
+        void (async () => {
+          try {
+            const ws = services.uow.transaction((tx) => tx.workspaces.get(workspaceId));
+            if (!ws) {
+              write({ id, reply: { ok: true, value: { ok: false, head: null, changed: false } } });
+              return;
+            }
+            const s = await services.workspaces.snapshot(ws, 'labeo: wip after interruption', runId);
+            const value = s.ok
+              ? { ok: true, head: s.value.sha, changed: s.value.changed }
+              : { ok: false, head: null, changed: false };
+            write({ id, reply: { ok: true, value } });
+          } catch (e) {
+            log.error('ipc labeo:rust-close-checkpoint failed', { error: e });
+            write({ id, reply: { ok: false, error: { kind: 'internal', message: 'internal error' } } });
+          }
+        })();
+        return;
+      }
       if (o.channel === 'labeo:rust-project-added') {
         try {
           services.outbox.notify();
@@ -440,16 +467,19 @@ async function main(): Promise<void> {
   });
 
   try { await services.startup; } catch (e) { log.error('chat import failed', { error: e }); }
-  try {
-    const rec = await services.recovery.recover();
-    if (rec.interrupted.length > 0) log.info('recovered', { interrupted: rec.interrupted.length, orphans: rec.orphans.length });
-  } catch (e) { log.error('recovery failed', { error: e }); }
+  if (rustSaves) {
+    write({ scheduler: 'ready' });
+  } else {
+    try {
+      const rec = await services.recovery.recover();
+      if (rec.interrupted.length > 0) log.info('recovered', { interrupted: rec.interrupted.length });
+    } catch (e) { log.error('recovery failed', { error: e }); }
+    services.scheduler.kick();
+  }
 
   void services.orchestrator.warmUp('claude-code' as AgentId).catch(() => {});
   void services.agentPanel.refresh();
   void services.agentPanel.refreshAccounts().catch(() => {});
-  if (rustSaves) write({ scheduler: 'ready' });
-  else services.scheduler.kick();
   updater.scheduleStartupCheck();
 }
 

@@ -1,7 +1,7 @@
 import type { AgentAdapter } from '../../core/types/adapter';
 import type { AnyDecisionRequest } from '../../core/types/decision';
 import type { Clock, IdFactory, RecoveryService, WorkspaceManager } from '../../core/types/ports';
-import type { AbsolutePath, BranchName, DecisionId, RunId, TaskId } from '../../core/types/primitives';
+import type { DecisionId, RunId, TaskId } from '../../core/types/primitives';
 import type { Task } from '../../core/types/task';
 import { reduceRun } from '../../core/lifecycle/run-reducer';
 import { reduceTask } from '../../core/lifecycle/task-reducer';
@@ -20,7 +20,6 @@ export interface RecoveryDeps {
 export interface RecoveryReport {
   readonly interrupted: readonly RunId[];
   readonly snapshots: readonly { readonly runId: RunId; readonly changed: boolean }[];
-  readonly orphans: readonly { readonly path: AbsolutePath; readonly branch: BranchName }[];
 }
 
 /**
@@ -88,18 +87,8 @@ export class Recovery implements RecoveryService {
       });
     }
 
-    // 3. Orphans: Labeo worktrees no active task's workspace points to. Listed for the user, never deleted here.
-    const livePaths = new Set(uow.transaction((tx) => tx.tasks.listActive().flatMap((t) => {
-      const id = 'workspaceId' in t.state ? t.state.workspaceId : null;
-      const ws = id ? tx.workspaces.get(id) : null;
-      return ws ? [ws.path.toLowerCase()] : [];
-    })));
-    const orphans: { path: AbsolutePath; branch: BranchName }[] = [];
-    for (const p of uow.transaction((tx) => tx.projects.list())) {
-      for (const o of await this.d.workspaces.findOrphans(p)) if (!livePaths.has(o.path.toLowerCase())) orphans.push(o);
-    }
     await uow.write((tx) => tx.appendEvent({ type: 'app.recovered', interruptedRunIds: interrupted }));
-    return { interrupted, snapshots, orphans };
+    return { interrupted, snapshots };
   }
 
   private applyTask(tx: Parameters<Parameters<Uow['transaction']>[0]>[0], taskId: TaskId, event: Parameters<typeof reduceTask>[1]): void {

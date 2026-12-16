@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+mod run_life;
 mod schedule;
 mod task_life;
 
@@ -61,6 +62,8 @@ enum SecretCall {
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static SCHED_READY: AtomicBool = AtomicBool::new(false);
+/// Set on the first ready, before recovery. A second ready does not recover or arm again.
+static STARTUP_ONCE: AtomicBool = AtomicBool::new(false);
 static SCHED_RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 const SCHED_LIMIT: usize = 3;
 static DATA_ROOT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
@@ -434,7 +437,15 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                     let _ = sidecar.write_line(&json!({ "id": task_ask_id(&ask), "task": true, "ok": ok }));
                 });
             }
-            Line::SchedReady => { if rust_schedules() { arm_scheduler(Arc::clone(&sidecar)); } }
+            Line::SchedReady => {
+                if rust_schedules() && !STARTUP_ONCE.swap(true, Ordering::SeqCst) {
+                    let sidecar = Arc::clone(&sidecar);
+                    std::thread::spawn(move || {
+                        if recover(&sidecar).is_err() { eprintln!("recovery failed"); }
+                        arm_scheduler(sidecar);
+                    });
+                }
+            }
             Line::SchedCheck => { if rust_schedules() { queue_check(&sidecar); } }
             Line::Unknown => eprintln!("sidecar: unknown line"),
         }
@@ -1383,6 +1394,192 @@ fn arm_scheduler(sidecar: Arc<Sidecar>) {
         });
     }
     queue_check(&sidecar);
+}
+
+struct Checkpoint {
+    ok: bool,
+    head: Option<String>,
+    changed: bool,
+}
+
+fn no_checkpoint() -> Checkpoint { Checkpoint { ok: false, head: None, changed: false } }
+
+/// Close the run's checkpoint on the sidecar. The reply is the snapshot only; the database write happens after.
+fn ask_checkpoint(sidecar: &Sidecar, ws: &Value, run_id: &str) -> Checkpoint {
+    let Some(id) = ws.get("id").and_then(|v| v.as_str()) else { return no_checkpoint() };
+    let Some(rx) = sidecar.begin("labeo:rust-close-checkpoint", &json!({ "workspaceId": id, "runId": run_id })) else {
+        eprintln!("labeo:rust-close-checkpoint failed");
+        return no_checkpoint();
+    };
+    let Ok(reply) = rx.recv() else {
+        eprintln!("labeo:rust-close-checkpoint failed");
+        return no_checkpoint();
+    };
+    if reply.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        eprintln!("labeo:rust-close-checkpoint failed");
+        return no_checkpoint();
+    }
+    let Some(value) = reply.get("value") else { return no_checkpoint() };
+    if value.get("ok").and_then(|v| v.as_bool()) != Some(true) { return no_checkpoint() }
+    let Some(head) = value.get("head").and_then(|v| v.as_str()) else { return no_checkpoint() };
+    let changed = value.get("changed").and_then(|v| v.as_bool()).unwrap_or(false);
+    Checkpoint { ok: true, head: Some(head.to_string()), changed }
+}
+
+fn load_open_runs() -> Result<Vec<Value>, ()> {
+    let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { return Err(()) };
+    let conn = open_secret_db(&root, true)?;
+    let mut stmt = conn.prepare("SELECT doc FROM runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted')").map_err(|_| ())?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|_| ())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|_| ())?.into_iter().map(|raw| serde_json::from_str(&raw).map_err(|_| ())).collect()
+}
+
+fn read_doc(sql: &str, id: &str) -> Result<Option<Value>, ()> {
+    let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { return Err(()) };
+    let conn = open_secret_db(&root, true)?;
+    match conn.query_row(sql, [id], |row| row.get::<_, String>(0)) {
+        Ok(raw) => Ok(Some(serde_json::from_str(&raw).map_err(|_| ())?)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn read_row(tx: &rusqlite::Transaction, table: &str, id: &str) -> Result<Option<(i64, Value)>, ()> {
+    let sql = match table {
+        "runs" => "SELECT revision, doc FROM runs WHERE id = ?1",
+        "workspaces" => "SELECT revision, doc FROM workspaces WHERE id = ?1",
+        _ => return Err(()),
+    };
+    match tx.query_row(sql, [id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))) {
+        Ok((rev, raw)) => Ok(Some((rev, serde_json::from_str(&raw).map_err(|_| ())?))),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn write_run(tx: &rusqlite::Transaction, id: &str, rev: i64, doc: &Value) -> Result<(), ()> {
+    let text = serde_json::to_string(doc).map_err(|_| ())?;
+    let task_id = field_str(doc, "taskId")?;
+    let status = nested_str(doc, "state", "status")?;
+    let n = tx.execute(
+        "UPDATE runs SET revision = revision + 1, doc = ?1, task_id = ?2, status = ?3 WHERE id = ?4 AND revision = ?5",
+        (text, task_id, status, id, rev),
+    ).map_err(|_| ())?;
+    if n == 1 { Ok(()) } else { Err(()) }
+}
+
+fn write_workspace(tx: &rusqlite::Transaction, id: &str, rev: i64, doc: &Value) -> Result<(), ()> {
+    let text = serde_json::to_string(doc).map_err(|_| ())?;
+    let n = tx.execute("UPDATE workspaces SET revision = revision + 1, doc = ?1 WHERE id = ?2 AND revision = ?3", (text, id, rev)).map_err(|_| ())?;
+    if n == 1 { Ok(()) } else { Err(()) }
+}
+
+fn insert_decision(tx: &rusqlite::Transaction, doc: &Value) -> Result<(), ()> {
+    let text = serde_json::to_string(doc).map_err(|_| ())?;
+    let id = field_str(doc, "id")?;
+    let state = nested_str(doc, "status", "state")?;
+    saved_bool(tx.execute("INSERT INTO decisions (id, revision, doc, state) VALUES (?1, 1, ?2, ?3)", (id, text, state)))
+}
+
+fn void_live_decisions(tx: &rusqlite::Transaction, run_id: &str, at: &str) -> Result<(), ()> {
+    let mut stmt = tx.prepare("SELECT id, revision, doc FROM decisions WHERE state = 'open'").map_err(|_| ())?;
+    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))).map_err(|_| ())?;
+    let rows = rows.collect::<Result<Vec<_>, _>>().map_err(|_| ())?;
+    drop(stmt);
+    for (id, rev, raw) in rows {
+        let mut doc: Value = serde_json::from_str(&raw).map_err(|_| ())?;
+        let kind = doc.get("origin").and_then(|o| o.get("kind")).and_then(|v| v.as_str());
+        let origin_run = doc.get("origin").and_then(|o| o.get("runId")).and_then(|v| v.as_str());
+        if !matches!(kind, Some("agent-live" | "labeo-mcp")) || origin_run != Some(run_id) { continue; }
+        let task_id = field_str(&doc, "taskId")?.to_string();
+        doc.as_object_mut().ok_or(())?.insert("status".into(), json!({"state": "void", "reason": "superseded", "at": at}));
+        let text = serde_json::to_string(&doc).map_err(|_| ())?;
+        let n = tx.execute("UPDATE decisions SET revision = revision + 1, doc = ?1, state = 'void' WHERE id = ?2 AND revision = ?3", (text, &id, rev)).map_err(|_| ())?;
+        if n != 1 { return Err(()) }
+        append_outbox(tx, "decision.closed", &json!({"type": "decision.closed", "decisionId": id, "taskId": task_id}))?;
+    }
+    Ok(())
+}
+
+fn session_kept(state: &Value) -> bool { state.get("sessionRef").is_some_and(|v| v.is_string()) }
+
+/// shortcut: Claude Code and Cursor only, add an agent here when one is registered.
+fn agent_registered(id: &str) -> bool { id == "claude-code" || id == "cursor-cli" }
+
+/// Checkpoint first, then one transaction, so a crash before the save is redone next start.
+fn commit_run(run_id: &str, cp: Option<&Checkpoint>, partial: bool) -> Result<bool, ()> {
+    with_immediate(|tx| {
+        let Some((rev, mut doc)) = read_row(tx, "runs", run_id)? else { return Ok(false) };
+        let status = nested_str(&doc, "state", "status")?.to_string();
+        if matches!(status.as_str(), "succeeded" | "failed" | "cancelled" | "interrupted") { return Ok(false) }
+        let at = js_now();
+        let state = doc.get("state").cloned().ok_or(())?;
+        let kept = session_kept(&state);
+        let next = run_life::crash_detected(&state, &at)?;
+        doc.as_object_mut().ok_or(())?.insert("state".into(), next.clone());
+        write_run(tx, run_id, rev, &doc)?;
+        let task_id = field_str(&doc, "taskId")?.to_string();
+        append_outbox(tx, "run.transitioned", &json!({"type": "run.transitioned", "runId": run_id, "taskId": task_id, "from": status, "to": next}))?;
+        if let Some(cp) = cp {
+            if cp.ok {
+                let head = cp.head.clone().ok_or(())?;
+                let ws_id = doc.get("workspaceId").and_then(|v| v.as_str()).ok_or(())?.to_string();
+                let Some((wrev, mut ws)) = read_row(tx, "workspaces", &ws_id)? else { return Err(()) };
+                ws.as_object_mut().ok_or(())?.insert("state".into(), json!({"status": "ready", "since": at, "headSha": head}));
+                write_workspace(tx, &ws_id, wrev, &ws)?;
+            }
+        }
+        let Some((trev, mut task)) = read_task(tx, &task_id)? else { return Ok(true) };
+        let task_status = nested_str(&task, "state", "status")?.to_string();
+        if task_status != "running" && task_status != "needs-decision" { return Ok(true) }
+        void_live_decisions(tx, run_id, &at)?;
+        let tstate = task.get("state").cloned().ok_or(())?;
+        let crashed = task_life::reduce_task(&tstate, &json!({"type": "crash-detected", "runId": run_id}), &at)?;
+        write_transition(tx, &task_id, &mut task, trev, &crashed, &task_status)?;
+        let decision_id = uuid_v4()?;
+        let can_resume = agent_registered(task.get("agentId").and_then(|v| v.as_str()).unwrap_or(""))
+            && kept
+            && cp.is_some()
+            && doc.get("startedWith").and_then(|s| s.get("capabilities")).and_then(|c| c.get("resumeSession")).and_then(|v| v.as_str()) == Some("yes");
+        insert_decision(tx, &json!({
+            "id": decision_id, "taskId": task_id, "origin": {"kind": "system"},
+            "prompt": {"kind": "recovery", "interruptedRunId": run_id, "canResumeSession": can_resume, "hasPartialChanges": partial},
+            "explanation": null, "status": {"state": "open"}, "createdAt": at,
+        }))?;
+        append_outbox(tx, "decision.opened", &json!({"type": "decision.opened", "decisionId": decision_id, "taskId": task_id}))?;
+        let decided = task_life::reduce_task(&crashed, &json!({"type": "recovery-decided", "outcome": {"kind": "ask-user", "decisionId": decision_id}}), &at)?;
+        write_transition(tx, &task_id, &mut task, trev + 1, &decided, "interrupted")?;
+        Ok(true)
+    })
+}
+
+fn recover_with(ask: &mut dyn FnMut(&Value, &str) -> Checkpoint) -> Result<(), ()> {
+    let mut interrupted = Vec::new();
+    let mut last_changed: Option<bool> = None;
+    for run in load_open_runs()? {
+        let status = nested_str(&run, "state", "status")?;
+        if matches!(status, "succeeded" | "failed" | "cancelled" | "interrupted") { continue; }
+        let run_id = field_str(&run, "id")?.to_string();
+        let cp = match run.get("workspaceId").and_then(|v| v.as_str()) {
+            Some(id) => match read_doc("SELECT doc FROM workspaces WHERE id = ?1", id)? {
+                Some(doc) => {
+                    let cp = ask(&doc, &run_id);
+                    last_changed = Some(cp.ok && cp.changed);
+                    Some(cp)
+                }
+                None => None,
+            },
+            None => None,
+        };
+        if commit_run(&run_id, cp.as_ref(), last_changed.unwrap_or(false))? { interrupted.push(run_id); }
+    }
+    with_immediate(|tx| append_outbox(tx, "app.recovered", &json!({"type": "app.recovered", "interruptedRunIds": interrupted})))
+}
+
+fn recover(sidecar: &Sidecar) -> Result<(), ()> {
+    recover_with(&mut |ws, run_id| ask_checkpoint(sidecar, ws, run_id))?;
+    notify_outbox(sidecar, &json!({}));
+    Ok(())
 }
 
 fn queue_check(sidecar: &Arc<Sidecar>) {
@@ -2512,5 +2709,79 @@ mod tests {
         let picked = super::schedule::pick_queued(&docs, &running, now, 3);
         assert_eq!(picked, vec!["a", "b"]);
         assert!(!picked.iter().any(|id| id == "due" || id == "future" || id == "d"));
+    }
+
+    #[test]
+    fn recovers_a_running_run_into_a_decision() {
+        let dir = std::env::temp_dir().join(format!("labeo-recover-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("
+            CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE workspaces (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE decisions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL);
+            INSERT INTO projects (id, revision, repo_root_key, doc) VALUES ('p', 1, 'p', '{}');
+        ").unwrap();
+        let task = serde_json::json!({"id":"t1","projectId":"p","agentId":"claude-code","revision":1,"state":{"status":"running","since":"2020-01-01T00:00:00.000Z","runId":"r1","workspaceId":"w1"}});
+        let run = serde_json::json!({"id":"r1","taskId":"t1","workspaceId":"w1","startedWith":{"capabilities":{"resumeSession":"yes"}},"state":{"status":"running","since":"2020-01-01T00:00:00.000Z","pid":4,"sessionRef":"sess-1","lastEventAt":"2020-01-01T00:00:00.000Z"}});
+        let ws = serde_json::json!({"id":"w1","taskId":"t1","baseSha":"base","state":{"status":"in-use","since":"2020-01-01T00:00:00.000Z","headSha":"old"}});
+        let live = serde_json::json!({"id":"d-live","taskId":"t1","origin":{"kind":"agent-live","runId":"r1","token":"tok"},"prompt":{"kind":"permission","tool":"Bash","detail":"x","agentRationale":null},"explanation":null,"status":{"state":"open"},"createdAt":"2020-01-01T00:00:00.000Z"});
+        let keep = serde_json::json!({"id":"d-keep","taskId":"t1","origin":{"kind":"agent-turn-ended","runId":"r9"},"prompt":{"kind":"question","text":"q","suggestedAnswers":[]},"explanation":null,"status":{"state":"open"},"createdAt":"2020-01-01T00:00:00.000Z"});
+        conn.execute("INSERT INTO tasks (id, revision, project_id, status, doc) VALUES ('t1', 1, 'p', 'running', ?1)", [task.to_string()]).unwrap();
+        conn.execute("INSERT INTO runs (id, revision, task_id, status, doc) VALUES ('r1', 1, 't1', 'running', ?1)", [run.to_string()]).unwrap();
+        conn.execute("INSERT INTO workspaces (id, revision, doc) VALUES ('w1', 1, ?1)", [ws.to_string()]).unwrap();
+        conn.execute("INSERT INTO decisions (id, revision, state, doc) VALUES ('d-live', 1, 'open', ?1)", [live.to_string()]).unwrap();
+        conn.execute("INSERT INTO decisions (id, revision, state, doc) VALUES ('d-keep', 1, 'open', ?1)", [keep.to_string()]).unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        let mut asked = false;
+        super::recover_with(&mut |doc, run_id| {
+            asked = true;
+            assert_eq!(doc["id"], "w1");
+            assert_eq!(run_id, "r1");
+            super::Checkpoint { ok: true, head: Some("ckpt:t1".into()), changed: true }
+        }).unwrap();
+        assert!(asked);
+        let (run_status, raw): (String, String) = conn.query_row("SELECT status, doc FROM runs WHERE id = 'r1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let run: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(run_status, "interrupted");
+        assert_eq!(run["state"]["status"], "interrupted");
+        assert_eq!(run["state"]["lastActiveStatus"], "running");
+        assert_eq!(run["state"]["sessionRef"], "sess-1");
+        assert!(run["state"].get("pid").is_none());
+        let (task_status, raw): (String, String) = conn.query_row("SELECT status, doc FROM tasks WHERE id = 't1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let task: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(task_status, "needs-decision");
+        assert_eq!(task["state"]["status"], "needs-decision");
+        assert_eq!(task["state"]["decisionKind"], "recovery");
+        assert_eq!(task["revision"], 3);
+        let decision_id = task["state"]["decisionId"].as_str().unwrap();
+        let (state, raw): (String, String) = conn.query_row("SELECT state, doc FROM decisions WHERE id = ?1", [decision_id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let decision: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state, "open");
+        assert_eq!(decision["origin"]["kind"], "system");
+        assert_eq!(decision["prompt"]["kind"], "recovery");
+        assert_eq!(decision["prompt"]["interruptedRunId"], "r1");
+        assert_eq!(decision["prompt"]["canResumeSession"], true);
+        assert_eq!(decision["prompt"]["hasPartialChanges"], true);
+        let (voided, raw): (String, String) = conn.query_row("SELECT state, doc FROM decisions WHERE id = 'd-live'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let voided_doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(voided, "void");
+        assert_eq!(voided_doc["status"]["reason"], "superseded");
+        assert_eq!(conn.query_row::<String, _, _>("SELECT state FROM decisions WHERE id = 'd-keep'", [], |r| r.get(0)).unwrap(), "open");
+        let ws: String = conn.query_row("SELECT doc FROM workspaces WHERE id = 'w1'", [], |r| r.get(0)).unwrap();
+        let ws: serde_json::Value = serde_json::from_str(&ws).unwrap();
+        assert_eq!(ws["state"]["status"], "ready");
+        assert_eq!(ws["state"]["headSha"], "ckpt:t1");
+        let (kind, event): (String, String) = conn.query_row("SELECT type, event FROM outbox WHERE type = 'app.recovered'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(kind, "app.recovered");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&event).unwrap(), serde_json::json!({"type":"app.recovered","interruptedRunIds":["r1"]}));
+        drop(conn);
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

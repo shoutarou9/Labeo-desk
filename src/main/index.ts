@@ -113,7 +113,7 @@ async function main(): Promise<void> {
   // Startup recovery (docs/03): runs left active by a crash are interrupted, partial work snapshotted.
   try {
     const rec = await services.recovery.recover();
-    if (rec.interrupted.length > 0) log.info('recovered', { interrupted: rec.interrupted.length, orphans: rec.orphans.length });
+    if (rec.interrupted.length > 0) log.info('recovered', { interrupted: rec.interrupted.length });
   } catch (e) { log.error('recovery failed', { error: e }); }
 
   const devServer = !app.isPackaged && Boolean(process.env.ELECTRON_RENDERER_URL);
