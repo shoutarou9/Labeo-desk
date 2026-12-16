@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentId } from '../core/types/primitives';
+import type { AgentId, ProjectId } from '../core/types/primitives';
 import { createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
@@ -314,6 +314,24 @@ async function main(): Promise<void> {
     const o = msg as Record<string, unknown>;
     if (typeof o.id === 'number' && typeof o.channel === 'string' && 'request' in o) {
       const id = o.id;
+      if (o.channel === 'labeo:rust-project-added') {
+        try {
+          const req = o.request;
+          const rec = req && typeof req === 'object' && !Array.isArray(req) ? req as Record<string, unknown> : null;
+          const projectId = rec && Object.keys(rec).length === 1 && typeof rec.projectId === 'string' ? rec.projectId : '';
+          if (projectId.length < 1 || projectId.length > 100 || projectId.includes('\0')) throw new Error('shape');
+          services.uow.transaction((tx) => {
+            const found = tx.projects.get(projectId as ProjectId);
+            if (!found) throw new Error('missing');
+            tx.appendEvent({ type: 'project.added', projectId: found.id });
+          });
+          write({ id, reply: { ok: true, value: null } });
+        } catch (e) {
+          log.error(`ipc ${o.channel} failed`, { error: e });
+          write({ id, reply: { ok: false, error: { kind: 'internal', message: 'internal error' } } });
+        }
+        return;
+      }
       if (o.channel === 'labeo:menu-describe' || o.channel === 'labeo:menu-context' || o.channel === 'labeo:menu-invoke' || o.channel === RENDERER_ERROR_CHANNEL) {
         try {
           if (o.channel === 'labeo:menu-describe') write({ id, reply: { ok: true, value: describeMenus(menuCtx, freshRecent(), devMenus) } });
