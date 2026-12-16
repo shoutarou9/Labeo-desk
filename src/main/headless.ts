@@ -168,7 +168,9 @@ export function composeHeadless(o: HeadlessOptions) {
       return chat ? { id: chat.id, title: chat.title } : null;
     },
     // Same observation point as an agent's live approval: the run is awaiting input.
-    onDecisionOpened: (_d, runId) => o.hooks?.reached?.('awaiting-input', runId), ...(o.decisionWaitMs !== undefined ? { decisionWaitMs: () => o.decisionWaitMs as number } : {}) });
+    onDecisionOpened: (_d, runId) => o.hooks?.reached?.('awaiting-input', runId), ...(o.decisionWaitMs !== undefined ? { decisionWaitMs: () => o.decisionWaitMs as number } : {}),
+    ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
+  });
   const gateway = o.labeoMcp === false ? null : createLabeoMcpGateway({
     handler: labeoMcpService, supervisorExe: o.supervisorExe, redactor, log: transcriptLine, ...(o.pipeLockdown === false ? { lockdown: false } : {}),
   });
@@ -241,6 +243,7 @@ export function composeHeadless(o: HeadlessOptions) {
     kick: () => scheduleKick(),
     attachments,
     ...(o.rustTasks ? { rustTasks: o.rustTasks } : {}),
+    ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
   });
   // Labeo chat: sends each message to the agent the user picked (Auto = the Implementation agent) and runs it in the chat's
   // agent session through the task view (same run/worker code). Not-yet-probed agents count as usable.

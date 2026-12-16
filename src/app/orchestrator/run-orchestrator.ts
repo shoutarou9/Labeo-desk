@@ -10,7 +10,7 @@ import type {
 } from '../../core/types/primitives';
 import type { AgentAvailability } from '../../core/types/agent';
 import type { ApiKeySource } from '../../core/types/signin';
-import type { Failure, NextRun, Run, RunEvent, RunState, Task, TaskEvent, TaskState } from '../../core/types/task';
+import type { Failure, NextRun, Run, RunEvent, RunResult, RunState, Task, TaskEvent, TaskState } from '../../core/types/task';
 import type { Workspace } from '../../core/types/workspace';
 import type { RunAttachment, SavedAttachment } from '../../core/types/attachment';
 import type { UsageRunInput } from '../../core/types/usage';
@@ -108,12 +108,27 @@ export interface OrchestratorDeps {
   readonly rustRunStart?: RustRunStart;
 }
 
-/** Pre-start saves Rust applies with the run and task rules. */
+/** Saves Rust applies with the run and task rules. False: not saved; this process does not write it instead. */
 export interface RustRunStart {
   saveWorkspace(workspace: Workspace): Promise<boolean>;
   startBlocked(taskId: TaskId, failure: Failure): Promise<boolean>;
   begin(run: Run): Promise<boolean>;
   prepareFailed(taskId: TaskId, runId: RunId, failure: Failure): Promise<boolean>;
+  spawned(runId: RunId): Promise<boolean>;
+  sessionRef(runId: RunId, sessionRef: string): Promise<boolean>;
+  openDecision(decision: AnyDecisionRequest): Promise<boolean>;
+  sessionEnded(runId: RunId): Promise<boolean>;
+  stopWaiting(runId: RunId): Promise<boolean>;
+  setAgent(runId: RunId, agentId: AgentId, model: string | null, failedOverFrom?: Run['failedOverFrom']): Promise<boolean>;
+  finished(runId: RunId, report: AgentRunReport): Promise<boolean>;
+  runFailed(taskId: TaskId, runId: RunId, attempt: number, failure: Failure): Promise<boolean>;
+  cancelTask(taskId: TaskId): Promise<boolean>;
+  collectFailed(runId: RunId, taskId: TaskId, runFailure: Failure, taskFailure: Failure): Promise<boolean>;
+  collected(input: { runId: RunId; taskId: TaskId; workspaceId: Workspace['id']; headSha: string; usage: Usage | null; result: RunResult; changeSet: ChangeSet | null }): Promise<boolean>;
+  answerLive(decisionId: DecisionId, answer: DecisionAnswer): Promise<boolean>;
+  answerTurnEnded(decisionId: DecisionId, answer: DecisionAnswer): Promise<boolean>;
+  answerRecovery(decisionId: DecisionId, answer: DecisionAnswer): Promise<boolean>;
+  mcpPending(decisionId: DecisionId, runId: RunId, taskId: TaskId): Promise<boolean>;
 }
 
 /** One agent prepared to run a session in this run: its adapter, host (with its own secrets), rules and auth. */
@@ -406,6 +421,10 @@ export class RunOrchestrator {
 
   /** The run record follows the session that runs now: its agent (failover) and model (routing step). */
   private async setRunAgent(runId: RunId, agentId: AgentId, model: string | null, failedOverFrom?: Run['failedOverFrom']): Promise<void> {
+    if (this.d.rustRunStart) {
+      await this.wrote(await this.d.rustRunStart.setAgent(runId, agentId, model, failedOverFrom));
+      return;
+    }
     await this.d.uow.write((tx) => {
       const r = tx.runs.get(runId);
       if (r) tx.runs.put({ ...r, agentId, startedWith: { ...r.startedWith, model }, ...(failedOverFrom ? { failedOverFrom } : {}) }, tx.runs.revisionOf(runId));
@@ -541,7 +560,8 @@ export class RunOrchestrator {
       this.live.set(runId, live);
       if (!spawned) {
         spawned = true;
-        await uow.write((tx) => applyRun(tx, runId, { type: 'spawned', pid: -1, sessionRef: null }, clock.now()));
+        if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.spawned(runId));
+        else await uow.write((tx) => applyRun(tx, runId, { type: 'spawned', pid: -1, sessionRef: null }, clock.now()));
         // A follow-up turn shows the user's message in the same thread, then the agent's reply below it. Attachments ride on
         // that line (or on a first run's start line, shown under the instruction), so the chat reloads with them.
         if (next.kind === 'follow-up') say('message', next.message, [], 'user', attached.saved);
@@ -554,7 +574,8 @@ export class RunOrchestrator {
           if (e.kind === 'session-started' && e.sessionRef !== null) {
             // Not a transition: the running run learns its session id (needed to resume after a crash).
             const ref = e.sessionRef;
-            await uow.write((tx) => {
+            if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.sessionRef(runId, ref));
+            else await uow.write((tx) => {
               const r = tx.runs.get(runId);
               if (r && (r.state.status === 'running' || r.state.status === 'awaiting-input')) tx.runs.put({ ...r, state: { ...r.state, sessionRef: ref } }, tx.runs.revisionOf(runId));
             });
@@ -562,7 +583,8 @@ export class RunOrchestrator {
             const decisionId = this.d.ids.next<DecisionId>();
             live.tokens.set(decisionId, e.token);
             const req = { id: decisionId, taskId, origin: { kind: 'agent-live', runId, token: e.token }, prompt: e.prompt, explanation: null, status: { state: 'open' }, createdAt: clock.now() } as AnyDecisionRequest;
-            await uow.write((tx) => {
+            if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.openDecision(req));
+            else await uow.write((tx) => {
               tx.decisions.put(req, null);
               tx.appendEvent({ type: 'decision.opened', decisionId, taskId });
               applyRun(tx, runId, { type: 'decision-needed', decisionId }, clock.now());
@@ -590,7 +612,8 @@ export class RunOrchestrator {
         this.live.delete(runId);
       }
       // A decision whose process is gone can't be answered any more (live approval, blocked Labeo MCP call).
-      await uow.write((tx) => {
+      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.sessionEnded(runId));
+      else await uow.write((tx) => {
         for (const d of tx.decisions.listOpen()) {
           if ((d.origin.kind === 'agent-live' || d.origin.kind === 'labeo-mcp') && d.origin.runId === runId) {
             tx.decisions.put({ ...d, status: { state: 'void', reason: 'superseded', at: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(d.id));
@@ -691,15 +714,25 @@ export class RunOrchestrator {
     }
     const finalReport = report;
     say('status', END_LINE[finalReport.outcome.kind] + (finalReport.outcome.kind === 'agent-error' ? ` ${finalReport.outcome.message.slice(0, 200)}` : ''));
-    const afterFinish = await uow.write((tx) => applyRun(tx, runId, { type: 'finished', report: finalReport }, clock.now()));
+    let afterFinish: Run;
+    if (this.d.rustRunStart) {
+      await this.wrote(await this.d.rustRunStart.finished(runId, finalReport));
+      const stored = uow.transaction((tx) => tx.runs.get(runId));
+      if (!stored) throw new Error('rust save failed');
+      afterFinish = stored;
+    } else {
+      afterFinish = await uow.write((tx) => applyRun(tx, runId, { type: 'finished', report: finalReport }, clock.now()));
+    }
     if (afterFinish.state.status === 'collecting') {
       await this.d.hooks?.reached?.('collecting', runId);
       await this.collect(task, runId, ws, startSha, finalReport.finalMessage, finalReport.usage, finalReport.outcome.kind === 'asked-user' ? deferred?.id ?? null : null);
     } else if (afterFinish.state.status === 'failed') {
       const failure = afterFinish.state.failure;
-      await uow.write((tx) => applyTask(tx, taskId, { type: 'run-failed', runId, attempt: run.sequence, failure, retryAt: null }, clock.now()));
+      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.runFailed(taskId, runId, run.sequence, failure));
+      else await uow.write((tx) => applyTask(tx, taskId, { type: 'run-failed', runId, attempt: run.sequence, failure, retryAt: null }, clock.now()));
     } else if (afterFinish.state.status === 'cancelled') {
-      await uow.write((tx) => applyTask(tx, taskId, { type: 'cancel' }, clock.now()));
+      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.cancelTask(taskId));
+      else await uow.write((tx) => applyTask(tx, taskId, { type: 'cancel' }, clock.now()));
     }
     await this.d.hooks?.reached?.('finished', runId);
     return runId;
@@ -710,9 +743,12 @@ export class RunOrchestrator {
     const snap = await this.d.workspaces.snapshot(ws, `labeo: run ${runId}`);
     this.d.turns?.delete(task.id);
     if (!snap.ok) {
-      await uow.write((tx) => {
-        applyRun(tx, runId, { type: 'collect-failed', failure: { kind: 'workspace-error', stage: 'snapshot', message: JSON.stringify(snap.error) } }, clock.now());
-        applyTask(tx, task.id, { type: 'run-failed', runId, attempt: 1, failure: { kind: 'workspace-error', stage: 'snapshot', message: 'checkpoint failed' }, retryAt: null }, clock.now());
+      const runFailure: Failure = { kind: 'workspace-error', stage: 'snapshot', message: JSON.stringify(snap.error) };
+      const taskFailure: Failure = { kind: 'workspace-error', stage: 'snapshot', message: 'checkpoint failed' };
+      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.collectFailed(runId, task.id, runFailure, taskFailure));
+      else await uow.write((tx) => {
+        applyRun(tx, runId, { type: 'collect-failed', failure: runFailure }, clock.now());
+        applyTask(tx, task.id, { type: 'run-failed', runId, attempt: 1, failure: taskFailure, retryAt: null }, clock.now());
       });
       return;
     }
@@ -722,31 +758,25 @@ export class RunOrchestrator {
       : null;
     const skipped = turnMeta?.files.filter((f) => f.kind === 'not-checkpointed') ?? [];
     let filesNotice: { text: string; paths: string[] } | undefined;
-    await uow.write((tx) => {
+    const asked = askedDecisionId !== null
+      ? { kind: 'asked-user' as const, decisionId: askedDecisionId, snapshotSha: snap.value.changed ? snap.value.sha : null }
+      : null;
+    const [first, ...rest] = asked ? [] : files;
+    if (!asked && first) {
+      const warn = skipped.length > 0 ? ` (${skipped.length} not checkpointed)` : '';
+      filesNotice = { text: `Changed ${files.length} file${files.length === 1 ? '' : 's'}${warn}.`, paths: files.map((f) => (f.kind === 'renamed' ? f.to : f.path)) };
+    }
+    const changeSet = !asked && first ? buildChangeSet(this.d.ids.next<ChangeSetId>(), task, runId, ws, startSha, snap.value.sha, [first, ...rest], finalMessage, clock.now()) : null;
+    const result: RunResult = asked ?? (changeSet ? { kind: 'changes', changeSetId: changeSet.id } : { kind: 'no-changes' });
+    if (this.d.rustRunStart) {
+      await this.wrote(await this.d.rustRunStart.collected({ runId, taskId: task.id, workspaceId: ws.id, headSha: snap.value.sha, usage, result, changeSet }));
+    } else await uow.write((tx) => {
       const prev = tx.workspaces.get(ws.id) ?? ws;
       tx.workspaces.put({ ...prev, state: { status: 'ready', since: clock.now(), headSha: snap.value.sha } }, tx.workspaces.revisionOf(ws.id));
-      if (askedDecisionId !== null) {
-        const result = { kind: 'asked-user' as const, decisionId: askedDecisionId, snapshotSha: snap.value.changed ? snap.value.sha : null };
-        applyRun(tx, runId, { type: 'collected', result, usage }, clock.now());
-        applyTask(tx, task.id, { type: 'run-finished', runId, result }, clock.now());
-        return;
+      if (changeSet) {
+        tx.changeSets.put(changeSet, null);
+        tx.appendEvent({ type: 'changeset.created', changeSetId: changeSet.id, runId, taskId: task.id });
       }
-      const [first, ...rest] = files;
-      if (!first) {
-        applyRun(tx, runId, { type: 'collected', result: { kind: 'no-changes' }, usage }, clock.now());
-        applyTask(tx, task.id, { type: 'run-finished', runId, result: { kind: 'no-changes' } }, clock.now());
-        return;
-      }
-      const warn = skipped.length > 0 ? ` (${skipped.length} not checkpointed)` : '';
-      filesNotice = {
-        text: `Changed ${files.length} file${files.length === 1 ? '' : 's'}${warn}.`,
-        paths: files.map((f) => (f.kind === 'renamed' ? f.to : f.path)),
-      };
-      const changeSetId = this.d.ids.next<ChangeSetId>();
-      const changeSet = buildChangeSet(changeSetId, task, runId, ws, startSha, snap.value.sha, [first, ...rest], finalMessage, clock.now());
-      tx.changeSets.put(changeSet, null);
-      tx.appendEvent({ type: 'changeset.created', changeSetId, runId, taskId: task.id });
-      const result = { kind: 'changes' as const, changeSetId };
       applyRun(tx, runId, { type: 'collected', result, usage }, clock.now());
       applyTask(tx, task.id, { type: 'run-finished', runId, result }, clock.now());
     });
@@ -797,6 +827,10 @@ export class RunOrchestrator {
     return { ok: true, mode: 'subscription-login', secretEnv: [], source: null };
   }
 
+  private async wrote(ok: boolean): Promise<void> {
+    if (!ok) throw new Error('rust save failed');
+  }
+
   /** Queued task cannot start. Rust applies the rule when it owns saves. A failed save is not written here instead. */
   private async blockStart(taskId: TaskId, failure: Failure): Promise<void> {
     if (this.d.rustRunStart) {
@@ -839,6 +873,7 @@ export class RunOrchestrator {
       if (answer.kind !== 'question' && answer.kind !== 'choice') return false;
       const origin = decision.origin;
       if (!this.d.labeoMcp?.resolve(origin.callId, answer)) return false; // the call already returned `pending` or the run ended
+      if (this.d.rustRunStart) return this.d.rustRunStart.answerLive(decisionId, answer);
       await uow.write((tx) => {
         tx.decisions.put({ ...decision, status: { state: 'answered', answer, answeredAt: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(decisionId));
         tx.appendEvent({ type: 'decision.closed', decisionId, taskId: decision.taskId });
@@ -850,6 +885,7 @@ export class RunOrchestrator {
     if (decision.origin.kind === 'agent-turn-ended') {
       if (answer.kind !== 'question' && answer.kind !== 'choice') return false;
       const origin = decision.origin;
+      if (this.d.rustRunStart) return this.d.rustRunStart.answerTurnEnded(decisionId, answer);
       return await uow.write((tx) => {
         const task = tx.tasks.get(decision.taskId);
         const run = tx.runs.get(origin.runId);
@@ -891,6 +927,7 @@ export class RunOrchestrator {
       && p.kind === 'permission' && (p.tool === 'Bash' || p.tool === 'PowerShell') && typeof p.detail === 'string') {
       try { this.d.approvals?.allowCommand(decision.taskId, p.detail); } catch { /* the answer still counts for this run */ }
     }
+    if (this.d.rustRunStart) return this.d.rustRunStart.answerLive(decisionId, delivered);
     await uow.write((tx) => {
       tx.decisions.put({ ...decision, status: { state: 'answered', answer: delivered, answeredAt: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(decisionId));
       tx.appendEvent({ type: 'decision.closed', decisionId, taskId: decision.taskId });
@@ -920,7 +957,8 @@ export class RunOrchestrator {
     if (!live) return false;
     const { uow, clock } = this.d;
     this.stopping.add(runId);
-    await uow.write((tx) => {
+    if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.stopWaiting(runId));
+    else await uow.write((tx) => {
       const run = tx.runs.get(runId);
       if (run?.state.status !== 'awaiting-input') return;
       const decisionId = run.state.decisionId;

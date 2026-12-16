@@ -21,7 +21,7 @@ export interface RustTaskOps {
   cancelIdle(taskId: TaskId): Promise<boolean>;
   remove(taskId: TaskId): Promise<boolean>;
 }
-import { applyTask, type Uow } from '../orchestrator/run-orchestrator';
+import { applyTask, type RustRunStart, type Uow } from '../orchestrator/run-orchestrator';
 import type { ReviewService } from '../review/review-service';
 import { DEFAULT_RETRY } from '../tasks/task-service';
 
@@ -53,6 +53,8 @@ export class TaskViewService {
     readonly kick: () => void;
     /** Tauri: Rust applies the transition, the void-and-cancel, or the record delete. Absent: this process does. */
     readonly rustTasks?: RustTaskOps;
+    /** Tauri: Rust saves a recovery answer. Absent: this process does. */
+    readonly rustRunStart?: RustRunStart;
     /** Chat attachments: staged files handed to the task's next run. */
     readonly attachments?: { assign(taskId: TaskId, tokens: readonly string[]): number };
     /** A new chat was created (before the scheduler is kicked): main pins its edit mode to the Settings default. */
@@ -446,6 +448,7 @@ export class TaskViewService {
 
   private async answerRecovery(decision: AnyDecisionRequest, answer: DecisionAnswer): Promise<boolean> {
     if (decision.prompt.kind !== 'recovery' || answer.kind !== 'recovery') return false;
+    if (this.d.rustRunStart) return this.d.rustRunStart.answerRecovery(decision.id, answer);
     const prompt = decision.prompt;
     const { uow, clock } = this.d;
     return uow.write((tx) => {

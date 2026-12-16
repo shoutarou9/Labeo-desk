@@ -59,6 +59,21 @@ enum RunAsk {
     StartBlocked { id: u64, task_id: String, failure: Value },
     Begin { id: u64, run: Value },
     PrepareFailed { id: u64, task_id: String, run_id: String, failure: Value },
+    Spawned { id: u64, run_id: String },
+    SessionRef { id: u64, run_id: String, session_ref: String },
+    OpenDecision { id: u64, decision: Value },
+    SessionEnded { id: u64, run_id: String },
+    StopWaiting { id: u64, run_id: String },
+    SetAgent { id: u64, run_id: String, agent_id: String, model: Value, failed_over: Option<Value> },
+    Finished { id: u64, run_id: String, report: Value },
+    RunFailed { id: u64, task_id: String, run_id: String, attempt: i64, failure: Value },
+    CancelTask { id: u64, task_id: String },
+    CollectFailed { id: u64, run_id: String, task_id: String, run_failure: Value, task_failure: Value },
+    Collected { id: u64, run_id: String, task_id: String, workspace_id: String, head_sha: String, usage: Value, result: Value, change_set: Option<Value> },
+    AnswerLive { id: u64, decision_id: String, answer: Value },
+    AnswerTurn { id: u64, decision_id: String, answer: Value },
+    AnswerRecovery { id: u64, decision_id: String, answer: Value },
+    McpPending { id: u64, decision_id: String, run_id: String, task_id: String },
     Bad { id: u64 },
 }
 
@@ -209,8 +224,13 @@ fn task_ask_id(ask: &TaskAsk) -> u64 {
     }
 }
 
+fn ask_id(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(|t| t.as_str()).filter(|s| is_id(s)).map(str::to_string)
+}
+
 fn parse_run_ask(id: u64, kind: &str, v: &Value) -> Line {
-    let task_id = v.get("taskId").and_then(|t| t.as_str()).filter(|s| is_id(s)).map(str::to_string);
+    let task_id = ask_id(v, "taskId");
+    let run_id = ask_id(v, "runId");
     let ask = match kind {
         "save-workspace" => match v.get("workspace").filter(|w| w.is_object() && w.get("id").and_then(|i| i.as_str()).is_some_and(is_id)) {
             Some(workspace) => RunAsk::SaveWorkspace { id, workspace: workspace.clone() },
@@ -226,13 +246,74 @@ fn parse_run_ask(id: u64, kind: &str, v: &Value) -> Line {
                 && run.get("state").and_then(|s| s.get("status")).and_then(|s| s.as_str()) == Some("preparing") => RunAsk::Begin { id, run: run.clone() },
             _ => RunAsk::Bad { id },
         },
-        "prepare-failed" => {
-            let run_id = v.get("runId").and_then(|t| t.as_str()).filter(|s| is_id(s)).map(str::to_string);
-            match (task_id, run_id, v.get("failure").filter(|f| f.is_object())) {
-                (Some(task_id), Some(run_id), Some(failure)) => RunAsk::PrepareFailed { id, task_id, run_id, failure: failure.clone() },
-                _ => RunAsk::Bad { id },
+        "prepare-failed" => match (task_id, run_id, v.get("failure").filter(|f| f.is_object())) {
+            (Some(task_id), Some(run_id), Some(failure)) => RunAsk::PrepareFailed { id, task_id, run_id, failure: failure.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "spawned" => match run_id { Some(run_id) => RunAsk::Spawned { id, run_id }, None => RunAsk::Bad { id } },
+        "session-ref" => match (run_id, v.get("sessionRef").and_then(|s| s.as_str()).filter(|s| !s.is_empty() && s.len() <= 2000)) {
+            (Some(run_id), Some(session_ref)) => RunAsk::SessionRef { id, run_id, session_ref: session_ref.to_string() },
+            _ => RunAsk::Bad { id },
+        },
+        "open-decision" => match v.get("decision").filter(|d| d.is_object() && d.get("id").and_then(|i| i.as_str()).is_some_and(is_id)) {
+            Some(decision) => RunAsk::OpenDecision { id, decision: decision.clone() },
+            None => RunAsk::Bad { id },
+        },
+        "session-ended" => match run_id { Some(run_id) => RunAsk::SessionEnded { id, run_id }, None => RunAsk::Bad { id } },
+        "stop-waiting" => match run_id { Some(run_id) => RunAsk::StopWaiting { id, run_id }, None => RunAsk::Bad { id } },
+        "set-agent" => match (run_id, v.get("agentId").and_then(|a| a.as_str()).filter(|s| is_id(s)), v.get("model")) {
+            (Some(run_id), Some(agent_id), Some(Value::Null)) => RunAsk::SetAgent { id, run_id, agent_id: agent_id.to_string(), model: Value::Null, failed_over: v.get("failedOverFrom").filter(|f| f.is_object()).cloned() },
+            (Some(run_id), Some(agent_id), Some(Value::String(model))) if !model.is_empty() && model.len() <= 200 => RunAsk::SetAgent { id, run_id, agent_id: agent_id.to_string(), model: Value::String(model.clone()), failed_over: v.get("failedOverFrom").filter(|f| f.is_object()).cloned() },
+            _ => RunAsk::Bad { id },
+        },
+        "finished" => match (run_id, v.get("report").filter(|r| r.is_object())) {
+            (Some(run_id), Some(report)) => RunAsk::Finished { id, run_id, report: report.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "run-failed" => match (task_id, run_id, v.get("attempt").and_then(|n| n.as_i64()), v.get("failure").filter(|f| f.is_object())) {
+            (Some(task_id), Some(run_id), Some(attempt), Some(failure)) => RunAsk::RunFailed { id, task_id, run_id, attempt, failure: failure.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "cancel-task" => match task_id { Some(task_id) => RunAsk::CancelTask { id, task_id }, None => RunAsk::Bad { id } },
+        "collect-failed" => match (run_id, task_id, v.get("runFailure").filter(|f| f.is_object()), v.get("taskFailure").filter(|f| f.is_object())) {
+            (Some(run_id), Some(task_id), Some(run_failure), Some(task_failure)) => RunAsk::CollectFailed { id, run_id, task_id, run_failure: run_failure.clone(), task_failure: task_failure.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "collected" => match (run_id, task_id, ask_id(v, "workspaceId"), v.get("headSha").and_then(|s| s.as_str()).filter(|s| !s.is_empty()), v.get("result").filter(|r| r.is_object())) {
+            (Some(run_id), Some(task_id), Some(workspace_id), Some(head_sha), Some(result)) => {
+                let change_set = match v.get("changeSet") {
+                    Some(Value::Null) | None => Some(None),
+                    Some(c) if c.is_object() => Some(Some(c.clone())),
+                    _ => None,
+                };
+                let usage = match v.get("usage") {
+                    Some(Value::Null) | None => Some(Value::Null),
+                    Some(u) if u.is_object() => Some(u.clone()),
+                    _ => None,
+                };
+                match (change_set, usage) {
+                    (Some(change_set), Some(usage)) => RunAsk::Collected { id, run_id, task_id, workspace_id, head_sha: head_sha.to_string(), usage, result: result.clone(), change_set },
+                    _ => RunAsk::Bad { id },
+                }
             }
-        }
+            _ => RunAsk::Bad { id },
+        },
+        "answer-live" => match (ask_id(v, "decisionId"), v.get("answer").filter(|a| a.is_object())) {
+            (Some(decision_id), Some(answer)) => RunAsk::AnswerLive { id, decision_id, answer: answer.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "answer-turn-ended" => match (ask_id(v, "decisionId"), v.get("answer").filter(|a| a.is_object())) {
+            (Some(decision_id), Some(answer)) => RunAsk::AnswerTurn { id, decision_id, answer: answer.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "answer-recovery" => match (ask_id(v, "decisionId"), v.get("answer").filter(|a| a.is_object())) {
+            (Some(decision_id), Some(answer)) => RunAsk::AnswerRecovery { id, decision_id, answer: answer.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "mcp-pending" => match (ask_id(v, "decisionId"), run_id, task_id) {
+            (Some(decision_id), Some(run_id), Some(task_id)) => RunAsk::McpPending { id, decision_id, run_id, task_id },
+            _ => RunAsk::Bad { id },
+        },
         _ => RunAsk::Bad { id },
     };
     Line::Run(ask)
@@ -240,7 +321,11 @@ fn parse_run_ask(id: u64, kind: &str, v: &Value) -> Line {
 
 fn run_ask_id(ask: &RunAsk) -> u64 {
     match ask {
-        RunAsk::SaveWorkspace { id, .. } | RunAsk::StartBlocked { id, .. } | RunAsk::Begin { id, .. } | RunAsk::PrepareFailed { id, .. } | RunAsk::Bad { id } => *id,
+        RunAsk::SaveWorkspace { id, .. } | RunAsk::StartBlocked { id, .. } | RunAsk::Begin { id, .. } | RunAsk::PrepareFailed { id, .. }
+        | RunAsk::Spawned { id, .. } | RunAsk::SessionRef { id, .. } | RunAsk::OpenDecision { id, .. } | RunAsk::SessionEnded { id, .. }
+        | RunAsk::StopWaiting { id, .. } | RunAsk::SetAgent { id, .. } | RunAsk::Finished { id, .. } | RunAsk::RunFailed { id, .. }
+        | RunAsk::CancelTask { id, .. } | RunAsk::CollectFailed { id, .. } | RunAsk::Collected { id, .. } | RunAsk::AnswerLive { id, .. }
+        | RunAsk::AnswerTurn { id, .. } | RunAsk::AnswerRecovery { id, .. } | RunAsk::McpPending { id, .. } | RunAsk::Bad { id } => *id,
     }
 }
 
@@ -2011,18 +2096,334 @@ fn commit_prepare_failed(task_id: &str, run_id: &str, failure: &Value) -> Result
     })
 }
 
+enum SaveDone { Wrote, Skip, Rejected }
+
+fn apply_run_event(tx: &rusqlite::Transaction, run_id: &str, event: &Value, at: &str) -> Result<Value, ()> {
+    let Some((rev, mut doc)) = read_row(tx, "runs", run_id)? else { return Err(()) };
+    let from = nested_str(&doc, "state", "status")?.to_string();
+    let state = doc.get("state").cloned().ok_or(())?;
+    let next = run_life::reduce_run(&state, event, at)?;
+    let task_id = field_str(&doc, "taskId")?.to_string();
+    doc.as_object_mut().ok_or(())?.insert("state".into(), next.clone());
+    write_run(tx, run_id, rev, &doc)?;
+    append_outbox(tx, "run.transitioned", &json!({"type": "run.transitioned", "runId": run_id, "taskId": task_id, "from": from, "to": next}))?;
+    Ok(next)
+}
+
+fn apply_task_in(tx: &rusqlite::Transaction, task_id: &str, event: &Value, at: &str) -> Result<(), ()> {
+    let Some((rev, mut doc)) = read_task(tx, task_id)? else { return Err(()) };
+    let from = nested_str(&doc, "state", "status")?.to_string();
+    let state = doc.get("state").cloned().ok_or(())?;
+    let next = task_life::reduce_task(&state, event, at)?;
+    write_transition(tx, task_id, &mut doc, rev, &next, &from)
+}
+
+fn read_decision(tx: &rusqlite::Transaction, id: &str) -> Result<Option<(i64, Value)>, ()> {
+    match tx.query_row("SELECT revision, doc FROM decisions WHERE id = ?1", [id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))) {
+        Ok((rev, raw)) => Ok(Some((rev, serde_json::from_str(&raw).map_err(|_| ())?))),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn write_decision(tx: &rusqlite::Transaction, id: &str, rev: i64, doc: &Value) -> Result<(), ()> {
+    let text = serde_json::to_string(doc).map_err(|_| ())?;
+    let state = nested_str(doc, "status", "state")?;
+    let n = tx.execute("UPDATE decisions SET revision = revision + 1, doc = ?1, state = ?2 WHERE id = ?3 AND revision = ?4", (text, state, id, rev)).map_err(|_| ())?;
+    if n == 1 { Ok(()) } else { Err(()) }
+}
+
+fn defer_if_waiting(tx: &rusqlite::Transaction, run_id: &str, at: &str) -> Result<(), ()> {
+    let Some((_, doc)) = read_row(tx, "runs", run_id)? else { return Ok(()) };
+    if nested_str(&doc, "state", "status")? != "awaiting-input" { return Ok(()) }
+    let decision_id = doc.get("state").and_then(|s| s.get("decisionId")).and_then(|v| v.as_str()).ok_or(())?.to_string();
+    let task_id = field_str(&doc, "taskId")?.to_string();
+    apply_run_event(tx, run_id, &json!({"type": "decision-deferred"}), at)?;
+    let Some((_, task)) = read_task(tx, &task_id)? else { return Ok(()) };
+    if nested_str(&task, "state", "status")? == "needs-decision" && task.get("state").and_then(|s| s.get("waitingRunId")).and_then(|v| v.as_str()) == Some(run_id) {
+        apply_task_in(tx, &task_id, &json!({"type": "decision-deferred", "decisionId": decision_id}), at)?;
+    }
+    Ok(())
+}
+
+fn commit_spawned(run_id: &str) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| { apply_run_event(tx, run_id, &json!({"type": "spawned", "pid": -1, "sessionRef": Value::Null}), &at)?; Ok(SaveDone::Wrote) })
+}
+
+fn commit_session_ref(run_id: &str, session_ref: &str) -> Result<SaveDone, ()> {
+    with_immediate(|tx| {
+        let Some((rev, mut doc)) = read_row(tx, "runs", run_id)? else { return Ok(SaveDone::Skip) };
+        let status = nested_str(&doc, "state", "status")?.to_string();
+        if status != "running" && status != "awaiting-input" { return Ok(SaveDone::Skip) }
+        doc.get_mut("state").and_then(|s| s.as_object_mut()).ok_or(())?.insert("sessionRef".into(), json!(session_ref));
+        write_run(tx, run_id, rev, &doc)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_open_decision(decision: &Value) -> Result<SaveDone, ()> {
+    let decision_id = field_str(decision, "id")?.to_string();
+    let task_id = field_str(decision, "taskId")?.to_string();
+    let run_id = decision.get("origin").and_then(|o| o.get("runId")).and_then(|v| v.as_str()).ok_or(())?.to_string();
+    let kind = decision.get("prompt").and_then(|p| p.get("kind")).and_then(|v| v.as_str()).ok_or(())?.to_string();
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((_, run)) = read_row(tx, "runs", &run_id)? else { return Ok(SaveDone::Rejected) };
+        if nested_str(&run, "state", "status")? != "running" { return Ok(SaveDone::Rejected) }
+        insert_decision(tx, decision)?;
+        append_outbox(tx, "decision.opened", &json!({"type": "decision.opened", "decisionId": decision_id, "taskId": task_id}))?;
+        apply_run_event(tx, &run_id, &json!({"type": "decision-needed", "decisionId": decision_id}), &at)?;
+        apply_task_in(tx, &task_id, &json!({"type": "run-awaiting-input", "runId": run_id, "decisionId": decision_id, "decisionKind": kind}), &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_session_ended(run_id: &str) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        void_live_decisions(tx, run_id, &at)?;
+        defer_if_waiting(tx, run_id, &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_stop_waiting(run_id: &str) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((_, doc)) = read_row(tx, "runs", run_id)? else { return Ok(SaveDone::Skip) };
+        if nested_str(&doc, "state", "status")? != "awaiting-input" { return Ok(SaveDone::Skip) }
+        let decision_id = doc.get("state").and_then(|s| s.get("decisionId")).and_then(|v| v.as_str()).ok_or(())?.to_string();
+        let task_id = field_str(&doc, "taskId")?.to_string();
+        if let Some((rev, mut decision)) = read_decision(tx, &decision_id)? {
+            if nested_str(&decision, "status", "state")? == "open" {
+                decision.as_object_mut().ok_or(())?.insert("status".into(), json!({"state": "void", "reason": "superseded", "at": at}));
+                write_decision(tx, &decision_id, rev, &decision)?;
+                append_outbox(tx, "decision.closed", &json!({"type": "decision.closed", "decisionId": decision_id, "taskId": task_id}))?;
+            }
+        }
+        apply_run_event(tx, run_id, &json!({"type": "decision-deferred"}), &at)?;
+        let Some((_, task)) = read_task(tx, &task_id)? else { return Ok(SaveDone::Wrote) };
+        if nested_str(&task, "state", "status")? == "needs-decision" && task.get("state").and_then(|s| s.get("waitingRunId")).and_then(|v| v.as_str()) == Some(run_id) {
+            apply_task_in(tx, &task_id, &json!({"type": "decision-deferred", "decisionId": decision_id}), &at)?;
+        }
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_set_agent(run_id: &str, agent_id: &str, model: &Value, failed_over: Option<&Value>) -> Result<SaveDone, ()> {
+    with_immediate(|tx| {
+        let Some((rev, mut doc)) = read_row(tx, "runs", run_id)? else { return Ok(SaveDone::Skip) };
+        let obj = doc.as_object_mut().ok_or(())?;
+        obj.insert("agentId".into(), json!(agent_id));
+        obj.get_mut("startedWith").and_then(|s| s.as_object_mut()).ok_or(())?.insert("model".into(), model.clone());
+        if let Some(from) = failed_over { obj.insert("failedOverFrom".into(), from.clone()); }
+        write_run(tx, run_id, rev, &doc)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_finished(run_id: &str, report: &Value) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| { apply_run_event(tx, run_id, &json!({"type": "finished", "report": report}), &at)?; Ok(SaveDone::Wrote) })
+}
+
+fn commit_run_failed(task_id: &str, run_id: &str, attempt: i64, failure: &Value) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        apply_task_in(tx, task_id, &json!({"type": "run-failed", "runId": run_id, "attempt": attempt, "failure": failure, "retryAt": Value::Null}), &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_cancel_task(task_id: &str) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| { apply_task_in(tx, task_id, &json!({"type": "cancel"}), &at)?; Ok(SaveDone::Wrote) })
+}
+
+fn commit_collect_failed(run_id: &str, task_id: &str, run_failure: &Value, task_failure: &Value) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        apply_run_event(tx, run_id, &json!({"type": "collect-failed", "failure": run_failure}), &at)?;
+        apply_task_in(tx, task_id, &json!({"type": "run-failed", "runId": run_id, "attempt": 1, "failure": task_failure, "retryAt": Value::Null}), &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_collected(run_id: &str, task_id: &str, workspace_id: &str, head_sha: &str, usage: &Value, result: &Value, change_set: Option<&Value>) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((rev, mut ws)) = read_row(tx, "workspaces", workspace_id)? else { return Err(()) };
+        ws.as_object_mut().ok_or(())?.insert("state".into(), json!({"status": "ready", "since": at, "headSha": head_sha}));
+        write_workspace(tx, workspace_id, rev, &ws)?;
+        if let Some(change_set) = change_set {
+            let id = field_str(change_set, "id")?.to_string();
+            let text = serde_json::to_string(change_set).map_err(|_| ())?;
+            saved_bool(tx.execute("INSERT INTO change_sets (id, revision, doc) VALUES (?1, 1, ?2)", (&id, text)))?;
+            append_outbox(tx, "changeset.created", &json!({"type": "changeset.created", "changeSetId": id, "runId": run_id, "taskId": task_id}))?;
+        }
+        apply_run_event(tx, run_id, &json!({"type": "collected", "result": result, "usage": usage}), &at)?;
+        apply_task_in(tx, task_id, &json!({"type": "run-finished", "runId": run_id, "result": result}), &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn answer_follow_up(prompt: &Value, answer: &Value) -> String {
+    let asked = prompt.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    let text = match answer.get("kind").and_then(|k| k.as_str()) {
+        Some("question") => answer.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        Some("choice") if prompt.get("kind").and_then(|k| k.as_str()) == Some("choice") => {
+            let id = answer.get("optionId").and_then(|v| v.as_str()).unwrap_or("");
+            prompt.get("options").and_then(|o| o.as_array()).and_then(|opts| {
+                opts.iter().find(|o| o.get("id").and_then(|v| v.as_str()) == Some(id)).and_then(|o| o.get("label").and_then(|v| v.as_str()).map(str::to_string))
+            }).unwrap_or_else(|| id.to_string())
+        }
+        _ => String::new(),
+    };
+    format!("You asked: \"{asked}\"\nThe user answered: \"{text}\"\nContinue the task with this answer.")
+}
+
+fn mark_answered(decision: &mut Value, answer: &Value, at: &str) -> Result<(), ()> {
+    decision.as_object_mut().ok_or(())?.insert("status".into(), json!({"state": "answered", "answer": answer, "answeredAt": at}));
+    Ok(())
+}
+
+fn commit_answer_live(decision_id: &str, answer: &Value) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((rev, mut decision)) = read_decision(tx, decision_id)? else { return Ok(SaveDone::Rejected) };
+        if nested_str(&decision, "status", "state")? != "open" { return Ok(SaveDone::Rejected) }
+        let task_id = field_str(&decision, "taskId")?.to_string();
+        let run_id = decision.get("origin").and_then(|o| o.get("runId")).and_then(|v| v.as_str()).ok_or(())?.to_string();
+        mark_answered(&mut decision, answer, &at)?;
+        write_decision(tx, decision_id, rev, &decision)?;
+        append_outbox(tx, "decision.closed", &json!({"type": "decision.closed", "decisionId": decision_id, "taskId": task_id}))?;
+        apply_run_event(tx, &run_id, &json!({"type": "answer-delivered"}), &at)?;
+        apply_task_in(tx, &task_id, &json!({"type": "decision-answered", "decisionId": decision_id, "then": {"kind": "continue-live"}}), &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_answer_turn(decision_id: &str, answer: &Value) -> Result<SaveDone, ()> {
+    let kind = answer.get("kind").and_then(|k| k.as_str());
+    if kind != Some("question") && kind != Some("choice") { return Ok(SaveDone::Rejected) }
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((rev, mut decision)) = read_decision(tx, decision_id)? else { return Ok(SaveDone::Rejected) };
+        if nested_str(&decision, "status", "state")? != "open" { return Ok(SaveDone::Rejected) }
+        let task_id = field_str(&decision, "taskId")?.to_string();
+        let run_id = decision.get("origin").and_then(|o| o.get("runId")).and_then(|v| v.as_str()).ok_or(())?.to_string();
+        let Some((_, task)) = read_task(tx, &task_id)? else { return Ok(SaveDone::Rejected) };
+        if nested_str(&task, "state", "status")? != "needs-decision" { return Ok(SaveDone::Rejected) }
+        let Some(workspace_id) = task.get("state").and_then(|s| s.get("workspaceId")).and_then(|v| v.as_str()).map(str::to_string) else { return Ok(SaveDone::Rejected) };
+        let Some((_, run)) = read_row(tx, "runs", &run_id)? else { return Ok(SaveDone::Rejected) };
+        let session = if nested_str(&run, "state", "status")? == "succeeded" { run.get("state").and_then(|s| s.get("sessionRef")).and_then(|v| v.as_str()).map(str::to_string) } else { None };
+        let can_resume = run.get("startedWith").and_then(|s| s.get("capabilities")).and_then(|c| c.get("resumeSession")).and_then(|v| v.as_str()) == Some("yes");
+        let prompt = decision.get("prompt").cloned().unwrap_or(Value::Null);
+        mark_answered(&mut decision, answer, &at)?;
+        let next = match session {
+            Some(session_ref) if can_resume => json!({"kind": "answer", "workspaceId": workspace_id, "decisionId": decision_id, "resumeSession": session_ref}),
+            _ => json!({"kind": "follow-up", "workspaceId": workspace_id, "message": answer_follow_up(&prompt, answer), "resumeSession": Value::Null}),
+        };
+        write_decision(tx, decision_id, rev, &decision)?;
+        append_outbox(tx, "decision.closed", &json!({"type": "decision.closed", "decisionId": decision_id, "taskId": task_id}))?;
+        apply_task_in(tx, &task_id, &json!({"type": "decision-answered", "decisionId": decision_id, "then": {"kind": "queue", "next": next}}), &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_answer_recovery(decision_id: &str, answer: &Value) -> Result<SaveDone, ()> {
+    let action = answer.get("action").and_then(|a| a.as_str()).ok_or(())?;
+    if answer.get("kind").and_then(|k| k.as_str()) != Some("recovery") { return Ok(SaveDone::Rejected) }
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((rev, mut decision)) = read_decision(tx, decision_id)? else { return Ok(SaveDone::Rejected) };
+        if nested_str(&decision, "status", "state")? != "open" { return Ok(SaveDone::Rejected) }
+        if decision.get("prompt").and_then(|p| p.get("kind")).and_then(|v| v.as_str()) != Some("recovery") { return Ok(SaveDone::Rejected) }
+        let task_id = field_str(&decision, "taskId")?.to_string();
+        let interrupted = decision.get("prompt").and_then(|p| p.get("interruptedRunId")).and_then(|v| v.as_str()).ok_or(())?.to_string();
+        let can_resume = decision.get("prompt").and_then(|p| p.get("canResumeSession")).and_then(|v| v.as_bool()).unwrap_or(false);
+        let Some((_, task)) = read_task(tx, &task_id)? else { return Ok(SaveDone::Rejected) };
+        if nested_str(&task, "state", "status")? != "needs-decision" { return Ok(SaveDone::Rejected) }
+        let workspace_id = task.get("state").and_then(|s| s.get("workspaceId")).and_then(|v| v.as_str()).map(str::to_string);
+        let session = match read_row(tx, "runs", &interrupted)? {
+            Some((_, run)) if nested_str(&run, "state", "status")? == "interrupted" => run.get("state").and_then(|s| s.get("sessionRef")).and_then(|v| v.as_str()).map(str::to_string),
+            _ => None,
+        };
+        if action == "resume-session" && (!can_resume || session.is_none() || workspace_id.is_none()) { return Ok(SaveDone::Rejected) }
+        if action == "restart-fresh" && workspace_id.is_none() { return Ok(SaveDone::Rejected) }
+        mark_answered(&mut decision, answer, &at)?;
+        write_decision(tx, decision_id, rev, &decision)?;
+        append_outbox(tx, "decision.closed", &json!({"type": "decision.closed", "decisionId": decision_id, "taskId": task_id}))?;
+        if action == "cancel-task" {
+            apply_task_in(tx, &task_id, &json!({"type": "cancel"}), &at)?;
+            return Ok(SaveDone::Wrote);
+        }
+        let workspace_id = workspace_id.ok_or(())?;
+        let resume = if action == "resume-session" { session.map(Value::String).unwrap_or(Value::Null) } else { Value::Null };
+        let next = json!({"kind": "recover", "workspaceId": workspace_id, "interruptedRunId": interrupted, "resumeSession": resume});
+        apply_task_in(tx, &task_id, &json!({"type": "decision-answered", "decisionId": decision_id, "then": {"kind": "queue", "next": next}}), &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
+fn commit_mcp_pending(decision_id: &str, run_id: &str, task_id: &str) -> Result<SaveDone, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((rev, mut decision)) = read_decision(tx, decision_id)? else { return Ok(SaveDone::Skip) };
+        if nested_str(&decision, "status", "state")? != "open" { return Ok(SaveDone::Skip) }
+        if field_str(&decision, "taskId")? != task_id { return Ok(SaveDone::Rejected) }
+        decision.as_object_mut().ok_or(())?.insert("origin".into(), json!({"kind": "agent-turn-ended", "runId": run_id}));
+        write_decision(tx, decision_id, rev, &decision)?;
+        defer_if_waiting(tx, run_id, &at)?;
+        Ok(SaveDone::Wrote)
+    })
+}
+
 fn run_run_ask(ask: &RunAsk) -> (bool, Option<Value>) {
     let saved = json!({});
-    let result = match ask {
+    let done = match ask {
         RunAsk::Bad { .. } => return (false, None),
-        RunAsk::SaveWorkspace { workspace, .. } => commit_workspace(workspace).map(|ok| (ok, ok)),
-        RunAsk::StartBlocked { task_id, failure, .. } => apply_task_event(task_id, &json!({"type": "start-blocked", "failure": failure})).map(|ok| (ok, ok)),
-        RunAsk::Begin { run, .. } => commit_run_begin(run).map(|ok| (ok, ok)),
-        RunAsk::PrepareFailed { task_id, run_id, failure, .. } => commit_prepare_failed(task_id, run_id, failure).map(|ok| (ok, ok)),
+        RunAsk::SaveWorkspace { workspace, .. } => return match commit_workspace(workspace) {
+            Ok(true) => (true, Some(saved)),
+            Ok(false) => (false, None),
+            Err(()) => { eprintln!("run: save failed"); (false, None) }
+        },
+        RunAsk::StartBlocked { task_id, failure, .. } => return match apply_task_event(task_id, &json!({"type": "start-blocked", "failure": failure})) {
+            Ok(true) => (true, Some(saved)),
+            Ok(false) => (false, None),
+            Err(()) => { eprintln!("run: save failed"); (false, None) }
+        },
+        RunAsk::Begin { run, .. } => return match commit_run_begin(run) {
+            Ok(true) => (true, Some(saved)),
+            Ok(false) => (false, None),
+            Err(()) => { eprintln!("run: save failed"); (false, None) }
+        },
+        RunAsk::PrepareFailed { task_id, run_id, failure, .. } => return match commit_prepare_failed(task_id, run_id, failure) {
+            Ok(true) => (true, Some(saved)),
+            Ok(false) => (false, None),
+            Err(()) => { eprintln!("run: save failed"); (false, None) }
+        },
+        RunAsk::Spawned { run_id, .. } => commit_spawned(run_id),
+        RunAsk::SessionRef { run_id, session_ref, .. } => commit_session_ref(run_id, session_ref),
+        RunAsk::OpenDecision { decision, .. } => commit_open_decision(decision),
+        RunAsk::SessionEnded { run_id, .. } => commit_session_ended(run_id),
+        RunAsk::StopWaiting { run_id, .. } => commit_stop_waiting(run_id),
+        RunAsk::SetAgent { run_id, agent_id, model, failed_over, .. } => commit_set_agent(run_id, agent_id, model, failed_over.as_ref()),
+        RunAsk::Finished { run_id, report, .. } => commit_finished(run_id, report),
+        RunAsk::RunFailed { task_id, run_id, attempt, failure, .. } => commit_run_failed(task_id, run_id, *attempt, failure),
+        RunAsk::CancelTask { task_id, .. } => commit_cancel_task(task_id),
+        RunAsk::CollectFailed { run_id, task_id, run_failure, task_failure, .. } => commit_collect_failed(run_id, task_id, run_failure, task_failure),
+        RunAsk::Collected { run_id, task_id, workspace_id, head_sha, usage, result, change_set, .. } => commit_collected(run_id, task_id, workspace_id, head_sha, usage, result, change_set.as_ref()),
+        RunAsk::AnswerLive { decision_id, answer, .. } => commit_answer_live(decision_id, answer),
+        RunAsk::AnswerTurn { decision_id, answer, .. } => commit_answer_turn(decision_id, answer),
+        RunAsk::AnswerRecovery { decision_id, answer, .. } => commit_answer_recovery(decision_id, answer),
+        RunAsk::McpPending { decision_id, run_id, task_id, .. } => commit_mcp_pending(decision_id, run_id, task_id),
     };
-    match result {
-        Ok((true, true)) => (true, Some(saved)),
-        Ok((ok, _)) => (ok, None),
+    match done {
+        Ok(SaveDone::Wrote) => (true, Some(saved)),
+        Ok(SaveDone::Skip) => (true, None),
+        Ok(SaveDone::Rejected) => (false, None),
         Err(()) => { eprintln!("run: save failed"); (false, None) }
     }
 }
@@ -2971,5 +3372,92 @@ mod tests {
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runs_a_decision_and_collects_a_change() {
+        let dir = std::env::temp_dir().join(format!("labeo-run-progress-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("
+            CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE workspaces (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE decisions (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE change_sets (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL);
+            INSERT INTO projects (id, revision, repo_root_key, doc) VALUES ('p', 1, 'p', '{}');
+        ").unwrap();
+        let task = serde_json::json!({"id":"t1","projectId":"p","revision":1,"state":{"status":"running","since":"2020-01-01T00:00:00.000Z","runId":"r1","workspaceId":"w1"}});
+        let run = serde_json::json!({"id":"r1","taskId":"t1","workspaceId":"w1","state":{"status":"preparing","since":"2020-01-01T00:00:00.000Z"}});
+        let ws = serde_json::json!({"id":"w1","taskId":"t1","state":{"status":"in-use","since":"2020-01-01T00:00:00.000Z","headSha":"old"}});
+        conn.execute("INSERT INTO tasks (id, revision, project_id, status, doc) VALUES ('t1', 1, 'p', 'running', ?1)", [task.to_string()]).unwrap();
+        conn.execute("INSERT INTO runs (id, revision, task_id, status, doc) VALUES ('r1', 1, 't1', 'preparing', ?1)", [run.to_string()]).unwrap();
+        conn.execute("INSERT INTO workspaces (id, revision, doc) VALUES ('w1', 1, ?1)", [ws.to_string()]).unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        assert!(matches!(super::commit_spawned("r1"), Ok(super::SaveDone::Wrote)));
+        let run = doc(&conn, "runs", "r1");
+        assert_eq!(run.0, "running");
+        assert_eq!(run.1["state"]["status"], "running");
+        assert_eq!(run.1["state"]["pid"], -1);
+        assert!(run.1["state"]["sessionRef"].is_null());
+        let decision = serde_json::json!({"id":"d1","taskId":"t1","origin":{"kind":"agent-live","runId":"r1","token":"tok"},"prompt":{"kind":"permission","tool":"Bash","detail":"ls","agentRationale":null},"explanation":null,"status":{"state":"open"},"createdAt":"2020-01-01T00:00:00.000Z"});
+        assert!(matches!(super::commit_open_decision(&decision), Ok(super::SaveDone::Wrote)));
+        let run = doc(&conn, "runs", "r1");
+        let task = doc(&conn, "tasks", "t1");
+        assert_eq!(run.0, "awaiting-input");
+        assert_eq!(run.1["state"]["decisionId"], "d1");
+        assert_eq!(task.0, "needs-decision");
+        assert_eq!(task.1["state"]["decisionId"], "d1");
+        assert_eq!(task.1["state"]["waitingRunId"], "r1");
+        let answer = serde_json::json!({"kind":"permission","allow":true});
+        assert!(matches!(super::commit_answer_live("d1", &answer), Ok(super::SaveDone::Wrote)));
+        let (state, raw): (String, String) = conn.query_row("SELECT state, doc FROM decisions WHERE id = 'd1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let answered: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(state, "answered");
+        assert_eq!(answered["status"]["state"], "answered");
+        assert_eq!(answered["status"]["answer"], answer);
+        let run = doc(&conn, "runs", "r1");
+        assert_eq!(run.0, "running");
+        assert_eq!(run.1["state"]["status"], "running");
+        let report = serde_json::json!({"outcome":{"kind":"completed"},"sessionRef":null,"finalMessage":null,"usage":null,"claimedTouchedPaths":[]});
+        assert!(matches!(super::commit_finished("r1", &report), Ok(super::SaveDone::Wrote)));
+        assert_eq!(doc(&conn, "runs", "r1").0, "collecting");
+        let change_set = serde_json::json!({"id":"c1","taskId":"t1","runId":"r1","from":"old","to":"sha2","files":[{"kind":"modified","path":"a.txt"}]});
+        let result = serde_json::json!({"kind":"changes","changeSetId":"c1"});
+        assert!(matches!(super::commit_collected("r1", "t1", "w1", "sha2", &serde_json::Value::Null, &result, Some(&change_set)), Ok(super::SaveDone::Wrote)));
+        let stored: String = conn.query_row("SELECT doc FROM change_sets WHERE id = 'c1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap(), change_set);
+        let (kind, event): (String, String) = conn.query_row("SELECT type, event FROM outbox WHERE type = 'changeset.created'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(kind, "changeset.created");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&event).unwrap()["changeSetId"], "c1");
+        let run = doc(&conn, "runs", "r1");
+        let task = doc(&conn, "tasks", "t1");
+        assert_eq!(run.0, "succeeded");
+        assert_eq!(run.1["state"]["status"], "succeeded");
+        assert_eq!(run.1["state"]["result"], result);
+        assert!(run.1["state"]["sessionRef"].is_null());
+        assert!(run.1["state"]["usage"].is_null());
+        assert_eq!(task.0, "review");
+        assert_eq!(task.1["state"], serde_json::json!({"status":"review","since":task.1["state"]["since"],"workspaceId":"w1","changeSetId":"c1"}));
+        let ws = doc_only(&conn, "w1");
+        assert_eq!(ws["state"]["status"], "ready");
+        assert_eq!(ws["state"]["headSha"], "sha2");
+        drop(conn);
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn doc(conn: &rusqlite::Connection, table: &str, id: &str) -> (String, serde_json::Value) {
+        let (status, raw): (String, String) = conn.query_row(&format!("SELECT status, doc FROM {table} WHERE id = ?1"), [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        (status, serde_json::from_str(&raw).unwrap())
+    }
+
+    fn doc_only(conn: &rusqlite::Connection, id: &str) -> serde_json::Value {
+        let raw: String = conn.query_row("SELECT doc FROM workspaces WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        serde_json::from_str(&raw).unwrap()
     }
 }
