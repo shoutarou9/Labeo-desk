@@ -46,8 +46,8 @@ async function setup(a: ReturnType<typeof labeo>, agentId: AgentId = FAKE) {
   if (!p.ok) throw new Error('add failed');
   return { repo: r, projectId: p.value.id };
 }
-const create = (a: ReturnType<typeof labeo>, projectId: string, instruction: string, start = true, agentId: AgentId = FAKE) => {
-  const r = a.taskView.create({ projectId: projectId as never, agentId, title: '', instruction, ruleSetIds: [], start });
+const create = async (a: ReturnType<typeof labeo>, projectId: string, instruction: string, start = true, agentId: AgentId = FAKE) => {
+  const r = await a.taskView.create({ projectId: projectId as never, agentId, title: '', instruction, ruleSetIds: [], start });
   if (!r.ok) throw new Error(JSON.stringify(r.error));
   return r.value;
 };
@@ -59,11 +59,11 @@ describe('M6 task view (application layer)', () => {
   it('draft → start → running → review: agents edit the project folder; checkpoints list changes; no merge', async () => {
     const a = labeo();
     const { repo: r, projectId } = await setup(a);
-    const id = create(a, projectId, 'scenario:write-files', false);
+    const id = await create(a, projectId, 'scenario:write-files', false);
     expect(statusOf(a, id)).toBe('draft');
     expect(a.taskView.list()[0]).toMatchObject({ id, group: 'draft', agentName: 'Fake agent (live)', unread: false, needsYou: false });
     expect(enabled(a, id)).toEqual(['cancel', 'start']);
-    expect(a.taskView.start(id)).toBe(true);
+    expect(await a.taskView.start(id)).toBe(true);
     await a.scheduler.idle();
     expect(statusOf(a, id)).toBe('review');
     expect(enabled(a, id)).toEqual(['cancel', 'followUp', 'openFolder']);
@@ -87,7 +87,7 @@ describe('M6 task view (application layer)', () => {
   it('restore turn puts files back to their pre-turn content', async () => {
     const a = labeo();
     const { repo: r, projectId } = await setup(a);
-    const id = create(a, projectId, 'scenario:write-files');
+    const id = await create(a, projectId, 'scenario:write-files');
     await a.scheduler.idle();
     expect(statusOf(a, id)).toBe('review');
     const turns = a.taskView.listCheckpoints(id);
@@ -104,7 +104,7 @@ describe('M6 task view (application layer)', () => {
     const a = labeo();
     const { projectId } = await setup(a);
     // Live approval: needs-decision with the waiting run; answered from the task.
-    const ap = create(a, projectId, 'scenario:approval-with-work');
+    const ap = await create(a, projectId, 'scenario:approval-with-work');
     expect(await waitFor(() => detail(a, ap).decisions.length === 1, 20_000)).toBe(true);
     expect(detail(a, ap)).toMatchObject({ summary: { group: 'needs-decision', needsYou: true } });
     expect(enabled(a, ap)).toEqual(['cancel', 'openFolder', 'stop']);
@@ -112,7 +112,7 @@ describe('M6 task view (application layer)', () => {
     await a.scheduler.idle();
     expect(statusOf(a, ap)).toBe('review');
     // Stop: the run ends now, its partial work is kept and reviewed.
-    const st = create(a, projectId, 'scenario:hang-with-tree');
+    const st = await create(a, projectId, 'scenario:hang-with-tree');
     expect(await waitFor(() => detail(a, st).liveRunId !== null && a.taskView.activity(st).some((l) => l.text === 'ready'), 20_000)).toBe(true);
     expect(enabled(a, st)).toEqual(['cancel', 'openFolder', 'stop']);
     expect(await a.taskView.stop(st)).toBe(true);
@@ -120,31 +120,31 @@ describe('M6 task view (application layer)', () => {
     expect(statusOf(a, st)).toBe('review');
     expect(detail(a, st).changeSet?.files.map((f) => (f.kind === 'renamed' ? f.to : f.path))).toEqual(['src/partial.ts']);
     // Cancel a running task: cancelled, its folder released.
-    const ca = create(a, projectId, 'scenario:hang-with-tree');
+    const ca = await create(a, projectId, 'scenario:hang-with-tree');
     expect(await waitFor(() => detail(a, ca).liveRunId !== null, 20_000)).toBe(true);
     expect(await a.taskView.cancel(ca)).toBe(true);
     await a.scheduler.idle();
     expect(statusOf(a, ca)).toBe('cancelled');
     expect(detail(a, ca).workspace?.released).toBe(true);
     // Failed → retry → runs again.
-    const fa = create(a, projectId, 'scenario:crash');
+    const fa = await create(a, projectId, 'scenario:crash');
     await a.scheduler.idle();
     expect(detail(a, fa)).toMatchObject({ summary: { group: 'failed' } });
     // A failed turn in a chat with a folder keeps the composer: retry or follow up (task-controls; follow-up.unit.test).
     expect(enabled(a, fa)).toEqual(['cancel', 'followUp', 'openFolder', 'retry']);
-    expect(a.taskView.retry(fa)).toBe(true);
+    expect(await a.taskView.retry(fa)).toBe(true);
     await a.scheduler.idle();
     expect(detail(a, fa).runs.map((x) => x.purpose)).toEqual(['first', 'retry']);
     // Follow-up from review: a second run that continues the session.
-    expect(a.taskView.followUp(ap, 'scenario:write-files')).toBe(true);
+    expect(await a.taskView.followUp(ap, 'scenario:write-files')).toBe(true);
     await a.scheduler.idle();
     const f = detail(a, ap);
     expect(f.runs.map((x) => x.purpose)).toEqual(['first', 'follow-up']);
     // The follow-up shows as the user's own message in the chat thread (not a "Continuing…" status line).
     expect(a.taskView.activity(ap).some((l) => l.kind === 'message' && l.source === 'user' && l.text === 'scenario:write-files')).toBe(true);
     // A control that is off refuses its command.
-    expect(a.taskView.retry(ap)).toBe(false);
-    expect(a.taskView.start(ap)).toBe(false);
+    expect(await a.taskView.retry(ap)).toBe(false);
+    expect(await a.taskView.start(ap)).toBe(false);
     a.close();
   });
 
@@ -152,7 +152,7 @@ describe('M6 task view (application layer)', () => {
     const a = labeo(dir('data'), { decisionWaitMs: 1500 });
     const { projectId } = await setup(a, CLAUDE_AGENT_ID);
     const calls = [{ tool: 'labeo_request_decision', args: { question: 'Which colour should the button be?' } }];
-    const id = create(a, projectId, `scenario:labeo-mcp calls=${JSON.stringify(calls)}`, true, CLAUDE_AGENT_ID);
+    const id = await create(a, projectId, `scenario:labeo-mcp calls=${JSON.stringify(calls)}`, true, CLAUDE_AGENT_ID);
     await a.scheduler.idle();
     const d = detail(a, id);
     expect(d.task.state).toMatchObject({ status: 'needs-decision', waitingRunId: null });
@@ -171,7 +171,7 @@ describe('M6 task view (application layer)', () => {
     const a = labeo();
     const { projectId } = await setup(a, CLAUDE_AGENT_ID);
     for (const action of ['stop', 'cancel'] as const) {
-      const id = create(a, projectId, 'scenario:e2e', true, CLAUDE_AGENT_ID);
+      const id = await create(a, projectId, 'scenario:e2e', true, CLAUDE_AGENT_ID);
       expect(await waitFor(() => detail(a, id).decisions.length === 1, 30_000)).toBe(true);
       expect(detail(a, id).decisions[0]?.origin.kind).toBe('labeo-mcp');
       expect(await a.taskView[action](id)).toBe(true);
@@ -191,8 +191,8 @@ describe('M6 task view (application layer)', () => {
     const { projectId } = await setup(a, CLAUDE_AGENT_ID);
     await a.setApiKey(FAKE, 'sk-fake-m6-key-0123456789');
     await a.agentPanel.refresh(FAKE);
-    const claude = create(a, projectId, 'scenario:e2e', true, CLAUDE_AGENT_ID);
-    const fake = create(a, projectId, 'scenario:approval-with-work');
+    const claude = await create(a, projectId, 'scenario:e2e', true, CLAUDE_AGENT_ID);
+    const fake = await create(a, projectId, 'scenario:approval-with-work');
     expect(await waitFor(() => detail(a, claude).decisions.length === 1 && detail(a, fake).decisions.length === 1, 30_000)).toBe(true);
     expect([...a.scheduler.active()].sort()).toEqual([claude, fake].sort()); // both processes are up at once
     const c = detail(a, claude).decisions[0]!;

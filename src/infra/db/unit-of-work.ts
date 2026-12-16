@@ -2,37 +2,146 @@ import { randomUUID } from 'node:crypto';
 import type { Db } from './database';
 import { createRepositories, type SqliteRepositories } from './repositories';
 import type { DomainEvent, DomainEventEnvelope } from '../../core/types/events';
-import type { EventOutbox, UnitOfWork } from '../../core/types/ports';
+import type { Clock, EventOutbox, RecordedChange, SaveClerk, UnitOfWork } from '../../core/types/ports';
 import type { EventId, IsoTimestamp } from '../../core/types/primitives';
-import type { Clock } from '../../core/types/ports';
 
 /** Events that are live-only and never written to the outbox (docs/02: `run.activity`). */
 const LIVE_ONLY: ReadonlySet<DomainEvent['type']> = new Set(['run.activity']);
+const READ_WRITE = 'read transaction cannot write; use write';
+const PROJECTS = 'projects are not saved through write';
+/** Thrown only to roll the clerk's local transaction back. Never leaves `write`. */
+const ROLLBACK = new Error('rollback');
+
+type Tx = SqliteRepositories & { appendEvent(e: DomainEvent): void };
+type RecordedTable = Extract<RecordedChange, { kind: 'put' }>['table'];
 
 export interface SqliteUnitOfWork extends UnitOfWork {
-  transaction<T>(fn: (tx: SqliteRepositories & { appendEvent(e: DomainEvent): void }) => T): T;
+  transaction<T>(fn: (tx: Tx) => T): T;
+  write<T>(fn: (tx: Tx) => T): Promise<T>;
+}
+
+const block = (repo: object, message: string): object => new Proxy(repo, {
+  get(target, prop, receiver) {
+    if (prop === 'put' || prop === 'remove') return () => { throw new Error(message); };
+    const value = Reflect.get(target, prop, receiver);
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+});
+
+function recordRepo(repo: { put(entity: object, expected: number | null): { ok: boolean }; remove(id: string): void }, table: RecordedTable, changes: RecordedChange[]) {
+  const idOf = (entity: object) => table === 'explanations' ? String((entity as { runId: string }).runId) : String((entity as { id: string }).id);
+  return new Proxy(repo, {
+    get(target, prop, receiver) {
+      if (prop === 'put') return (entity: object, expected: number | null) => {
+        const result = target.put(entity, expected);
+        if (result.ok) changes.push({ kind: 'put', table, id: idOf(entity), entity: JSON.parse(JSON.stringify(entity)) as unknown, expectedRevision: expected });
+        return result;
+      };
+      if (prop === 'remove') return (id: string) => {
+        target.remove(id);
+        changes.push({ kind: 'remove', table, id });
+      };
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 /**
  * One SQLite transaction per call. State changes and the events appended inside it commit together, or not at all,
  * so a crash can never leave a state without its event or the reverse. Subscribers are pumped after commit.
+ * `clerk`: `write` records task/run/workspace/change-set/decision/explanation/outbox changes, rolls back, and hands them over.
  */
-export function createUnitOfWork(db: Db, clock: Clock, onCommit: () => void = () => {}): SqliteUnitOfWork {
+export function createUnitOfWork(db: Db, clock: Clock, onCommit: () => void = () => {}, clerk: SaveClerk | null = null): SqliteUnitOfWork {
   const repos = createRepositories(db);
   const insert = db.prepare('INSERT INTO outbox (id, at, type, event) VALUES (?, ?, ?, ?)');
+  const readRepos = (): SqliteRepositories => ({
+    projects: block(repos.projects, READ_WRITE) as SqliteRepositories['projects'],
+    tasks: block(repos.tasks, READ_WRITE) as SqliteRepositories['tasks'],
+    runs: block(repos.runs, READ_WRITE) as SqliteRepositories['runs'],
+    workspaces: block(repos.workspaces, READ_WRITE) as SqliteRepositories['workspaces'],
+    changeSets: block(repos.changeSets, READ_WRITE) as SqliteRepositories['changeSets'],
+    decisions: block(repos.decisions, READ_WRITE) as SqliteRepositories['decisions'],
+    ruleSets: block(repos.ruleSets, READ_WRITE) as SqliteRepositories['ruleSets'],
+    explanations: block(repos.explanations, READ_WRITE) as SqliteRepositories['explanations'],
+  });
+  const recordRepos = (changes: RecordedChange[]): SqliteRepositories => ({
+    projects: block(repos.projects, PROJECTS) as SqliteRepositories['projects'],
+    tasks: recordRepo(repos.tasks, 'tasks', changes) as SqliteRepositories['tasks'],
+    runs: recordRepo(repos.runs, 'runs', changes) as SqliteRepositories['runs'],
+    workspaces: recordRepo(repos.workspaces, 'workspaces', changes) as SqliteRepositories['workspaces'],
+    changeSets: recordRepo(repos.changeSets, 'change_sets', changes) as SqliteRepositories['changeSets'],
+    decisions: recordRepo(repos.decisions, 'decisions', changes) as SqliteRepositories['decisions'],
+    ruleSets: repos.ruleSets,
+    explanations: recordRepo(repos.explanations, 'explanations', changes) as SqliteRepositories['explanations'],
+  });
+
+  /** `changes` null: commit. Otherwise record and let the caller roll back. */
+  const apply = <T>(fn: (tx: Tx) => T, changes: RecordedChange[] | null): { result: T; events: number } => {
+    let events = 0;
+    const tx: Tx = {
+      ...(changes ? recordRepos(changes) : repos),
+      appendEvent(e: DomainEvent) {
+        if (LIVE_ONLY.has(e.type)) throw new Error(`${e.type} is live-only and must not go through the outbox`);
+        const id = randomUUID();
+        const at = clock.now();
+        insert.run(id, at, e.type, JSON.stringify(e));
+        events++;
+        changes?.push({ kind: 'event', id, at, event: JSON.parse(JSON.stringify(e)) as DomainEvent });
+      },
+    };
+    return { result: fn(tx), events };
+  };
+
+  const commit = <T>(fn: (tx: Tx) => T): T => {
+    let out!: { result: T; events: number };
+    db.transaction(() => { out = apply(fn, null); })();
+    if (out.events > 0) onCommit();
+    return out.result;
+  };
+
+  const rolledBack = <T>(fn: (tx: Tx) => T, changes: RecordedChange[]): { result: T; events: number } => {
+    let out!: { result: T; events: number };
+    let failed = false;
+    let error: unknown;
+    try {
+      db.transaction(() => {
+        try { out = apply(fn, changes); }
+        catch (e) { failed = true; error = e; }
+        throw ROLLBACK;
+      })();
+    } catch (e) {
+      if (e !== ROLLBACK) throw e;
+    }
+    if (failed) throw error;
+    return out;
+  };
+
+  let tail: Promise<void> = Promise.resolve();
+  const enqueue = <T>(job: () => Promise<T>): Promise<T> => {
+    const run = tail.then(job, job);
+    tail = run.then(() => undefined, () => undefined);
+    return run;
+  };
+
   return {
-    transaction<T>(fn: (tx: SqliteRepositories & { appendEvent(e: DomainEvent): void }) => T): T {
-      let appended = 0;
-      const result = db.transaction(() => fn({
-        ...repos,
-        appendEvent(e: DomainEvent) {
-          if (LIVE_ONLY.has(e.type)) throw new Error(`${e.type} is live-only and must not go through the outbox`);
-          insert.run(randomUUID(), clock.now(), e.type, JSON.stringify(e));
-          appended++;
-        },
-      }))();
-      if (appended > 0) onCommit();
-      return result;
+    transaction<T>(fn: (tx: Tx) => T): T {
+      if (!clerk) return commit(fn);
+      return db.transaction(() => fn({ ...readRepos(), appendEvent() { throw new Error(READ_WRITE); } }))();
+    },
+    write<T>(fn: (tx: Tx) => T): Promise<T> {
+      if (!clerk) {
+        try { return Promise.resolve(commit(fn)); }
+        catch (e) { return Promise.reject(e); }
+      }
+      const save = clerk.save.bind(clerk);
+      return enqueue(async () => {
+        const changes: RecordedChange[] = [];
+        const out = rolledBack(fn, changes);
+        await save(changes);
+        if (out.events > 0) onCommit();
+        return out.result;
+      });
     },
   };
 }

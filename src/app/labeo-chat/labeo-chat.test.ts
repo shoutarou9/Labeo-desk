@@ -94,7 +94,7 @@ function setup(dbFile: string, opts: { usable?: (id: AgentId) => boolean; unavai
 }
 
 const send = async (s: ReturnType<typeof setup>, chatId: string | null, text: string, agent: 'auto' | AgentId = 'auto') => {
-  const r = s.labeo.send({ chatId, projectId: P, text, attachments: [], attachmentNames: [], agent });
+  const r = await s.labeo.send({ chatId, projectId: P, text, attachments: [], attachmentNames: [], agent });
   if (!r.ok) throw new Error(r.error);
   await r.value.done;
   return r.value.chatId;
@@ -116,7 +116,7 @@ describe('Labeo chat', () => {
 
   it('names the sidebar files in the agent instruction and keeps the typed message', async () => {
     const s = setup(path.join(tmp, `f-${++n}.db`));
-    const r = s.labeo.send({
+    const r = await s.labeo.send({
       chatId: null, projectId: P, text: '色を変えて', attachments: [], attachmentNames: [], agent: 'auto',
       files: ['src/Button.tsx', '../secret', 'src/button.css'],
     });
@@ -134,7 +134,7 @@ describe('Labeo chat', () => {
 
   it('a manual model pick (agent selected) is remembered on the chat, passed to the child, and applied to a reused child', async () => {
     const s = setup(path.join(tmp, `m-${++n}.db`));
-    const r = s.labeo.send({ chatId: null, projectId: P, text: 'ボタンの色を直して', attachments: [], attachmentNames: [], agent: B, models: { [B]: { model: 'composer-2', effort: null } } });
+    const r = await s.labeo.send({ chatId: null, projectId: P, text: 'ボタンの色を直して', attachments: [], attachmentNames: [], agent: B, models: { [B]: { model: 'composer-2', effort: null } } });
     if (!r.ok) throw new Error(r.error);
     await r.value.done;
     const chatId = r.value.chatId;
@@ -144,7 +144,7 @@ describe('Labeo chat', () => {
     expect(s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ model: 'composer-2' });
 
     s.finishTurn(childId, 'Done.');
-    expect(s.labeo.setModels(chatId, { [B]: { model: 'composer-3', effort: null } })).toBe(true);
+    expect(await s.labeo.setModels(chatId, { [B]: { model: 'composer-3', effort: null } })).toBe(true);
     await send(s, chatId, 'ついでに枠線も', B);
     expect(s.taskView.get(childId)!.task.model).toBe('composer-3');
     expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).toMatchObject({ reused: true, model: 'composer-3' });
@@ -153,7 +153,7 @@ describe('Labeo chat', () => {
   it('Auto ignores a model picked earlier: a new child runs on the default, and a reused child drops the old pick', async () => {
     const s = setup(path.join(tmp, `ma-${++n}.db`));
     // Auto with a remembered Cursor pick (as the composer sends it): Auto's agent is Cursor, which runs on its default.
-    const r = s.labeo.send({ chatId: null, projectId: P, text: 'ボタンの色を直して', attachments: [], attachmentNames: [], agent: 'auto', models: { [B]: { model: 'grok-4.7', effort: null } } });
+    const r = await s.labeo.send({ chatId: null, projectId: P, text: 'ボタンの色を直して', attachments: [], attachmentNames: [], agent: 'auto', models: { [B]: { model: 'grok-4.7', effort: null } } });
     if (!r.ok) throw new Error(r.error);
     await r.value.done;
     const chatId = r.value.chatId;
@@ -571,7 +571,7 @@ describe('Labeo chat without a chat hierarchy', () => {
     const runsBefore = s.taskView.get(sessionId)!.task.runIds;
     const entriesBefore = s.labeo.get(chatId)!.items.map((i) => i.id);
 
-    expect(s.labeo.foldSessions()).toBe(1);
+    expect(await s.labeo.foldSessions()).toBe(1);
     const items = s.labeo.get(chatId)!.items;
     // Every earlier entry is still there, in the same order; the folded pair sits between the two Labeo turns.
     expect(items.map((i) => i.id).filter((id) => entriesBefore.includes(id))).toEqual(entriesBefore);
@@ -586,7 +586,7 @@ describe('Labeo chat without a chat hierarchy', () => {
 
     // Idempotent: a second start adds nothing and changes nothing.
     const once = JSON.stringify(s.labeo.get(chatId));
-    expect(s.labeo.foldSessions()).toBe(0);
+    expect(await s.labeo.foldSessions()).toBe(0);
     expect(JSON.stringify(s.labeo.get(chatId))).toBe(once);
   });
 });

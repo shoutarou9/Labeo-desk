@@ -66,7 +66,7 @@ async function start(a: ReturnType<typeof composeHeadless>, agentId: AgentId, in
   await a.setApiKey(agentId, agentId === CURSOR_AGENT_ID ? 'key_fake_for_m5_00000001' : 'sk-fake-replay-key-0123456789');
   const p = await a.projects.add(repo());
   if (!p.ok) throw new Error('add failed');
-  const t = a.tasks.create({ projectId: p.value.id, agentId, instruction });
+  const t = await a.tasks.create({ projectId: p.value.id, agentId, instruction });
   if (!t.ok) throw new Error('create failed');
   return t.value.id;
 }

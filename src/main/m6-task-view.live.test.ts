@@ -55,7 +55,7 @@ async function taskViewRun(agentId: AgentId) {
     fs.writeFileSync(path.join(r, 'README.md'), '# app\n'); g(r, 'add', '-A'); g(r, 'commit', '-q', '-m', 'init');
     const p = await a.projects.add(r);
     if (!p.ok) throw new Error('add failed');
-    const created = a.taskView.create({ projectId: p.value.id, agentId, title: 'Greeting', instruction: INSTRUCTION[agentId] ?? '', ruleSetIds: [], start: true });
+    const created = await a.taskView.create({ projectId: p.value.id, agentId, title: 'Greeting', instruction: INSTRUCTION[agentId] ?? '', ruleSetIds: [], start: true });
     if (!created.ok) throw new Error(JSON.stringify(created.error));
     const id = created.value;
     // The decision shows on the task; answer it there, as the inline card does.

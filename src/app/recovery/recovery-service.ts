@@ -42,7 +42,7 @@ export class Recovery implements RecoveryService {
       const lastActive = run.state.status;
       if (lastActive === 'succeeded' || lastActive === 'failed' || lastActive === 'cancelled' || lastActive === 'interrupted') continue;
       const sessionRef = 'sessionRef' in run.state ? run.state.sessionRef : null;
-      uow.transaction((tx) => {
+      await uow.write((tx) => {
         const r = reduceRun(run.state as never, { type: 'crash-detected' }, clock.now()) as { ok: boolean; value: typeof run.state };
         if (!r.ok) throw new Error(`run ${run.id}: cannot mark interrupted`);
         tx.runs.put({ ...run, state: r.value }, tx.runs.revisionOf(run.id));
@@ -55,7 +55,7 @@ export class Recovery implements RecoveryService {
       if (ws) {
         const s = await this.d.workspaces.snapshot(ws, 'labeo: wip after interruption', run.id);
         snapshots.push({ runId: run.id, changed: s.ok && s.value.changed });
-        if (s.ok) uow.transaction((tx) => { tx.workspaces.put({ ...ws, state: { status: 'ready', since: clock.now(), headSha: s.value.sha } }, tx.workspaces.revisionOf(ws.id)); });
+        if (s.ok) await uow.write((tx) => { tx.workspaces.put({ ...ws, state: { status: 'ready', since: clock.now(), headSha: s.value.sha } }, tx.workspaces.revisionOf(ws.id)); });
       }
 
       const task = uow.transaction((tx) => tx.tasks.get(run.taskId));
@@ -63,7 +63,7 @@ export class Recovery implements RecoveryService {
       const adapter = this.d.adapters.get(task.agentId);
       // Whether the agent can resume is part of what the run started with (capabilities are per agent version).
       const canResume = adapter !== null && sessionRef !== null && ws !== null && run.startedWith.capabilities.resumeSession === 'yes';
-      uow.transaction((tx) => {
+      await uow.write((tx) => {
         // Live decisions die with their process.
         for (const d of tx.decisions.listOpen()) {
           if ((d.origin.kind === 'agent-live' || d.origin.kind === 'labeo-mcp') && d.origin.runId === run.id) { // the waiting process or MCP call is gone
@@ -98,7 +98,7 @@ export class Recovery implements RecoveryService {
     for (const p of uow.transaction((tx) => tx.projects.list())) {
       for (const o of await this.d.workspaces.findOrphans(p)) if (!livePaths.has(o.path.toLowerCase())) orphans.push(o);
     }
-    uow.transaction((tx) => tx.appendEvent({ type: 'app.recovered', interruptedRunIds: interrupted }));
+    await uow.write((tx) => tx.appendEvent({ type: 'app.recovered', interruptedRunIds: interrupted }));
     return { interrupted, snapshots, orphans };
   }
 

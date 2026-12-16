@@ -19,7 +19,7 @@ import { chatSummary } from '../app/routing/routing';
 import { RunOrchestrator, type RunHostFactory, type RunPoint } from '../app/orchestrator/run-orchestrator';
 import { Recovery } from '../app/recovery/recovery-service';
 import type { AgentAdapter } from '../core/types/adapter';
-import type { SecretStore } from '../core/types/ports';
+import type { SaveClerk, SecretStore } from '../core/types/ports';
 import type { AgentId, IsoTimestamp, RunId, SecretRef } from '../core/types/primitives';
 import os from 'node:os';
 import type { VendorSignInState } from '../core/types/signin';
@@ -57,6 +57,8 @@ export interface HeadlessOptions {
   readonly encryptor: Encryptor;
   /** Tauri passes a store that asks Rust. Absent: this process stores secrets itself. */
   readonly secretStore?: SecretStore;
+  /** Persists task, run, workspace, change set, decision, explanation and outbox writes. Absent: Node commits them. */
+  readonly saveClerk?: SaveClerk;
   /** The agents of this composition. A function gets what adapters need from infra (protected locations). */
   readonly adapters: readonly AgentAdapter[] | ((ctx: AdapterContext) => readonly AgentAdapter[]);
   /** Build flag: allow auth modes that are `pending-legal-review` (Claude subscription login). Default off. */
@@ -103,7 +105,7 @@ export function composeHeadless(o: HeadlessOptions) {
   const ids = { next: <T extends string>() => randomUUID() as T };
   const db: Db = openDatabase(paths.db);
   const outbox = new SqliteOutbox(db);
-  const uow = createUnitOfWork(db, clock, () => outbox.notify());
+  const uow = createUnitOfWork(db, clock, () => outbox.notify(), o.saveClerk ?? null);
   const redactor = new Redactor();
   // User-wide skills (not per project). Read again on every run; an empty vault is the same bundle as before.
   const skills = createSkillStore({ root: paths.skills, now: clock.now, redact: (t) => redactor.redact(t) });
@@ -219,7 +221,7 @@ export function composeHeadless(o: HeadlessOptions) {
       const ws = uow.transaction((tx) => { const t = tx.tasks.get(taskId); const id = t?.runIds.at(-1) ? tx.runs.get(t.runIds.at(-1)!)?.workspaceId : null; return id ? tx.workspaces.get(id) : null; });
       if (!ws || ws.state.status === 'released') return;
       const r = await workspaces.release(ws, { keepBranch: false });
-      if (r.ok) uow.transaction((tx) => { const cur = tx.workspaces.get(ws.id) ?? ws; tx.workspaces.put({ ...cur, state: { status: 'released', since: clock.now(), branchKept: false } }, tx.workspaces.revisionOf(ws.id)); });
+      if (r.ok) await uow.write((tx) => { const cur = tx.workspaces.get(ws.id) ?? ws; tx.workspaces.put({ ...cur, state: { status: 'released', since: clock.now(), branchKept: false } }, tx.workspaces.revisionOf(ws.id)); });
     },
     kick: () => scheduler.kick(),
     attachments,
@@ -245,8 +247,9 @@ export function composeHeadless(o: HeadlessOptions) {
   });
   // Turns the user once wrote directly in a routed child chat move into the Labeo chat (idempotent, nothing deleted).
   // A failure leaves the data as it was; the next start tries again.
-  onFiles = (e) => { try { labeoChat.filesTouched(e.taskId, e.runId, e.paths); } catch { /* a warning is best effort */ } };
-  try { labeoChat.foldSessions(); } catch { /* retried next start */ }
+  onFiles = (e) => { void labeoChat.filesTouched(e.taskId, e.runId, e.paths).catch(() => {}); };
+  // shortcut: not awaited here, await inside compose once a save clerk is passed.
+  void labeoChat.foldSessions().catch(() => {});
   // Usage-limit / not-signed-in failures of a child run: Auto routes around that agent and retries the turn elsewhere.
   outbox.startAtEndIfNew('labeo-chat');
   outbox.subscribe('labeo-chat', async (env) => {

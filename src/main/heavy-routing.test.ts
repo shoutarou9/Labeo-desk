@@ -54,7 +54,7 @@ describe('heavy on Claude', () => {
     fs.writeFileSync(path.join(repo, 'README.md'), '# app\n');
     const p = await a.projects.add(repo);
     if (!p.ok) throw new Error('add failed');
-    const t = a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_ID, instruction: REQUEST });
+    const t = await a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_ID, instruction: REQUEST });
     if (!t.ok) throw new Error('create failed');
     await a.orchestrator.run(t.value.id);
 

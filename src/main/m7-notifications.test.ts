@@ -77,8 +77,8 @@ async function setup(a: ReturnType<typeof labeo>['a'], agentId: AgentId = FAKE) 
   if (!p.ok) throw new Error('add failed');
   return p.value.id;
 }
-const create = (a: ReturnType<typeof labeo>['a'], projectId: string, instruction: string, title = '', agentId: AgentId = FAKE) => {
-  const r = a.taskView.create({ projectId: projectId as never, agentId, title, instruction, ruleSetIds: [], start: true });
+const create = async (a: ReturnType<typeof labeo>['a'], projectId: string, instruction: string, title = '', agentId: AgentId = FAKE) => {
+  const r = await a.taskView.create({ projectId: projectId as never, agentId, title, instruction, ruleSetIds: [], start: true });
   if (!r.ok) throw new Error(JSON.stringify(r.error));
   return r.value;
 };
@@ -99,7 +99,7 @@ describe('M7 notifications (in-app inbox only)', () => {
       adapters: () => [createFakeAdapter({ profile: 'live', graceMs: 1000 })], knownExecutables: { 'fake-agent': FAKE_AGENT }, notify: desktop.shell,
     });
     const projectId = await setup(a as never);
-    const id = a.taskView.create({ projectId: projectId as never, agentId: FAKE, title: 'Finish me', instruction: 'scenario:simple', ruleSetIds: [], start: true });
+    const id = await a.taskView.create({ projectId: projectId as never, agentId: FAKE, title: 'Finish me', instruction: 'scenario:simple', ruleSetIds: [], start: true });
     if (!id.ok) throw new Error('create');
     await a.scheduler.idle();
     expect(await waitFor(() => a.notifications.list().some((x) => x.kind === 'done'), 10_000)).toBe(true);
@@ -119,7 +119,7 @@ describe('M7 notifications (in-app inbox only)', () => {
   it('a permission prompt → one inbox entry and counts; answering it continues the run; then "ready to review"', async () => {
     const { a, counts } = labeo();
     const projectId = await setup(a);
-    const id = create(a, projectId, 'scenario:approval', 'Add login page');
+    const id = await create(a, projectId, 'scenario:approval', 'Add login page');
     expect(await waitFor(() => a.notifications.list().length === 1, 20_000)).toBe(true);
     expect(a.notifications.list()[0]).toMatchObject({ taskId: id, kind: 'decision', title: 'Add login page needs you', focus: 'decision' });
     expect(a.notifications.list()[0]?.body).toMatch(/^Wants to run: /);
@@ -141,7 +141,7 @@ describe('M7 notifications (in-app inbox only)', () => {
     const projectId = await setup(a);
     const seen: DomainEventEnvelope[] = [];
     a.outbox.subscribe('test-capture', async (env) => { seen.push(env); });
-    const id = create(a, projectId, 'scenario:approval');
+    const id = await create(a, projectId, 'scenario:approval');
     expect(await waitFor(() => a.notifications.list().length === 1, 20_000)).toBe(true);
     const asked = seen.find((e) => e.event.type === 'task.transitioned' && e.event.to.status === 'needs-decision')!;
     for (let i = 0; i < 3; i++) await a.notifications.handle(i === 0 ? asked : { ...asked, id: `${asked.id}-again-${i}` as never });
@@ -171,8 +171,8 @@ describe('M7 notifications (in-app inbox only)', () => {
     const data = dir('data');
     let l = labeo(data);
     const projectId = await setup(l.a);
-    create(l.a, projectId, 'scenario:simple', 'First');
-    create(l.a, projectId, 'scenario:crash', 'Second');
+    await create(l.a, projectId, 'scenario:simple', 'First');
+    await create(l.a, projectId, 'scenario:crash', 'Second');
     await l.a.scheduler.idle();
     expect(await waitFor(() => l.a.notifications.list().length === 2, 10_000)).toBe(true);
     l.a.close();
@@ -197,7 +197,7 @@ describe('M7 notifications (in-app inbox only)', () => {
     const projectId = await setup(a);
     const email = 'aiko@example.com';
     const secretPath = path.join(os.homedir(), 'secret-plans', 'deal.txt');
-    const id = create(a, projectId, 'scenario:approval', `Use ${KEY} for ${email} ${secretPath}`);
+    const id = await create(a, projectId, 'scenario:approval', `Use ${KEY} for ${email} ${secretPath}`);
     expect(await waitFor(() => a.notifications.list().length === 1, 20_000)).toBe(true);
     const text = JSON.stringify(a.notifications.list());
     for (const bad of [KEY, email, os.homedir(), 'secret-plans']) expect(text).not.toContain(bad.replace(/\\/g, '\\\\'));

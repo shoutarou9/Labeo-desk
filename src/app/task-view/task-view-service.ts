@@ -245,8 +245,8 @@ export class TaskViewService {
 
   /** The task's title, as New task sets it (1–200 characters). */
   /** The chat's model; the next turn uses it (a running turn keeps the one it started with). */
-  setModel(taskId: TaskId, model: string | null): boolean {
-    return this.d.uow.transaction((tx) => {
+  async setModel(taskId: TaskId, model: string | null): Promise<boolean> {
+    return this.d.uow.write((tx) => {
       const t = tx.tasks.get(taskId);
       if (!t) return false;
       // The menu comes from the agent's SDK at runtime, so any id it offered is accepted (verbatim to the SDK).
@@ -263,9 +263,9 @@ export class TaskViewService {
    * Same agent as the session in use: like setModel, the session continues. Another agent: the next follow-up starts a
    * fresh session there, seeded with the failover handoff. Refused while a turn runs or waits (no switching mid-run).
    */
-  setAgentModel(taskId: TaskId, agentId: AgentId, model: string | null): boolean {
+  async setAgentModel(taskId: TaskId, agentId: AgentId, model: string | null): Promise<boolean> {
     if (!this.d.adapters.get(agentId)) return false;
-    return this.d.uow.transaction((tx) => {
+    return this.d.uow.write((tx) => {
       const t = tx.tasks.get(taskId);
       if (!t || !canSwitchModel(t.state.status)) return false;
       const lastRun = t.runIds.length > 0 ? tx.runs.get(t.runIds[t.runIds.length - 1]!) : null;
@@ -281,8 +281,8 @@ export class TaskViewService {
   }
 
   /** The chat's reasoning effort for its model; the next turn uses it. */
-  setEffort(taskId: TaskId, effort: string | null): boolean {
-    return this.d.uow.transaction((tx) => {
+  async setEffort(taskId: TaskId, effort: string | null): Promise<boolean> {
+    return this.d.uow.write((tx) => {
       const t = tx.tasks.get(taskId);
       if (!t) return false;
       const rev = tx.tasks.revisionOf(taskId);
@@ -292,10 +292,10 @@ export class TaskViewService {
     });
   }
 
-  rename(taskId: TaskId, title: string): boolean {
+  async rename(taskId: TaskId, title: string): Promise<boolean> {
     const name = title.trim();
     if (!name || name.length > 200) return false;
-    return this.d.uow.transaction((tx) => {
+    return this.d.uow.write((tx) => {
       const t = tx.tasks.get(taskId);
       if (!t) return false;
       const rev = tx.tasks.revisionOf(taskId);
@@ -322,7 +322,7 @@ export class TaskViewService {
       if (d?.liveRunId && this.d.orchestrator.isLive(d.liveRunId)) return false; // still stopping: keep everything
     }
     const runIds = [...t.runIds];
-    const gone = this.d.uow.transaction((tx) => {
+    const gone = await this.d.uow.write((tx) => {
       const task = tx.tasks.get(taskId);
       if (!task) return false;
       const workspaceIds = new Set<string>();
@@ -342,13 +342,13 @@ export class TaskViewService {
     return true;
   }
 
-  create(req: NewTaskRequest): Result<TaskId, { readonly kind: 'project-not-found' | 'agent-not-found' | 'empty' }> {
+  async create(req: NewTaskRequest): Promise<Result<TaskId, { readonly kind: 'project-not-found' | 'agent-not-found' | 'empty' }>> {
     if (!req.instruction.trim()) return { ok: false, error: { kind: 'empty' } };
     if (!this.d.adapters.get(req.agentId)) return { ok: false, error: { kind: 'agent-not-found' } };
     // No Labeo folder grants: each agent's own permission checks decide what it may touch outside the project folder.
     const id = this.d.ids.next<TaskId>();
     const at = this.d.clock.now();
-    const r = this.d.uow.transaction((tx): Result<TaskId, { kind: 'project-not-found' }> => {
+    const r = await this.d.uow.write((tx): Result<TaskId, { kind: 'project-not-found' }> => {
       const project = tx.projects.get(req.projectId);
       if (!project) return { ok: false, error: { kind: 'project-not-found' } };
       const task: Task = {
@@ -374,9 +374,9 @@ export class TaskViewService {
     return d && d.controls[control] ? d : null;
   }
 
-  start(taskId: TaskId): boolean {
+  async start(taskId: TaskId): Promise<boolean> {
     if (!this.require(taskId, 'start')) return false;
-    this.d.uow.transaction((tx) => applyTask(tx, taskId, { type: 'start-draft' }, this.d.clock.now()));
+    await this.d.uow.write((tx) => applyTask(tx, taskId, { type: 'start-draft' }, this.d.clock.now()));
     this.d.kick();
     return true;
   }
@@ -394,7 +394,7 @@ export class TaskViewService {
       await this.d.orchestrator.cancel(d.liveRunId);
       for (let i = 0; i < 100 && this.d.orchestrator.isLive(d.liveRunId); i++) await new Promise((r) => setTimeout(r, 100));
     } else {
-      const status = this.d.uow.transaction((tx) => {
+      const status = await this.d.uow.write((tx) => {
         const t = tx.tasks.get(taskId);
         if (!t || t.state.status === 'cancelled') return t?.state.status;
         for (const x of tx.decisions.listOpen().filter((x) => x.taskId === taskId)) {
@@ -409,16 +409,16 @@ export class TaskViewService {
     return true;
   }
 
-  retry(taskId: TaskId): boolean {
+  async retry(taskId: TaskId): Promise<boolean> {
     if (!this.require(taskId, 'retry')) return false;
-    this.d.uow.transaction((tx) => applyTask(tx, taskId, { type: 'retry-manually' }, this.d.clock.now()));
+    await this.d.uow.write((tx) => applyTask(tx, taskId, { type: 'retry-manually' }, this.d.clock.now()));
     this.d.kick();
     return true;
   }
 
-  followUp(taskId: TaskId, message: string, attachments: readonly string[] = []): boolean {
+  async followUp(taskId: TaskId, message: string, attachments: readonly string[] = []): Promise<boolean> {
     if (!message.trim() || !this.require(taskId, 'followUp')) return false;
-    const r = this.d.review.requestChanges(taskId, message.trim());
+    const r = await this.d.review.requestChanges(taskId, message.trim());
     if (r.ok && attachments.length > 0) this.d.attachments?.assign(taskId, attachments);
     if (r.ok) this.d.kick();
     return r.ok;
@@ -439,16 +439,16 @@ export class TaskViewService {
     if (!decision || decision.status.state !== 'open') return false;
     let ok = false;
     if (decision.origin.kind !== 'system') ok = await this.d.orchestrator.answer(decisionId, answer);
-    else if (decision.prompt.kind === 'recovery') ok = this.answerRecovery(decision, answer);
+    else if (decision.prompt.kind === 'recovery') ok = await this.answerRecovery(decision, answer);
     if (ok) this.d.kick();
     return ok;
   }
 
-  private answerRecovery(decision: AnyDecisionRequest, answer: DecisionAnswer): boolean {
+  private async answerRecovery(decision: AnyDecisionRequest, answer: DecisionAnswer): Promise<boolean> {
     if (decision.prompt.kind !== 'recovery' || answer.kind !== 'recovery') return false;
     const prompt = decision.prompt;
     const { uow, clock } = this.d;
-    return uow.transaction((tx) => {
+    return uow.write((tx) => {
       const task = tx.tasks.get(decision.taskId);
       if (task?.state.status !== 'needs-decision') return false;
       const run = tx.runs.get(prompt.interruptedRunId);

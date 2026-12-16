@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
 import { openDatabase, migrate } from './database';
 import { createUnitOfWork, SqliteOutbox } from './unit-of-work';
+import type { RecordedChange, SaveClerk } from '../../core/types/ports';
 import { ProjectService } from '../../app/projects/project-service';
 import { gitRepoInspector } from '../git/repo-inspector';
 import type { Project } from '../../core/types/project';
@@ -52,6 +53,19 @@ describe('database', () => {
     expect(new SqliteOutbox(db).readAfter(0, 10)).toEqual([]);
   });
 
+  it('write without a save clerk commits like a transaction and notifies after events', async () => {
+    const db = openDatabase(':memory:');
+    let notified = 0;
+    const uow = createUnitOfWork(db, clock, () => { notified++; });
+    const ws = { id: 'w', taskId: 't', path: 'D:\\p', branch: 'b', baseBranch: 'main', baseSha: '0', state: { status: 'in-use', since: clock.now() } };
+    await uow.write((tx) => { tx.workspaces.put(ws as never, null); tx.appendEvent({ type: 'task.deleted', taskId: 't' as never }); });
+    expect(uow.transaction((tx) => tx.workspaces.get('w' as never)?.id)).toBe('w');
+    expect(new SqliteOutbox(db).readAfter(0, 10)).toHaveLength(1);
+    expect(notified).toBe(1);
+    await expect(uow.write(() => { throw new Error('boom'); })).rejects.toThrow('boom');
+    expect(notified).toBe(1);
+  });
+
   it('refuses live-only events in the outbox', () => {
     const uow = createUnitOfWork(openDatabase(':memory:'), clock);
     expect(() => uow.transaction((tx) => tx.appendEvent({ type: 'run.activity', runId: 'r' as never, label: 'x', source: 'agent-stream', step: null }))).toThrow(/live-only/);
@@ -77,6 +91,68 @@ describe('database', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(again).toEqual([2, 3]);
     db.close();
+  });
+});
+
+describe('write with a save clerk', () => {
+  const ws = (id: string) => ({ id, taskId: 't', path: 'D:\\p', branch: 'b', baseBranch: 'main', baseSha: '0', state: { status: 'in-use', since: clock.now() } });
+  const clerkOf = (save: SaveClerk['save']) => ({ save });
+
+  it('records changes in order, rolls the local transaction back, and notifies only after the clerk succeeds', async () => {
+    const db = openDatabase(':memory:');
+    const saved: RecordedChange[][] = [];
+    const phases: string[] = [];
+    const uow = createUnitOfWork(db, clock, () => phases.push('notified'), clerkOf(async (changes) => { phases.push('saving'); saved.push([...changes]); }));
+    const seen = await uow.write((tx) => {
+      expect(tx.workspaces.put(ws('w') as never, null).ok).toBe(true);
+      expect(tx.workspaces.get('w' as never)?.id).toBe('w');
+      expect(tx.workspaces.put(ws('w') as never, null).ok).toBe(false);
+      tx.workspaces.remove('w' as never);
+      tx.appendEvent({ type: 'task.deleted', taskId: 't' as never });
+      return tx.workspaces.get('w' as never);
+    });
+    expect(seen).toBeNull();
+    expect(uow.transaction((tx) => tx.workspaces.get('w' as never))).toBeNull();
+    expect(new SqliteOutbox(db).readAfter(0, 10)).toEqual([]);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.map((c) => c.kind)).toEqual(['put', 'remove', 'event']);
+    expect(saved[0]![0]).toMatchObject({ kind: 'put', table: 'workspaces', id: 'w', expectedRevision: null });
+    expect(phases).toEqual(['saving', 'notified']);
+  });
+
+  it('passes nothing when the work throws, and does not save when the clerk fails', async () => {
+    const db = openDatabase(':memory:');
+    let calls = 0;
+    let notified = 0;
+    const uow = createUnitOfWork(db, clock, () => { notified++; }, clerkOf(async () => { calls++; throw new Error('clerk'); }));
+    await expect(uow.write((tx) => { tx.workspaces.put(ws('w') as never, null); throw new Error('boom'); })).rejects.toThrow('boom');
+    expect(calls).toBe(0);
+    await expect(uow.write((tx) => { tx.workspaces.put(ws('w') as never, null); tx.appendEvent({ type: 'task.deleted', taskId: 't' as never }); })).rejects.toThrow('clerk');
+    expect(calls).toBe(1);
+    expect(notified).toBe(0);
+    expect(uow.transaction((tx) => tx.workspaces.get('w' as never))).toBeNull();
+    expect(new SqliteOutbox(db).readAfter(0, 10)).toEqual([]);
+  });
+
+  it('runs writes one at a time, and read transactions cannot write', async () => {
+    const db = openDatabase(':memory:');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const calls: string[] = [];
+    const uow = createUnitOfWork(db, clock, () => {}, clerkOf(async () => { calls.push('start'); await gate; calls.push('end'); }));
+    const first = uow.write((tx) => { tx.workspaces.put(ws('a') as never, null); });
+    const second = uow.write((tx) => { tx.workspaces.put(ws('b') as never, null); });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(['start']);
+    release();
+    await Promise.all([first, second]);
+    expect(calls).toEqual(['start', 'end', 'start', 'end']);
+    expect(() => uow.transaction((tx) => { tx.workspaces.put(ws('c') as never, null); })).toThrow(/use write/);
+    expect(() => uow.transaction((tx) => { tx.workspaces.remove('a' as never); })).toThrow(/use write/);
+    expect(() => uow.transaction((tx) => { tx.appendEvent({ type: 'task.deleted', taskId: 't' as never }); })).toThrow(/use write/);
+    await expect(uow.write((tx) => { tx.projects.put(project('p'), null); })).rejects.toThrow(/projects are not saved through write/);
+    await expect(uow.write((tx) => { tx.projects.remove('p' as ProjectId); })).rejects.toThrow(/projects are not saved through write/);
+    expect(calls).toEqual(['start', 'end', 'start', 'end']);
   });
 });
 

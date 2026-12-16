@@ -198,11 +198,11 @@ describe('routing: escalation and failover', () => {
     expect(seed).toContain('Conversation so far (summary): User: Add login');
     expect(seed).toContain('Current request: Now add a logout button');
   });
-  it('the run record carries the agent that runs now (not only the task)', () => {
+  it('the run record carries the agent that runs now (not only the task)', async () => {
     const runs = new Map<string, Record<string, unknown>>([['r1', { id: 'r1', agentId: CLAUDE_ID, startedWith: { model: 'haiku', agentVersion: '1' } }]]);
     const tx = { runs: { get: (id: string) => runs.get(id), put: (r: Record<string, unknown>) => { runs.set(r.id as string, r); return { ok: true }; }, revisionOf: () => 1 } };
-    const self = { d: { uow: { transaction: (f: (t: unknown) => unknown) => f(tx) } } };
-    (RunOrchestrator.prototype as unknown as { setRunAgent(this: unknown, r: RunId, a: AgentId, m: string | null): void }).setRunAgent.call(self, 'r1' as RunId, CURSOR_ID, null);
+    const self = { d: { uow: { write: (f: (t: unknown) => unknown) => Promise.resolve(f(tx)) } } };
+    await (RunOrchestrator.prototype as unknown as { setRunAgent(this: unknown, r: RunId, a: AgentId, m: string | null): Promise<void> }).setRunAgent.call(self, 'r1' as RunId, CURSOR_ID, null);
     expect(runs.get('r1')).toMatchObject({ agentId: CURSOR_ID, startedWith: { model: null, agentVersion: '1' } });
   });
 });

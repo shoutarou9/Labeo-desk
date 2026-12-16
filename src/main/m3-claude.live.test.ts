@@ -65,7 +65,7 @@ describe.runIf(LIVE)('M3 done criteria with the real Claude Code CLI', () => {
     const r = repo();
     const p = await a.projects.add(r);
     if (!p.ok) throw new Error('add failed');
-    const t = a.tasks.create({
+    const t = await a.tasks.create({
       projectId: p.value.id, agentId: CLAUDE_AGENT_ID, instruction: [
         'Do these steps in order. Keep every reply very short.',
         '1. Use the AskUserQuestion tool to ask me which greeting to use, with the two options "hi" and "hello".',

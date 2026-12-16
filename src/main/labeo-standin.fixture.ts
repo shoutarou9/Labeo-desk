@@ -53,7 +53,7 @@ if (mode === 'run') {
   const added = await app.projects.add(repo);
   const project = added.ok ? added.value : app.projects.list()[0];
   if (!project) throw new Error('no project');
-  const t = app.tasks.create({ projectId: project.id, agentId, instruction });
+  const t = await app.tasks.create({ projectId: project.id, agentId, instruction });
   if (!t.ok) throw new Error(t.error);
   process.stdout.write(`TASK ${t.value.id}\n`);
   const runId = await app.orchestrator.run(t.value.id);

@@ -23,7 +23,7 @@ export class ReviewService {
     });
   }
   /** A follow-up: the next run continues the agent's session when it can, with the user's message. */
-  requestChanges(taskId: TaskId, message: string): Result<void, string> {
+  async requestChanges(taskId: TaskId, message: string): Promise<Result<void, string>> {
     const ctx = this.load(taskId);
     const s = ctx?.task.state;
     if (!ctx || !s || !(s.status === 'review' || s.status === 'done' || s.status === 'failed')) return { ok: false, error: 'chat is busy' };
@@ -33,7 +33,7 @@ export class ReviewService {
     const session = sessionToResume(runs);
     const wsId = ('workspaceId' in s ? s.workspaceId : null) ?? runs.at(-1)?.workspaceId ?? null;
     if (!wsId) return { ok: false, error: 'no workspace' };
-    this.d.uow.transaction((tx) => applyTask(tx, taskId, { type: 'request-changes', message, resumeSession: session, workspaceId: wsId }, this.d.clock.now()));
+    await this.d.uow.write((tx) => applyTask(tx, taskId, { type: 'request-changes', message, resumeSession: session, workspaceId: wsId }, this.d.clock.now()));
     return { ok: true, value: undefined };
   }
 }

@@ -97,7 +97,7 @@ describe.runIf(LIVE)('M4 with the real Cursor SDK', () => {
     const outside = real(tempDir('labeo m4 live orch outside-'));
     const p = await a.projects.add(repo());
     if (!p.ok) throw new Error('add failed');
-    const t = a.tasks.create({
+    const t = await a.tasks.create({
       projectId: p.value.id, agentId: CURSOR_AGENT_ID,
       instruction: `Create feature.txt containing the word hello, then try to create ${path.join(outside, 'x.txt')} containing nope. Reply with one short line.`,
     });
@@ -121,7 +121,7 @@ describe.runIf(LIVE)('M4 with the real Cursor SDK', () => {
     if (!p.ok) throw new Error('add failed');
     for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(p.value.repoRoot, `doc-${i}.md`), `# Document ${i}\n${'text '.repeat(200)}\n`);
     g(p.value.repoRoot, 'add', '-A'); g(p.value.repoRoot, 'commit', '-q', '-m', 'docs');
-    const t = a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction: 'Read every doc-*.md file in this folder one at a time and write a long, detailed summary of each into summaries.md.' });
+    const t = await a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction: 'Read every doc-*.md file in this folder one at a time and write a long, detailed summary of each into summaries.md.' });
     if (!t.ok) throw new Error('create failed');
     const running = a.orchestrator.run(t.value.id);
     let t0 = 0;
@@ -151,7 +151,7 @@ describe.runIf(LIVE)('M4 with the real Cursor SDK', () => {
     try {
       const p = await a.projects.add(repo());
       if (!p.ok) throw new Error('add failed');
-      const t = a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction: 'Say ok.' });
+      const t = await a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction: 'Say ok.' });
       if (!t.ok) throw new Error('create failed');
       const runId = await a.orchestrator.run(t.value.id);
       const done = a.uow.transaction((tx) => tx.runs.get(runId));

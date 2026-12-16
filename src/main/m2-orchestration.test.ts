@@ -40,7 +40,7 @@ describe('orchestrator with the real supervisor (in-process)', () => {
     const r = repo();
     const p = await a.projects.add(r);
     if (!p.ok) throw new Error('add failed');
-    const t = a.tasks.create({ projectId: p.value.id, agentId, instruction: 'scenario:write-files' });
+    const t = await a.tasks.create({ projectId: p.value.id, agentId, instruction: 'scenario:write-files' });
     if (!t.ok) throw new Error('create failed');
     const runId = await a.orchestrator.run(t.value.id);
     const task = a.uow.transaction((tx) => tx.tasks.get(t.value.id));
@@ -76,7 +76,7 @@ describe('orchestrator with the real supervisor (in-process)', () => {
     await a.setApiKey(agentId, KEY);
     const p = await a.projects.add(repo());
     if (!p.ok) throw new Error('add failed');
-    const t = a.tasks.create({ projectId: p.value.id, agentId, instruction: 'scenario:approval' });
+    const t = await a.tasks.create({ projectId: p.value.id, agentId, instruction: 'scenario:approval' });
     if (!t.ok) throw new Error('create failed');
     const runId = await a.orchestrator.run(t.value.id);
     expect(a.uow.transaction((tx) => tx.runs.get(runId))?.state.status).toBe('succeeded');
@@ -93,7 +93,7 @@ describe('orchestrator with the real supervisor (in-process)', () => {
     const a = app(path.join(tmp, `data-${++n}`));
     const p = await a.projects.add(repo());
     if (!p.ok) throw new Error('add failed');
-    const t = a.tasks.create({ projectId: p.value.id, agentId, instruction: 'scenario:simple' });
+    const t = await a.tasks.create({ projectId: p.value.id, agentId, instruction: 'scenario:simple' });
     if (!t.ok) throw new Error('create failed');
     await a.orchestrator.run(t.value.id);
     const task = a.uow.transaction((tx) => tx.tasks.get(t.value.id));

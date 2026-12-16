@@ -17,7 +17,7 @@ function service(chat: { id: string; title: string } | null, title = '直接の�
   const store = createSkillStore({ root, now: () => '2026-12-13T15:00:00.000Z' });
   const lines: string[] = [];
   const svc = new LabeoMcpService({
-    uow: { transaction: <T>(fn: (tx: never) => T) => fn({ runs: { get: () => ({ taskId, state: { status: 'running' } }) }, tasks: { get: () => ({ title }) } } as never) },
+    uow: { transaction: <T>(fn: (tx: never) => T) => fn({ runs: { get: () => ({ taskId, state: { status: 'running' } }) }, tasks: { get: () => ({ title }) } } as never), write: <T>(fn: (tx: never) => T) => Promise.resolve(fn({ runs: { get: () => ({ taskId, state: { status: 'running' } }) }, tasks: { get: () => ({ title }) } } as never)) },
     clock: { now: () => '2026-12-14T00:00:00.000Z' as never },
     ids: { next: () => 'id' as never },
     live: { publish() {} },

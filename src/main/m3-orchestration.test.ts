@@ -57,7 +57,7 @@ describe('M3 orchestration with the Claude adapter (replayed CLI)', () => {
       a.useSubscriptionLogin(CLAUDE_AGENT_ID);
       const p = await a.projects.add(repo());
       if (!p.ok) throw new Error('add failed');
-      const t = a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, instruction: 'scenario:simple' });
+      const t = await a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, instruction: 'scenario:simple' });
       if (!t.ok) throw new Error('create failed');
       const runId = await a.orchestrator.run(t.value.id);
       const run = a.uow.transaction((tx) => tx.runs.get(runId));
@@ -100,7 +100,7 @@ describe('M3 orchestration with the Claude adapter (replayed CLI)', () => {
       const p = await a.projects.add(repo());
       if (!p.ok) throw new Error('add failed');
       a.uow.transaction((tx) => { const pr = tx.projects.get(p.value.id); if (pr) tx.projects.put({ ...pr, workspaceSetup: { ...pr.workspaceSetup, setupCommand: command } }, tx.projects.revisionOf(p.value.id)); });
-      const t = a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, instruction: 'scenario:simple' });
+      const t = await a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, instruction: 'scenario:simple' });
       if (!t.ok) throw new Error('create failed');
       const runId = await a.orchestrator.run(t.value.id);
       const run = a.uow.transaction((tx) => tx.runs.get(runId));

@@ -38,9 +38,9 @@ describe('Rev 16: sidebar organisation and workspace preferences', () => {
     let { a, ipc } = open(data);
     const p = await a.projects.add(r);
     if (!p.ok) throw new Error('add failed');
-    const mk = (start: boolean) => { const c = a.taskView.create({ projectId: p.value.id, agentId: FAKE, title: '', instruction: 'Do it', ruleSetIds: [], start }); if (!c.ok) throw new Error('create'); return c.value; };
-    const draft = mk(false);
-    const queued = mk(true); // no scheduler: stays queued
+    const mk = async (start: boolean) => { const c = await a.taskView.create({ projectId: p.value.id, agentId: FAKE, title: '', instruction: 'Do it', ruleSetIds: [], start }); if (!c.ok) throw new Error('create'); return c.value; };
+    const draft = await mk(false);
+    const queued = await mk(true); // no scheduler: stays queued
     const row = (id: TaskId) => a.taskView.list().find((x) => x.id === id)!;
     expect(row(draft)).toMatchObject({ agentMark: 'generic', pinned: false, snoozedUntil: null, settledAt: null, unread: false });
 

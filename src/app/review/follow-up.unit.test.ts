@@ -27,7 +27,7 @@ function memoryUow() {
     };
   };
   const tx = { tasks: table<Task>(), runs: table<Run>(), projects: { get: () => ({ id: 'p1' }) }, appendEvent: () => {} } as unknown as Tx;
-  const uow: Uow = { transaction: (fn) => fn(tx) };
+  const uow: Uow = { transaction: (fn) => fn(tx), write: (fn) => Promise.resolve(fn(tx)) };
   return { tx, uow };
 }
 
@@ -58,7 +58,7 @@ function newChat() {
 }
 
 describe('multi-turn chat', () => {
-  it('send → finishes → send again in the same chat: the second turn resumes the stored session, turns stay in order', () => {
+  it('send → finishes → send again in the same chat: the second turn resumes the stored session, turns stay in order', async () => {
     const { tx, review } = newChat();
 
     // Turn 1: the agent reports session "sess-1" (Claude: SDK session_id; Cursor: agent id) and finishes.
@@ -67,7 +67,7 @@ describe('multi-turn chat', () => {
     expect(controls(tx).followUp).toBe(true); // composer stays enabled
 
     // Turn 2: follow-up in the same chat.
-    expect(review.requestChanges(taskId, 'Make it blue').ok).toBe(true);
+    expect((await review.requestChanges(taskId, 'Make it blue')).ok).toBe(true);
     const q = state(tx);
     expect(q.status).toBe('queued');
     if (q.status !== 'queued' || q.next.kind !== 'follow-up') throw new Error('expected a queued follow-up');
@@ -79,31 +79,31 @@ describe('multi-turn chat', () => {
     expect(state(tx).status).toBe('review');
 
     // Turn 3 still resumes the same session; all turns belong to the same chat, in order.
-    expect(review.requestChanges(taskId, 'And green').ok).toBe(true);
+    expect((await review.requestChanges(taskId, 'And green')).ok).toBe(true);
     const q3 = state(tx);
     expect(q3.status === 'queued' && q3.next.kind === 'follow-up' && q3.next.resumeSession).toBe('sess-1');
     expect(tx.tasks.get(taskId)!.runIds).toEqual(['r1', 'r2']);
   });
 
-  it('a failed turn keeps the composer enabled and the follow-up still resumes the session', () => {
+  it('a failed turn keeps the composer enabled and the follow-up still resumes the session', async () => {
     const { tx, review } = newChat();
     playTurn(tx, run('r1', 1, 'sess-1'));
-    review.requestChanges(taskId, 'next');
+    await review.requestChanges(taskId, 'next');
     playTurn(tx, run('r2', 2, 'sess-1', 'failed'), 'fail');
     expect(state(tx).status).toBe('failed');
     expect(controls(tx).followUp).toBe(true);
-    expect(review.requestChanges(taskId, 'try again').ok).toBe(true);
+    expect((await review.requestChanges(taskId, 'try again')).ok).toBe(true);
     const q = state(tx);
     expect(q.status === 'queued' && q.next.kind === 'follow-up' && q.next.resumeSession).toBe('sess-1');
   });
 
-  it('a chat stored as "done" by an older build is not locked: a follow-up continues it in the same session', () => {
+  it('a chat stored as "done" by an older build is not locked: a follow-up continues it in the same session', async () => {
     const { tx, review } = newChat();
     playTurn(tx, run('r1', 1, 'sess-old'));
     const t = tx.tasks.get(taskId)!;
     tx.tasks.put({ ...t, state: { status: 'done', since: at, outcome: { kind: 'no-changes', runId: 'r1' as RunId } } }, tx.tasks.revisionOf(taskId));
     expect(controls(tx).followUp).toBe(true);
-    expect(review.requestChanges(taskId, 'more').ok).toBe(true);
+    expect((await review.requestChanges(taskId, 'more')).ok).toBe(true);
     const q = state(tx);
     expect(q.status === 'queued' && q.next.kind === 'follow-up' && q.next).toEqual({ kind: 'follow-up', workspaceId: ws, message: 'more', resumeSession: 'sess-old' });
   });

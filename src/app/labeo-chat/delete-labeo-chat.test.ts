@@ -78,7 +78,7 @@ function setup() {
   } as unknown as Project, null));
 
   const send = async (chatId: string | null, text: string) => {
-    const r = labeo.send({ chatId, projectId: P, text, attachments: [], attachmentNames: [], agent: 'auto' });
+    const r = await labeo.send({ chatId, projectId: P, text, attachments: [], attachmentNames: [], agent: 'auto' });
     if (!r.ok) throw new Error(r.error);
     await r.value.done;
     return r.value.chatId;

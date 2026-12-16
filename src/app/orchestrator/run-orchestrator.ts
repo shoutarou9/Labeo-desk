@@ -25,7 +25,10 @@ import {
 } from '../routing/routing';
 
 export type Tx = Repositories & { appendEvent(e: DomainEvent): void };
-export interface Uow { transaction<T>(fn: (tx: Tx) => T): T }
+export interface Uow {
+  transaction<T>(fn: (tx: Tx) => T): T;
+  write<T>(fn: (tx: Tx) => T): Promise<T>;
+}
 
 /** The host a run gets: an AdapterHost plus what the orchestrator needs to supervise processes. */
 export interface RunHostHandle extends AdapterHost {
@@ -389,8 +392,8 @@ export class RunOrchestrator {
   }
 
   /** The run record follows the session that runs now: its agent (failover) and model (routing step). */
-  private setRunAgent(runId: RunId, agentId: AgentId, model: string | null, failedOverFrom?: Run['failedOverFrom']): void {
-    this.d.uow.transaction((tx) => {
+  private async setRunAgent(runId: RunId, agentId: AgentId, model: string | null, failedOverFrom?: Run['failedOverFrom']): Promise<void> {
+    await this.d.uow.write((tx) => {
       const r = tx.runs.get(runId);
       if (r) tx.runs.put({ ...r, agentId, startedWith: { ...r.startedWith, model }, ...(failedOverFrom ? { failedOverFrom } : {}) }, tx.runs.revisionOf(runId));
     });
@@ -415,11 +418,11 @@ export class RunOrchestrator {
     if (next.kind === 'first') {
       const created = await this.d.workspaces.create({ project, taskId, baseBranch: task.baseBranch, setup: project.workspaceSetup });
       if (!created.ok) {
-        uow.transaction((tx) => applyTask(tx, taskId, { type: 'start-blocked', failure: { kind: 'workspace-error', stage: 'create', message: JSON.stringify(created.error) } }, clock.now()));
+        await uow.write((tx) => applyTask(tx, taskId, { type: 'start-blocked', failure: { kind: 'workspace-error', stage: 'create', message: JSON.stringify(created.error) } }, clock.now()));
         throw new Error('workspace creation failed');
       }
       ws = created.value;
-      uow.transaction((tx) => { tx.workspaces.put(ws, null); });
+      await uow.write((tx) => { tx.workspaces.put(ws, null); });
     } else {
       const found = uow.transaction((tx) => tx.workspaces.get(next.workspaceId));
       if (!found) throw new Error('workspace missing');
@@ -428,7 +431,7 @@ export class RunOrchestrator {
     const startSha = ws.state.status === 'ready' || ws.state.status === 'in-use' ? ws.state.headSha : ws.baseSha;
     const probe = await adapter.probe(await this.d.hosts.create({ runId: 'probe' as RunId, secrets: [] }));
     if (probe.status !== 'ready') {
-      uow.transaction((tx) => applyTask(tx, taskId, { type: 'start-blocked', failure: { kind: 'agent-unavailable', availability: probe } }, clock.now()));
+      await uow.write((tx) => applyTask(tx, taskId, { type: 'start-blocked', failure: { kind: 'agent-unavailable', availability: probe } }, clock.now()));
       throw new Error('agent unavailable');
     }
     const caps = probe.capabilities;
@@ -452,7 +455,7 @@ export class RunOrchestrator {
       transcriptFile: this.d.transcriptFile(runId),
       state: { status: 'preparing', since: at },
     };
-    uow.transaction((tx) => {
+    await uow.write((tx) => {
       tx.runs.put(run, null);
       tx.appendEvent({ type: 'run.transitioned', runId, taskId, from: null, to: run.state });
       const t = tx.tasks.get(taskId) as Task;
@@ -461,20 +464,20 @@ export class RunOrchestrator {
       applyTask(tx, taskId, { type: 'run-started', runId, workspaceId: ws.id }, at);
     });
 
-    if (!auth.ok) return this.failStart(task, runId, auth.failure);
+    if (!auth.ok) return await this.failStart(task, runId, auth.failure);
     const secretEnv = auth.secretEnv;
     const host = await this.d.hosts.create({ runId, secrets: secretEnv.map((s) => s.secret) });
     if (next.kind === 'first' && project.workspaceSetup.setupCommand) {
       const setup = await runSetupCommand(host, ws.path, project.workspaceSetup.setupCommand);
-      if (setup !== null) return this.failStart(task, runId, { kind: 'workspace-error', stage: 'setup', message: setup });
+      if (setup !== null) return await this.failStart(task, runId, { kind: 'workspace-error', stage: 'setup', message: setup });
     }
     const files = await this.d.workspaces.writeUntracked(ws, rules.files);
-    if (!files.ok) return this.failStart(task, runId, { kind: 'workspace-error', stage: 'setup', message: JSON.stringify(files.error) });
+    if (!files.ok) return await this.failStart(task, runId, { kind: 'workspace-error', stage: 'setup', message: JSON.stringify(files.error) });
 
     let labeoMcp: LabeoMcpEndpoint | null = null;
     if (caps.labeoMcp === 'yes' && this.d.labeoMcp) {
       const ep = await this.d.labeoMcp.gateway.open({ runId, taskId, tools: LABEO_RUN_TOOLS });
-      if (!ep.ok) return this.failStart(task, runId, { kind: 'protocol-error', message: `Labeo MCP could not start: ${ep.error}` });
+      if (!ep.ok) return await this.failStart(task, runId, { kind: 'protocol-error', message: `Labeo MCP could not start: ${ep.error}` });
       labeoMcp = ep.value;
     }
     await this.d.hooks?.reached?.('before-spawn', runId);
@@ -517,7 +520,7 @@ export class RunOrchestrator {
       this.live.set(runId, live);
       if (!spawned) {
         spawned = true;
-        uow.transaction((tx) => applyRun(tx, runId, { type: 'spawned', pid: -1, sessionRef: null }, clock.now()));
+        await uow.write((tx) => applyRun(tx, runId, { type: 'spawned', pid: -1, sessionRef: null }, clock.now()));
         // A follow-up turn shows the user's message in the same thread, then the agent's reply below it. Attachments ride on
         // that line (or on a first run's start line, shown under the instruction), so the chat reloads with them.
         if (next.kind === 'follow-up') say('message', next.message, [], 'user', attached.saved);
@@ -530,7 +533,7 @@ export class RunOrchestrator {
           if (e.kind === 'session-started' && e.sessionRef !== null) {
             // Not a transition: the running run learns its session id (needed to resume after a crash).
             const ref = e.sessionRef;
-            uow.transaction((tx) => {
+            await uow.write((tx) => {
               const r = tx.runs.get(runId);
               if (r && (r.state.status === 'running' || r.state.status === 'awaiting-input')) tx.runs.put({ ...r, state: { ...r.state, sessionRef: ref } }, tx.runs.revisionOf(runId));
             });
@@ -538,7 +541,7 @@ export class RunOrchestrator {
             const decisionId = this.d.ids.next<DecisionId>();
             live.tokens.set(decisionId, e.token);
             const req = { id: decisionId, taskId, origin: { kind: 'agent-live', runId, token: e.token }, prompt: e.prompt, explanation: null, status: { state: 'open' }, createdAt: clock.now() } as AnyDecisionRequest;
-            uow.transaction((tx) => {
+            await uow.write((tx) => {
               tx.decisions.put(req, null);
               tx.appendEvent({ type: 'decision.opened', decisionId, taskId });
               applyRun(tx, runId, { type: 'decision-needed', decisionId }, clock.now());
@@ -566,7 +569,7 @@ export class RunOrchestrator {
         this.live.delete(runId);
       }
       // A decision whose process is gone can't be answered any more (live approval, blocked Labeo MCP call).
-      uow.transaction((tx) => {
+      await uow.write((tx) => {
         for (const d of tx.decisions.listOpen()) {
           if ((d.origin.kind === 'agent-live' || d.origin.kind === 'labeo-mcp') && d.origin.runId === runId) {
             tx.decisions.put({ ...d, status: { state: 'void', reason: 'superseded', at: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(d.id));
@@ -651,10 +654,10 @@ export class RunOrchestrator {
           ? { mode: withText(cont, planInstruction), model: plan.planModel, planOnly: true }
           : { mode: cont, model: plan.model, planOnly: false };
       }
-      this.setRunAgent(runId, slot.agentId, step.model, failedOverFrom);
+      await this.setRunAgent(runId, slot.agentId, step.model, failedOverFrom);
     }
     if (route) this.turnMemo.set(taskId, { tier, source: route.source, escalated, testsFailed: reportsTestFailure(report?.finalMessage), model: plan.model });
-    if (startError !== null) { await this.d.labeoMcp?.gateway.close(runId); return this.failStart(task, runId, { kind: 'protocol-error', message: startError }); }
+    if (startError !== null) { await this.d.labeoMcp?.gateway.close(runId); return await this.failStart(task, runId, { kind: 'protocol-error', message: startError }); }
     await this.d.labeoMcp?.gateway.close(runId); // revoked: later calls get run-ended
     if (!report) report = { outcome: { kind: 'crashed', exitCode: null }, sessionRef: null, finalMessage: null, usage: null, claimedTouchedPaths: [] };
     // Stop (M6): the user ended the run early. Keep and collect what it did instead of cancelling the task.
@@ -667,15 +670,15 @@ export class RunOrchestrator {
     }
     const finalReport = report;
     say('status', END_LINE[finalReport.outcome.kind] + (finalReport.outcome.kind === 'agent-error' ? ` ${finalReport.outcome.message.slice(0, 200)}` : ''));
-    const afterFinish = uow.transaction((tx) => applyRun(tx, runId, { type: 'finished', report: finalReport }, clock.now()));
+    const afterFinish = await uow.write((tx) => applyRun(tx, runId, { type: 'finished', report: finalReport }, clock.now()));
     if (afterFinish.state.status === 'collecting') {
       await this.d.hooks?.reached?.('collecting', runId);
       await this.collect(task, runId, ws, startSha, finalReport.finalMessage, finalReport.usage, finalReport.outcome.kind === 'asked-user' ? deferred?.id ?? null : null);
     } else if (afterFinish.state.status === 'failed') {
       const failure = afterFinish.state.failure;
-      uow.transaction((tx) => applyTask(tx, taskId, { type: 'run-failed', runId, attempt: run.sequence, failure, retryAt: null }, clock.now()));
+      await uow.write((tx) => applyTask(tx, taskId, { type: 'run-failed', runId, attempt: run.sequence, failure, retryAt: null }, clock.now()));
     } else if (afterFinish.state.status === 'cancelled') {
-      uow.transaction((tx) => applyTask(tx, taskId, { type: 'cancel' }, clock.now()));
+      await uow.write((tx) => applyTask(tx, taskId, { type: 'cancel' }, clock.now()));
     }
     await this.d.hooks?.reached?.('finished', runId);
     return runId;
@@ -686,7 +689,7 @@ export class RunOrchestrator {
     const snap = await this.d.workspaces.snapshot(ws, `labeo: run ${runId}`);
     this.d.turns?.delete(task.id);
     if (!snap.ok) {
-      uow.transaction((tx) => {
+      await uow.write((tx) => {
         applyRun(tx, runId, { type: 'collect-failed', failure: { kind: 'workspace-error', stage: 'snapshot', message: JSON.stringify(snap.error) } }, clock.now());
         applyTask(tx, task.id, { type: 'run-failed', runId, attempt: 1, failure: { kind: 'workspace-error', stage: 'snapshot', message: 'checkpoint failed' }, retryAt: null }, clock.now());
       });
@@ -697,7 +700,7 @@ export class RunOrchestrator {
       ? this.d.checkpoints.getTurn(task.id, String(snap.value.sha).slice(5))
       : null;
     const skipped = turnMeta?.files.filter((f) => f.kind === 'not-checkpointed') ?? [];
-    uow.transaction((tx) => {
+    await uow.write((tx) => {
       const prev = tx.workspaces.get(ws.id) ?? ws;
       tx.workspaces.put({ ...prev, state: { status: 'ready', since: clock.now(), headSha: snap.value.sha } }, tx.workspaces.revisionOf(ws.id));
       if (askedDecisionId !== null) {
@@ -771,9 +774,9 @@ export class RunOrchestrator {
     return { ok: true, mode: 'subscription-login', secretEnv: [], source: null };
   }
 
-  private failStart(task: Task, runId: RunId, failure: Failure): RunId {
+  private async failStart(task: Task, runId: RunId, failure: Failure): Promise<RunId> {
     const { uow, clock } = this.d;
-    uow.transaction((tx) => {
+    await uow.write((tx) => {
       applyRun(tx, runId, { type: 'prepare-failed', failure }, clock.now());
       applyTask(tx, task.id, { type: 'run-failed', runId, attempt: 1, failure, retryAt: null }, clock.now());
     });
@@ -800,7 +803,7 @@ export class RunOrchestrator {
       if (answer.kind !== 'question' && answer.kind !== 'choice') return false;
       const origin = decision.origin;
       if (!this.d.labeoMcp?.resolve(origin.callId, answer)) return false; // the call already returned `pending` or the run ended
-      uow.transaction((tx) => {
+      await uow.write((tx) => {
         tx.decisions.put({ ...decision, status: { state: 'answered', answer, answeredAt: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(decisionId));
         tx.appendEvent({ type: 'decision.closed', decisionId, taskId: decision.taskId });
         applyRun(tx, origin.runId, { type: 'answer-delivered' }, clock.now());
@@ -811,7 +814,7 @@ export class RunOrchestrator {
     if (decision.origin.kind === 'agent-turn-ended') {
       if (answer.kind !== 'question' && answer.kind !== 'choice') return false;
       const origin = decision.origin;
-      return uow.transaction((tx) => {
+      return await uow.write((tx) => {
         const task = tx.tasks.get(decision.taskId);
         const run = tx.runs.get(origin.runId);
         if (task?.state.status !== 'needs-decision' || task.state.workspaceId === null || !run) return false;
@@ -852,7 +855,7 @@ export class RunOrchestrator {
       && p.kind === 'permission' && (p.tool === 'Bash' || p.tool === 'PowerShell') && typeof p.detail === 'string') {
       try { this.d.approvals?.allowCommand(decision.taskId, p.detail); } catch { /* the answer still counts for this run */ }
     }
-    uow.transaction((tx) => {
+    await uow.write((tx) => {
       tx.decisions.put({ ...decision, status: { state: 'answered', answer: delivered, answeredAt: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(decisionId));
       tx.appendEvent({ type: 'decision.closed', decisionId, taskId: decision.taskId });
       applyRun(tx, runId, { type: 'answer-delivered' }, clock.now());
@@ -881,7 +884,7 @@ export class RunOrchestrator {
     if (!live) return false;
     const { uow, clock } = this.d;
     this.stopping.add(runId);
-    uow.transaction((tx) => {
+    await uow.write((tx) => {
       const run = tx.runs.get(runId);
       if (run?.state.status !== 'awaiting-input') return;
       const decisionId = run.state.decisionId;

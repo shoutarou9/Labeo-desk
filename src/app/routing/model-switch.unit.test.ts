@@ -24,14 +24,14 @@ function setup(status: Task['state']['status'], lastAgent: AgentId = CLAUDE_ID) 
     appendEvent: () => {},
   };
   const adapters = new Map([[CLAUDE_ID, { id: CLAUDE_ID }], [CURSOR_ID, { id: CURSOR_ID }]]);
-  const svc = new TaskViewService({ uow: { transaction: (f: (x: typeof tx) => unknown) => f(tx) }, adapters: { get: (id: AgentId) => adapters.get(id) ?? null } } as never);
+  const svc = new TaskViewService({ uow: { transaction: (f: (x: typeof tx) => unknown) => f(tx), write: (f: (x: typeof tx) => unknown) => Promise.resolve(f(tx)) }, adapters: { get: (id: AgentId) => adapters.get(id) ?? null } } as never);
   return { svc, task: () => task };
 }
 
 describe('model pick per message', () => {
-  it('same-agent model change keeps the session', () => {
+  it('same-agent model change keeps the session', async () => {
     const { svc, task } = setup('review');
-    expect(svc.setAgentModel('t1' as TaskId, CLAUDE_ID, 'claude-opus-5-5')).toBe(true);
+    expect(await svc.setAgentModel('t1' as TaskId, CLAUDE_ID, 'claude-opus-5-5')).toBe(true);
     expect(task().agentId).toBe(CLAUDE_ID);
     expect(task().model).toBe('claude-opus-5-5');
     expect(task().agentSwitch).toBeUndefined();
@@ -42,9 +42,9 @@ describe('model pick per message', () => {
     expect(followUpMode(next, task())).toEqual({ kind: 'resume', sessionRef: 'sess-1', message: 'Now add tests' });
   });
 
-  it('cross-agent model change starts a new session with the handoff', () => {
+  it('cross-agent model change starts a new session with the handoff', async () => {
     const { svc, task } = setup('review');
-    expect(svc.setAgentModel('t1' as TaskId, CURSOR_ID, 'gpt-5')).toBe(true);
+    expect(await svc.setAgentModel('t1' as TaskId, CURSOR_ID, 'gpt-5')).toBe(true);
     expect(task().agentId).toBe(CURSOR_ID);
     expect(task().model).toBe('gpt-5');
     expect(task().effort).toBeNull(); // efforts belong to the other agent's model
@@ -63,10 +63,10 @@ describe('model pick per message', () => {
     expect(seed).toContain('Current request: Now add tests');
   });
 
-  it('switching back to the session agent before sending cancels the pending handoff', () => {
+  it('switching back to the session agent before sending cancels the pending handoff', async () => {
     const { svc, task } = setup('review');
-    svc.setAgentModel('t1' as TaskId, CURSOR_ID, null);
-    svc.setAgentModel('t1' as TaskId, CLAUDE_ID, null);
+    await svc.setAgentModel('t1' as TaskId, CURSOR_ID, null);
+    await svc.setAgentModel('t1' as TaskId, CLAUDE_ID, null);
     expect(task().agentSwitch).toBeUndefined();
     expect(turnStart(followUp('x'), task(), { agentId: CLAUDE_ID })).toEqual({ agentId: CLAUDE_ID, switched: false });
   });
@@ -77,20 +77,20 @@ describe('model pick per message', () => {
     expect(turnStart(followUp('x'), t, { agentId: CURSOR_ID })).toEqual({ agentId: CURSOR_ID, switched: false });
   });
 
-  it('no change allowed while a run is in progress', () => {
+  it('no change allowed while a run is in progress', async () => {
     for (const status of ['queued', 'running', 'needs-decision'] as const) {
       expect(canSwitchModel(status)).toBe(false);
       const { svc, task } = setup(status);
-      expect(svc.setAgentModel('t1' as TaskId, CURSOR_ID, 'gpt-5')).toBe(false);
-      expect(svc.setAgentModel('t1' as TaskId, CLAUDE_ID, 'claude-opus-5-5')).toBe(false);
+      expect(await svc.setAgentModel('t1' as TaskId, CURSOR_ID, 'gpt-5')).toBe(false);
+      expect(await svc.setAgentModel('t1' as TaskId, CLAUDE_ID, 'claude-opus-5-5')).toBe(false);
       expect(task().agentId).toBe(CLAUDE_ID);
       expect(task().model).toBe('claude-sonnet-5-5');
     }
     expect(canSwitchModel('review')).toBe(true);
   });
 
-  it('rejects an unknown agent', () => {
+  it('rejects an unknown agent', async () => {
     const { svc } = setup('review');
-    expect(svc.setAgentModel('t1' as TaskId, 'nope' as AgentId, null)).toBe(false);
+    expect(await svc.setAgentModel('t1' as TaskId, 'nope' as AgentId, null)).toBe(false);
   });
 });

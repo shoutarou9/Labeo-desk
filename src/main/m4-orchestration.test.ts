@@ -44,7 +44,7 @@ function labeo(dataRoot = dir('data'), states: VendorSignInState[] = []) {
 async function task(a: ReturnType<typeof composeHeadless>, instruction: string) {
   const p = await a.projects.add(repo());
   if (!p.ok) throw new Error('add failed');
-  const t = a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction });
+  const t = await a.tasks.create({ projectId: p.value.id, agentId: CURSOR_AGENT_ID, instruction });
   if (!t.ok) throw new Error('create failed');
   return t.value.id;
 }

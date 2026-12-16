@@ -54,7 +54,7 @@ describe('chat attachments', () => {
     const tokens = [...img.staged, ...md.staged].map((s) => s.token);
     expect(a.attachments.stagedDataUrl(tokens[0]!)).toMatch(/^data:image\/png;base64,/);
 
-    const r = a.taskView.create({ projectId: p.value.id, agentId: FAKE, title: '', instruction: 'scenario:write-files', ruleSetIds: [], start: true, attachments: tokens });
+    const r = await a.taskView.create({ projectId: p.value.id, agentId: FAKE, title: '', instruction: 'scenario:write-files', ruleSetIds: [], start: true, attachments: tokens });
     if (!r.ok) throw new Error(JSON.stringify(r.error));
     const id = r.value;
     await a.scheduler.idle();
@@ -75,7 +75,7 @@ describe('chat attachments', () => {
 
     // A follow-up with one more file: on the user's message line of the new run.
     const extra = a.attachments.stageBytes('data.csv', 'text/csv', new TextEncoder().encode('a,b\n1,2'), 0);
-    expect(a.taskView.followUp(id, 'scenario:write-files', extra.staged.map((s) => s.token))).toBe(true);
+    expect(await a.taskView.followUp(id, 'scenario:write-files', extra.staged.map((s) => s.token))).toBe(true);
     await a.scheduler.idle();
     const run2 = a.taskView.get(id)!.task.runIds[1]! as RunId;
     const user = a.taskView.activity(id).find((l) => l.runId === run2 && l.source === 'user');

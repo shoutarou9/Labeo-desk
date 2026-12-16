@@ -110,7 +110,7 @@ export class LabeoMcpService implements LabeoMcpHandler {
     const prompt = first
       ? { kind: 'choice' as const, text: input.question, options: [first, ...rest] as const }
       : { kind: 'question' as const, text: input.question, suggestedAnswers: [] };
-    const opened = uow.transaction((tx) => {
+    const opened = await uow.write((tx) => {
       const run = tx.runs.get(ctx.runId);
       if (!run || run.state.status !== 'running') return false; // one open decision per run (the run is already waiting)
       const req = { id: decisionId, taskId: ctx.taskId, origin: { kind: 'labeo-mcp', runId: ctx.runId, callId: ctx.callId, pendingAt }, prompt, explanation: input.why ? { what: input.question, why: input.why, risk: 'unknown', conceptId: null } : null, status: { state: 'open' }, createdAt: clock.now() } as AnyDecisionRequest;
@@ -130,7 +130,7 @@ export class LabeoMcpService implements LabeoMcpHandler {
     if (outcome.kind === 'answered') return { ok: true, value: { tool: 'labeo_request_decision', status: outcome } };
     if (outcome.kind === 'run-ended') return { ok: false, error: { kind: 'run-ended' } };
     // Pending: the decision stays open and is answered after the turn (a resume run); the agent ends its turn now.
-    uow.transaction((tx) => {
+    await uow.write((tx) => {
       const d = tx.decisions.get(decisionId);
       if (!d || d.status.state !== 'open') return;
       tx.decisions.put({ ...d, origin: { kind: 'agent-turn-ended', runId: ctx.runId } } as AnyDecisionRequest, tx.decisions.revisionOf(decisionId));

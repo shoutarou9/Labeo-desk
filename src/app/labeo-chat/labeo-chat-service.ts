@@ -34,13 +34,13 @@ export interface LabeoChatDeps {
    */
   readonly unavailable?: (agentId: AgentId) => Promise<FallbackReason | null>;
   readonly taskView: {
-    create(req: NewTaskRequest): Result<TaskId, unknown>;
-    followUp(taskId: TaskId, message: string, attachments?: readonly string[]): boolean;
+    create(req: NewTaskRequest): Promise<Result<TaskId, unknown>>;
+    followUp(taskId: TaskId, message: string, attachments?: readonly string[]): Promise<boolean>;
     get(taskId: TaskId): TaskDetail | null;
     /** Deletes an agent session: stops a live run first, then Labeo's records, run files and checkpoints (never project files). */
     remove(taskId: TaskId): Promise<boolean>;
-    setModel(taskId: TaskId, model: string | null): boolean;
-    setEffort(taskId: TaskId, effort: string | null): boolean;
+    setModel(taskId: TaskId, model: string | null): Promise<boolean>;
+    setEffort(taskId: TaskId, effort: string | null): Promise<boolean>;
   };
   readonly activity: { read(runId: RunId, afterSeq?: number): ActivityEntry[] };
   /** Answers an open decision (orchestrator.answer). Used when the user replies to an old-style question decision. */
@@ -146,7 +146,7 @@ export class LabeoChatService {
    * Records the message and routes it. Resolves with the chat id at once; `done` settles when the handoff (or the
    * choice card) is recorded. Routing may take a model call, so the IPC handler does not wait for it.
    */
-  send(req: SendRequest): Result<{ readonly chatId: string; readonly done: Promise<void> }, SendError> {
+  async send(req: SendRequest): Promise<Result<{ readonly chatId: string; readonly done: Promise<void> }, SendError>> {
     const text = req.text.trim();
     if (!text) return { ok: false, error: 'empty' };
     const at = this.d.clock.now();
@@ -162,9 +162,9 @@ export class LabeoChatService {
     if (req.models) chat = { ...chat, models: { ...(chat.models ?? {}), ...req.models } };
     const userEntry: LabeoEntry = { kind: 'user', id: this.d.ids.next<string>(), at, text, attachmentNames: req.attachmentNames.slice(0, 20) };
     const summary = this.summary(chat);
-    this.save({ ...chat, updatedAt: at, entries: [...chat.entries, userEntry] });
-    const done = this.dispatch(chat.id, userEntry.id, text, req.attachments, req.agent, summary, req.files ?? []).catch(() => {
-      this.append(chat.id, { kind: 'notice', id: this.d.ids.next<string>(), at: this.d.clock.now(), code: 'handoff-failed', agentId: null });
+    await this.save({ ...chat, updatedAt: at, entries: [...chat.entries, userEntry] });
+    const done = this.dispatch(chat.id, userEntry.id, text, req.attachments, req.agent, summary, req.files ?? []).catch(async () => {
+      await this.append(chat.id, { kind: 'notice', id: this.d.ids.next<string>(), at: this.d.clock.now(), code: 'handoff-failed', agentId: null });
     });
     return { ok: true, value: { chatId: chat.id, done } };
   }
@@ -177,7 +177,7 @@ export class LabeoChatService {
    * pair and file. Agents write straight to the project folder, so this cannot block the write; it makes sure one
    * chat never overwrites another's work without the user knowing.
    */
-  filesTouched(taskId: TaskId, runId: RunId, paths: readonly string[]): void {
+  async filesTouched(taskId: TaskId, runId: RunId, paths: readonly string[]): Promise<void> {
     if (paths.length === 0) return;
     let mine = this.touched.get(taskId);
     if (!mine || mine.runId !== runId) { mine = { runId, files: new Set() }; this.touched.set(taskId, mine); }
@@ -198,19 +198,19 @@ export class LabeoChatService {
         const key = `${[taskId, otherId].sort().join('|')}|${fileKey(p)}`;
         if (this.warned.has(key)) continue;
         this.warned.add(key);
-        this.warnSameFile(taskId, otherId, p);
+        await this.warnSameFile(taskId, otherId, p);
       }
     }
   }
 
-  private warnSameFile(a: TaskId, b: TaskId, path: string): void {
+  private async warnSameFile(a: TaskId, b: TaskId, path: string): Promise<void> {
     const ca = this.chatOfTask(a);
     const cb = this.chatOfTask(b);
     const nameOf = (c: LabeoChat | null, id: TaskId) => c?.title ?? this.d.uow.transaction((tx) => tx.tasks.get(id)?.title) ?? '';
     const at = this.d.clock.now();
     for (const [c, other, otherId] of [[ca, cb, b], [cb, ca, a]] as const) {
       if (!c) continue;
-      this.append(c.id, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'same-file', agentId: null, path, other: nameOf(other, otherId) });
+      await this.append(c.id, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'same-file', agentId: null, path, other: nameOf(other, otherId) });
     }
   }
 
@@ -224,24 +224,24 @@ export class LabeoChatService {
     const c = this.d.store.get(chatId);
     const card = c?.entries.find((e): e is Extract<LabeoEntry, { kind: 'choice' }> => e.kind === 'choice' && e.id === entryId);
     if (!c || !card || card.resolved || !card.options.includes(agentId)) return false;
-    this.save({ ...c, updatedAt: this.d.clock.now(), entries: c.entries.map((e) => (e === card ? { ...card, resolved: { agentId } } : e)) });
+    await this.save({ ...c, updatedAt: this.d.clock.now(), entries: c.entries.map((e) => (e === card ? { ...card, resolved: { agentId } } : e)) });
     await this.handoff(chatId, card.userEntryId, card.text, card.attachments, agentId, '', 'choice', this.summary(c, card.userEntryId));
     return true;
   }
 
   /** Remembers the composer's model picks for this chat (merged per agent). */
-  setModels(chatId: string, models: LabeoModelPicks): boolean {
+  async setModels(chatId: string, models: LabeoModelPicks): Promise<boolean> {
     const c = this.d.store.get(chatId);
     if (!c) return false;
-    this.save({ ...c, models: { ...(c.models ?? {}), ...models } });
+    await this.save({ ...c, models: { ...(c.models ?? {}), ...models } });
     return true;
   }
 
-  rename(chatId: string, title: string): boolean {
+  async rename(chatId: string, title: string): Promise<boolean> {
     const c = this.d.store.get(chatId);
     const name = title.trim();
     if (!c || !name || name.length > 200) return false;
-    this.save({ ...c, title: name });
+    await this.save({ ...c, title: name });
     return true;
   }
 
@@ -262,7 +262,8 @@ export class LabeoChatService {
       if (!(await this.d.taskView.remove(id))) return null;
       removed.push(id);
     }
-    this.d.uow.transaction((tx) => { this.d.store.remove(chatId); tx.appendEvent({ type: 'labeo-chat.updated', chatId }); });
+    this.d.store.remove(chatId);
+    await this.d.uow.write((tx) => { tx.appendEvent({ type: 'labeo-chat.updated', chatId }); });
     return removed;
   }
 
@@ -275,7 +276,7 @@ export class LabeoChatService {
     const run = this.d.uow.transaction((tx) => tx.runs.get(runId));
     if (!LIVE_RUN.includes(to.status) && this.touched.get(taskId)?.runId === runId) this.touched.delete(taskId);
     if (!run) return;
-    if (ENDED_RUN.includes(to.status)) this.recordTiming(taskId, runId, to.since);
+    if (ENDED_RUN.includes(to.status)) await this.recordTiming(taskId, runId, to.since);
     if (to.status === 'succeeded') { this.blockedAgents.delete(run.agentId); return; }
     if (to.status !== 'failed') return;
     const reason = blockOf(to.failure);
@@ -307,8 +308,9 @@ export class LabeoChatService {
    * user entry and a turn ('direct') in the Labeo chat, placed in time order. Nothing is deleted: the session keeps all
    * its runs and messages. Idempotent: a run that already starts a turn is skipped. Returns the number of turns added.
    */
-  foldSessions(): number {
+  async foldSessions(): Promise<number> {
     let added = 0;
+    const pending: Promise<void>[] = [];
     for (const c of this.d.store.list()) {
       const all = c.entries.filter((e): e is Handoff => e.kind === 'handoff');
       const fresh: LabeoEntry[] = [];
@@ -337,9 +339,10 @@ export class LabeoChatService {
       if (fresh.length === 0) continue;
       const entries = mergeByTime(c.entries, fresh);
       const updatedAt = entries.reduce((a, e) => (e.at > a ? e.at : a), c.updatedAt);
-      this.save({ ...c, updatedAt, entries });
+      pending.push(this.save({ ...c, updatedAt, entries }));
       added += fresh.length / 2;
     }
+    await Promise.all(pending);
     return added;
   }
 
@@ -357,7 +360,7 @@ export class LabeoChatService {
    * A run of a turn ended: stores how fast the reply came on that turn (send → first streamed chunk, send → end), all
    * from main's own clock. A later run of the same turn (retry, answer) updates it. Best effort: never throws.
    */
-  private recordTiming(taskId: TaskId, runId: RunId, endedAt: string): void {
+  private async recordTiming(taskId: TaskId, runId: RunId, endedAt: string): Promise<void> {
     for (const c of this.d.store.list()) {
       const all = c.entries.filter((e): e is Handoff => e.kind === 'handoff');
       const task = this.d.uow.transaction((tx) => tx.tasks.get(taskId));
@@ -373,7 +376,7 @@ export class LabeoChatService {
       }
       const timing: ReplyTiming = { firstTokenMs: first === null ? null : Math.max(0, first - sent), totalMs: Math.max(0, Date.parse(endedAt) - sent) };
       if (!Number.isFinite(timing.totalMs)) return;
-      this.save({ ...c, entries: c.entries.map((e) => (e === h ? { ...h, timing } : e)) });
+      await this.save({ ...c, entries: c.entries.map((e) => (e === h ? { ...h, timing } : e)) });
       return;
     }
   }
@@ -400,7 +403,7 @@ export class LabeoChatService {
       unavailable: (id) => this.unavailable(id),
     });
     if (r.kind === 'none') {
-      this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at: this.d.clock.now(), code: 'no-agent', agentId: null });
+      await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at: this.d.clock.now(), code: 'no-agent', agentId: null });
       return;
     }
     await this.handoff(chatId, userEntryId, withTargetFiles(r.text, files), attachments, r.agentId, '', r.by, summary, r.fallback);
@@ -428,32 +431,32 @@ export class LabeoChatService {
     if (previous && continuing && previousChild) {
       const child = previousChild;
       if (!child.controls.followUp) {
-        this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'busy', agentId });
+        await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'busy', agentId });
         return;
       }
       const runIndex = child.task.runIds.length;
       // The chat's pick applies from this turn on, like a pick in the child's own composer.
       // Not manual: clear a model left on the session by an earlier manual turn, so routing decides again.
       const want: LabeoModelPick = pick ?? { model: null, effort: null };
-      if ((child.task.model ?? null) !== want.model) this.d.taskView.setModel(previous.childTaskId, want.model);
-      if ((child.task.effort ?? null) !== want.effort) this.d.taskView.setEffort(previous.childTaskId, want.effort);
-      if (!this.d.taskView.followUp(previous.childTaskId, message, attachments)) {
-        this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
+      if ((child.task.model ?? null) !== want.model) await this.d.taskView.setModel(previous.childTaskId, want.model);
+      if ((child.task.effort ?? null) !== want.effort) await this.d.taskView.setEffort(previous.childTaskId, want.effort);
+      if (!(await this.d.taskView.followUp(previous.childTaskId, message, attachments))) {
+        await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
         return;
       }
-      this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: previous.childTaskId, runIndex, reused: true, ...model, ...fb });
+      await this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: previous.childTaskId, runIndex, reused: true, ...model, ...fb });
       return;
     }
-    const created = this.d.taskView.create({
+    const created = await this.d.taskView.create({
       projectId: c.projectId, agentId, title: titleOf(text, 40), instruction: message, ruleSetIds: [], start: true,
       ...(pick ? { model: pick.model, effort: pick.effort } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     });
     if (!created.ok) {
-      this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
+      await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
       return;
     }
-    this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: created.value, runIndex: 0, reused: false, ...model, ...fb });
+    await this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: created.value, runIndex: 0, reused: false, ...model, ...fb });
   }
 
   /** Sends the user's reply to the waiting thread and resumes it, with the original question as context. */
@@ -461,7 +464,7 @@ export class LabeoChatService {
     const h = w.handoff;
     const at = this.d.clock.now();
     const child = this.d.taskView.get(h.childTaskId);
-    if (!child) { this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId: h.agentId }); return; }
+    if (!child) { await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId: h.agentId }); return; }
     const runIndex = child.task.runIds.length;
     const entry = (): LabeoEntry => ({ kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId: h.agentId, reason: '', by: 'reply', childTaskId: h.childTaskId, runIndex, reused: true, ...(h.model ? { model: h.model } : {}) });
     if (w.decision && this.d.answer) {
@@ -469,15 +472,15 @@ export class LabeoChatService {
       const live = w.decision.origin.kind === 'labeo-mcp';
       if (await this.d.answer(w.decision.id, { kind: 'question', text })) {
         // A live (blocked) tool call continues inside the current run, so the existing handoff keeps showing it.
-        if (!live) this.append(chatId, entry());
+        if (!live) await this.append(chatId, entry());
         return;
       }
     }
-    if (!child.controls.followUp || !this.d.taskView.followUp(h.childTaskId, replyMessage(w.question, text), attachments)) {
-      this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: child.controls.followUp ? 'handoff-failed' : 'busy', agentId: h.agentId });
+    if (!child.controls.followUp || !(await this.d.taskView.followUp(h.childTaskId, replyMessage(w.question, text), attachments))) {
+      await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: child.controls.followUp ? 'handoff-failed' : 'busy', agentId: h.agentId });
       return;
     }
-    this.append(chatId, entry());
+    await this.append(chatId, entry());
   }
 
   /** The latest handoff, when its agent is waiting for the user's reply. */
@@ -489,13 +492,14 @@ export class LabeoChatService {
     return s.status === 'waiting' && s.question ? { handoff: last, question: s.question, decision: s.questionDecision } : null;
   }
 
-  private append(chatId: string, entry: LabeoEntry): void {
+  private async append(chatId: string, entry: LabeoEntry): Promise<void> {
     const c = this.d.store.get(chatId);
-    if (c) this.save({ ...c, updatedAt: entry.at, entries: [...c.entries, entry] });
+    if (c) await this.save({ ...c, updatedAt: entry.at, entries: [...c.entries, entry] });
   }
 
-  private save(chat: LabeoChat): void {
-    this.d.uow.transaction((tx) => { this.d.store.put(chat); tx.appendEvent({ type: 'labeo-chat.updated', chatId: chat.id }); });
+  private save(chat: LabeoChat): Promise<void> {
+    this.d.store.put(chat);
+    return this.d.uow.write((tx) => { tx.appendEvent({ type: 'labeo-chat.updated', chatId: chat.id }); });
   }
 
   private taskExists(id: TaskId): boolean { return this.d.uow.transaction((tx) => tx.tasks.get(id) !== null); }

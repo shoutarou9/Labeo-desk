@@ -82,7 +82,7 @@ async function greetingRun(agentId: AgentId) {
   const { a, seen, activity } = await labeo(agentId, (d) => (d.prompt.kind === 'choice' ? { kind: 'choice', optionId: d.prompt.options.find((o) => o.label === 'hello')?.id ?? d.prompt.options[0].id } : d.prompt.kind === 'question' ? { kind: 'question', text: 'hello' } : null));
   const p = await a.projects.add(repo());
   if (!p.ok) throw new Error('add failed');
-  const t = a.tasks.create({ projectId: p.value.id, agentId, instruction: greetingInstruction(agentId) });
+  const t = await a.tasks.create({ projectId: p.value.id, agentId, instruction: greetingInstruction(agentId) });
   if (!t.ok) throw new Error('create failed');
   const runId = await a.orchestrator.run(t.value.id);
   const run = a.uow.transaction((tx) => tx.runs.get(runId));
@@ -111,7 +111,7 @@ describe.runIf(CLAUDE)('M5 with the real Claude Code CLI', () => {
     const { a, seen } = await labeo(CLAUDE_AGENT_ID, () => null, 4000);
     const p = await a.projects.add(repo());
     if (!p.ok) throw new Error('add failed');
-    const t = a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, instruction: 'Call the mcp__labeo__labeo_request_decision tool to ask me which colour the button should be (no options). If the answer says pending, end your turn right away with one short sentence.' });
+    const t = await a.tasks.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, instruction: 'Call the mcp__labeo__labeo_request_decision tool to ask me which colour the button should be (no options). If the answer says pending, end your turn right away with one short sentence.' });
     if (!t.ok) throw new Error('create failed');
     const runId = await a.orchestrator.run(t.value.id);
     const run = a.uow.transaction((tx) => tx.runs.get(runId));

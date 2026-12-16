@@ -39,9 +39,30 @@ import type { LabeoMcpEndpoint, LabeoMcpToolName } from './mcp';
 
 // ---- Persistence -------------------------------------------------------------
 
+/**
+ * One recorded save, delete, or outbox append, in the order it happened inside `write`.
+ * `tasks` / `runs` / `workspaces` / `change_sets` / `decisions` / `explanations` only.
+ * Projects stay on the Rust commands `projects:add` and `projects:chats`.
+ */
+export type RecordedChange =
+  | { readonly kind: 'put'; readonly table: 'tasks' | 'runs' | 'workspaces' | 'change_sets' | 'decisions' | 'explanations'; readonly id: string; readonly entity: unknown; readonly expectedRevision: number | null }
+  | { readonly kind: 'remove'; readonly table: 'tasks' | 'runs' | 'workspaces' | 'change_sets' | 'decisions' | 'explanations'; readonly id: string }
+  | { readonly kind: 'event'; readonly id: string; readonly at: IsoTimestamp; readonly event: DomainEvent };
+
+/** Persists a `write` once Node has rolled its local transaction back. Rejects on failure; Node does not save instead. */
+export interface SaveClerk {
+  save(changes: readonly RecordedChange[]): Promise<void>;
+}
+
 export interface UnitOfWork {
   /** Runs `fn` in one SQLite transaction. Events appended inside it are committed atomically with the state. */
   transaction<T>(fn: (tx: Repositories & { appendEvent(e: DomainEvent): void }) => T): T;
+  /**
+   * Same synchronous `fn` as `transaction`, returned as a Promise.
+   * No save clerk: Node commits one transaction, then notifies outbox subscribers.
+   * With a save clerk: runs are queued, the local transaction is always rolled back, and the clerk receives the recorded changes.
+   */
+  write<T>(fn: (tx: Repositories & { appendEvent(e: DomainEvent): void }) => T): Promise<T>;
 }
 
 export interface Repositories {

@@ -289,7 +289,7 @@ async function main(): Promise<void> {
   });
 
   const rl = readline.createInterface({ input: process.stdin });
-  rl.on('line', (line) => {
+  rl.on('line', async (line) => {
     let msg: unknown;
     try { msg = JSON.parse(line); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
@@ -302,7 +302,7 @@ async function main(): Promise<void> {
           const rec = req && typeof req === 'object' && !Array.isArray(req) ? req as Record<string, unknown> : null;
           const projectId = rec && Object.keys(rec).length === 1 && typeof rec.projectId === 'string' ? rec.projectId : '';
           if (projectId.length < 1 || projectId.length > 100 || projectId.includes('\0')) throw new Error('shape');
-          services.uow.transaction((tx) => {
+          await services.uow.write((tx) => {
             const found = tx.projects.get(projectId as ProjectId);
             if (!found) throw new Error('missing');
             tx.appendEvent({ type: 'project.added', projectId: found.id });

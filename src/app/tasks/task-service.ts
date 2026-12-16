@@ -9,8 +9,8 @@ export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 1, backoff: { kind: 'no
 export class TaskService {
   constructor(private readonly d: { readonly uow: Uow; readonly clock: Clock; readonly ids: IdFactory }) {}
 
-  create(req: { readonly projectId: ProjectId; readonly agentId: AgentId; readonly instruction: string; readonly title?: string }): Result<Task, 'project-not-found'> {
-    return this.d.uow.transaction((tx) => {
+  async create(req: { readonly projectId: ProjectId; readonly agentId: AgentId; readonly instruction: string; readonly title?: string }): Promise<Result<Task, 'project-not-found'>> {
+    return this.d.uow.write((tx) => {
       const project = tx.projects.get(req.projectId);
       if (!project) return { ok: false, error: 'project-not-found' };
       const at = this.d.clock.now();

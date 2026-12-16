@@ -89,22 +89,22 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     },
     'tasks:list': () => s.taskView.list(),
     'tasks:get': (r) => s.taskView.getAsync(task(r.taskId)),
-    'tasks:create': (r) => s.taskView.create({ ...r, projectId: r.projectId as ProjectId, agentId: agent(r.agentId), ruleSetIds: r.ruleSetIds as RuleSetId[] }),
-    'tasks:start': (r) => s.taskView.start(task(r.taskId)),
+    'tasks:create': async (r) => await s.taskView.create({ ...r, projectId: r.projectId as ProjectId, agentId: agent(r.agentId), ruleSetIds: r.ruleSetIds as RuleSetId[] }),
+    'tasks:start': async (r) => await s.taskView.start(task(r.taskId)),
     'tasks:stop': (r) => s.taskView.stop(task(r.taskId)),
     'tasks:cancel': (r) => s.taskView.cancel(task(r.taskId)),
-    'tasks:retry': (r) => s.taskView.retry(task(r.taskId)),
-    'tasks:follow-up': (r) => s.taskView.followUp(task(r.taskId), r.message, r.attachments ?? []),
+    'tasks:retry': async (r) => await s.taskView.retry(task(r.taskId)),
+    'tasks:follow-up': async (r) => await s.taskView.followUp(task(r.taskId), r.message, r.attachments ?? []),
     'tasks:open-folder': async (r) => { const p = s.taskView.folderOf(task(r.taskId)); return p ? ui.openPath(p) : false; },
     'tasks:mark-seen': (r) => { s.taskView.markSeen(task(r.taskId)); s.notifications.markTaskRead(task(r.taskId)); return true; },
     'tasks:pin': (r) => s.taskView.pin(task(r.taskId), r.pinned),
     'tasks:snooze': (r) => s.taskView.snooze(task(r.taskId), r.until === null ? null : (new Date(r.until).toISOString() as IsoTimestamp)),
     'tasks:settle': (r) => s.taskView.settle(task(r.taskId), r.settled),
     'tasks:mark-unread': (r) => s.taskView.markUnread(task(r.taskId)),
-    'tasks:rename': (r) => s.taskView.rename(task(r.taskId), r.title),
-    'tasks:set-model': (r) => s.taskView.setModel(task(r.taskId), r.model),
-    'tasks:set-effort': (r) => s.taskView.setEffort(task(r.taskId), r.effort),
-    'tasks:set-agent-model': (r) => s.taskView.setAgentModel(task(r.taskId), agent(r.agentId), r.model),
+    'tasks:rename': async (r) => await s.taskView.rename(task(r.taskId), r.title),
+    'tasks:set-model': async (r) => await s.taskView.setModel(task(r.taskId), r.model),
+    'tasks:set-effort': async (r) => await s.taskView.setEffort(task(r.taskId), r.effort),
+    'tasks:set-agent-model': async (r) => await s.taskView.setAgentModel(task(r.taskId), agent(r.agentId), r.model),
     'agents:models': (r) => s.orchestrator.listModels(agent(r.agentId)),
     'tasks:delete': async (r) => { const ok = await s.taskView.remove(task(r.taskId)); if (ok) { s.notifications.markTaskRead(task(r.taskId)); s.chatApprovals.removeTask(r.taskId); } return ok; },
     'tasks:activity': (r) => s.taskView.activity(task(r.taskId), r.after),
@@ -159,8 +159,8 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     },
     'labeo:list': () => s.labeoChat.list(),
     'labeo:get': (r) => s.labeoChat.get(r.chatId),
-    'labeo:send': (r) => {
-      const sent = s.labeoChat.send({
+    'labeo:send': async (r) => {
+      const sent = await s.labeoChat.send({
         chatId: r.chatId, projectId: r.projectId as ProjectId, text: r.text, agent: r.agent === 'auto' ? 'auto' : agent(r.agent),
         attachments: r.attachments ?? [], attachmentNames: r.attachmentNames ?? [],
         ...(r.models ? { models: r.models } : {}),
@@ -168,9 +168,9 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
       });
       return sent.ok ? { ok: true, chatId: sent.value.chatId } : { ok: false, error: sent.error }; // routing continues; the view follows events
     },
-    'labeo:set-models': (r) => s.labeoChat.setModels(r.chatId, r.models),
+    'labeo:set-models': async (r) => await s.labeoChat.setModels(r.chatId, r.models),
     'labeo:choose': (r) => s.labeoChat.choose(r.chatId, r.entryId, agent(r.agentId)),
-    'labeo:rename': (r) => s.labeoChat.rename(r.chatId, r.title),
+    'labeo:rename': async (r) => await s.labeoChat.rename(r.chatId, r.title),
     // Stops a live run first, then removes the chat, its sessions, their checkpoint refs and pending approvals.
     'labeo:delete': async (r) => {
       const gone = await s.labeoChat.remove(r.chatId);

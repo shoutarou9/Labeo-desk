@@ -19,7 +19,7 @@ function service() {
     appendEvent: () => {},
   };
   const svc = new ProjectService({
-    uow: { transaction: (fn) => fn(tx as never) },
+    uow: { transaction: <T>(fn: (tx: never) => T) => fn(tx as never), write: <T>(fn: (tx: never) => T) => Promise.resolve(fn(tx as never)) },
     repos: { inspect: async () => ({ kind: 'not-a-repo' as const }) },
     clock: { now: () => '2026-01-01T00:00:00.000Z' as never },
     ids: { next: () => `p${++n}` as never },

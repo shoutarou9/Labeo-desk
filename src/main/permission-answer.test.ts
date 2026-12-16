@@ -37,8 +37,8 @@ async function labeo() {
   g(r, 'add', '-A'); g(r, 'commit', '-q', '-m', 'init');
   const p = await a.projects.add(r);
   if (!p.ok) throw new Error('add failed');
-  const start = (instruction: string): TaskId => {
-    const t = a.taskView.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, title: '', instruction, ruleSetIds: [], start: true });
+  const start = async (instruction: string): Promise<TaskId> => {
+    const t = await a.taskView.create({ projectId: p.value.id, agentId: CLAUDE_AGENT_ID, title: '', instruction, ruleSetIds: [], start: true });
     if (!t.ok) throw new Error(JSON.stringify(t.error));
     return t.value;
   };
@@ -53,7 +53,7 @@ const allowOnce = { kind: 'permission', allow: true, remember: 'once' } as const
 describe('live permission answers (Claude, canUseTool)', () => {
   it('"Allow once" right after the prompt appears runs the command', async () => {
     const { a, start } = await labeo();
-    const id = start('scenario:approval');
+    const id = await start('scenario:approval');
     expect(await waitFor(() => detail(a, id).decisions.length === 1, 20_000)).toBe(true);
     // The prompt is announced in the chat (this line used to throw and abort the run).
     expect(lines(a, id)).toContain('Asks to Bash: node -e 1.');
@@ -68,7 +68,7 @@ describe('live permission answers (Claude, canUseTool)', () => {
 
   it('answering after 90 seconds still works', async () => {
     const { a, start } = await labeo();
-    const id = start('scenario:approval');
+    const id = await start('scenario:approval');
     expect(await waitFor(() => detail(a, id).decisions.length === 1, 20_000)).toBe(true);
     const decisionId = detail(a, id).decisions[0]!.id;
     await new Promise((r) => setTimeout(r, 90_000));
@@ -82,7 +82,7 @@ describe('live permission answers (Claude, canUseTool)', () => {
   it('a request whose run has ended is closed by main and answering it returns false without throwing', async () => {
     const { a, start } = await labeo();
     const trigger = path.join(dir('trigger'), 'go');
-    const id = start(`scenario:crash-in-permission trigger=${JSON.stringify(trigger)}`);
+    const id = await start(`scenario:crash-in-permission trigger=${JSON.stringify(trigger)}`);
     expect(await waitFor(() => detail(a, id).decisions.length === 1, 20_000)).toBe(true);
     const decisionId = detail(a, id).decisions[0]!.id;
     fs.writeFileSync(trigger, ''); // the agent process exits while the prompt is open
@@ -94,7 +94,7 @@ describe('live permission answers (Claude, canUseTool)', () => {
 
   it('a double click resolves once: both answers report success, the agent gets one answer', async () => {
     const { a, start } = await labeo();
-    const id = start('scenario:approval');
+    const id = await start('scenario:approval');
     expect(await waitFor(() => detail(a, id).decisions.length === 1, 20_000)).toBe(true);
     const decisionId = detail(a, id).decisions[0]!.id;
     const [first, second] = await Promise.all([a.taskView.answer(decisionId, allowOnce), a.taskView.answer(decisionId, allowOnce)]);

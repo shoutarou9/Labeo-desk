@@ -70,7 +70,7 @@ async function benchAgent(agentId: AgentId): Promise<{ agentId: AgentId; skipped
     // Warm-up turn (not counted): the first spawn pays one-time costs (module loads, CLI start-up caches).
     const runs = [PROMPTS[0]!, ...PROMPTS];
     for (const [i, text] of runs.entries()) {
-      const sent = a.labeoChat.send({ chatId: null, projectId, text, attachments: [], attachmentNames: [], agent: agentId });
+      const sent = await a.labeoChat.send({ chatId: null, projectId, text, attachments: [], attachmentNames: [], agent: agentId });
       if (!sent.ok) { failed++; continue; }
       await sent.value.done;
       const chatId = sent.value.chatId;
