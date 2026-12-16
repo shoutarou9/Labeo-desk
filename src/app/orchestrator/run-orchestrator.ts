@@ -101,6 +101,19 @@ export interface OrchestratorDeps {
     /** Classifier timeout; default 3 s. */
     readonly classifyTimeoutMs?: number;
   };
+  /**
+   * Tauri, when Rust owns saves: the writes before the agent process starts. Absent: this process saves them
+   * (Electron, and Tauri with `LABEO_RUST_READS=0`). A false result is a failed run; this process does not write it instead.
+   */
+  readonly rustRunStart?: RustRunStart;
+}
+
+/** Pre-start saves Rust applies with the run and task rules. */
+export interface RustRunStart {
+  saveWorkspace(workspace: Workspace): Promise<boolean>;
+  startBlocked(taskId: TaskId, failure: Failure): Promise<boolean>;
+  begin(run: Run): Promise<boolean>;
+  prepareFailed(taskId: TaskId, runId: RunId, failure: Failure): Promise<boolean>;
 }
 
 /** One agent prepared to run a session in this run: its adapter, host (with its own secrets), rules and auth. */
@@ -418,11 +431,15 @@ export class RunOrchestrator {
     if (next.kind === 'first') {
       const created = await this.d.workspaces.create({ project, taskId, baseBranch: task.baseBranch, setup: project.workspaceSetup });
       if (!created.ok) {
-        await uow.write((tx) => applyTask(tx, taskId, { type: 'start-blocked', failure: { kind: 'workspace-error', stage: 'create', message: JSON.stringify(created.error) } }, clock.now()));
+        await this.blockStart(taskId, { kind: 'workspace-error', stage: 'create', message: JSON.stringify(created.error) });
         throw new Error('workspace creation failed');
       }
       ws = created.value;
-      await uow.write((tx) => { tx.workspaces.put(ws, null); });
+      if (this.d.rustRunStart) {
+        if (!await this.d.rustRunStart.saveWorkspace(ws)) throw new Error('rust save failed');
+      } else {
+        await uow.write((tx) => { tx.workspaces.put(ws, null); });
+      }
     } else {
       const found = uow.transaction((tx) => tx.workspaces.get(next.workspaceId));
       if (!found) throw new Error('workspace missing');
@@ -431,7 +448,7 @@ export class RunOrchestrator {
     const startSha = ws.state.status === 'ready' || ws.state.status === 'in-use' ? ws.state.headSha : ws.baseSha;
     const probe = await adapter.probe(await this.d.hosts.create({ runId: 'probe' as RunId, secrets: [] }));
     if (probe.status !== 'ready') {
-      await uow.write((tx) => applyTask(tx, taskId, { type: 'start-blocked', failure: { kind: 'agent-unavailable', availability: probe } }, clock.now()));
+      await this.blockStart(taskId, { kind: 'agent-unavailable', availability: probe });
       throw new Error('agent unavailable');
     }
     const caps = probe.capabilities;
@@ -455,14 +472,18 @@ export class RunOrchestrator {
       transcriptFile: this.d.transcriptFile(runId),
       state: { status: 'preparing', since: at },
     };
-    await uow.write((tx) => {
-      tx.runs.put(run, null);
-      tx.appendEvent({ type: 'run.transitioned', runId, taskId, from: null, to: run.state });
-      const t = tx.tasks.get(taskId) as Task;
-      const rev = tx.tasks.revisionOf(taskId);
-      tx.tasks.put({ ...t, runIds: [...t.runIds, runId], agentSwitch: undefined, revision: (rev ?? 0) + 1 }, rev);
-      applyTask(tx, taskId, { type: 'run-started', runId, workspaceId: ws.id }, at);
-    });
+    if (this.d.rustRunStart) {
+      if (!await this.d.rustRunStart.begin(run)) throw new Error('rust save failed');
+    } else {
+      await uow.write((tx) => {
+        tx.runs.put(run, null);
+        tx.appendEvent({ type: 'run.transitioned', runId, taskId, from: null, to: run.state });
+        const t = tx.tasks.get(taskId) as Task;
+        const rev = tx.tasks.revisionOf(taskId);
+        tx.tasks.put({ ...t, runIds: [...t.runIds, runId], agentSwitch: undefined, revision: (rev ?? 0) + 1 }, rev);
+        applyTask(tx, taskId, { type: 'run-started', runId, workspaceId: ws.id }, at);
+      });
+    }
 
     if (!auth.ok) return await this.failStart(task, runId, auth.failure);
     const secretEnv = auth.secretEnv;
@@ -776,8 +797,21 @@ export class RunOrchestrator {
     return { ok: true, mode: 'subscription-login', secretEnv: [], source: null };
   }
 
+  /** Queued task cannot start. Rust applies the rule when it owns saves. A failed save is not written here instead. */
+  private async blockStart(taskId: TaskId, failure: Failure): Promise<void> {
+    if (this.d.rustRunStart) {
+      if (!await this.d.rustRunStart.startBlocked(taskId, failure)) throw new Error('rust save failed');
+      return;
+    }
+    await this.d.uow.write((tx) => applyTask(tx, taskId, { type: 'start-blocked', failure }, this.d.clock.now()));
+  }
+
   private async failStart(task: Task, runId: RunId, failure: Failure): Promise<RunId> {
     const { uow, clock } = this.d;
+    if (this.d.rustRunStart) {
+      if (!await this.d.rustRunStart.prepareFailed(task.id, runId, failure)) throw new Error('rust save failed');
+      return runId;
+    }
     await uow.write((tx) => {
       applyRun(tx, runId, { type: 'prepare-failed', failure }, clock.now());
       applyTask(tx, task.id, { type: 'run-failed', runId, attempt: 1, failure, retryAt: null }, clock.now());

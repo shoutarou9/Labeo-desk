@@ -16,7 +16,7 @@ import { ProjectService } from '../app/projects/project-service';
 import { resolveDir } from '../infra/fs/resolve-dir';
 import { TaskService } from '../app/tasks/task-service';
 import { chatSummary } from '../app/routing/routing';
-import { RunOrchestrator, type RunHostFactory, type RunPoint } from '../app/orchestrator/run-orchestrator';
+import { RunOrchestrator, type RunHostFactory, type RunPoint, type RustRunStart } from '../app/orchestrator/run-orchestrator';
 import { Recovery } from '../app/recovery/recovery-service';
 import type { AgentAdapter } from '../core/types/adapter';
 import type { SaveClerk, SecretStore } from '../core/types/ports';
@@ -61,6 +61,8 @@ export interface HeadlessOptions {
   readonly saveClerk?: SaveClerk;
   /** Follow-up, idle cancel, and delete ask Rust to change the task. Absent: this process does. */
   readonly rustTasks?: RustTaskOps;
+  /** Saves before a run's agent starts ask Rust. Absent: the orchestrator writes them. */
+  readonly rustRunStart?: RustRunStart;
   /** A startup save failed (chat import, same-file warning). The process keeps starting. */
   readonly onSaveError?: (message: string, error: unknown) => void;
   /** The agents of this composition. A function gets what adapters need from infra (protected locations). */
@@ -204,6 +206,7 @@ export function composeHeadless(o: HeadlessOptions) {
     },
     ...(gateway ? { labeoMcp: { gateway, resolve: (callId, answer) => labeoMcpService.resolveDecision(callId, answer) } } : {}),
     ...(o.hooks ? { hooks: o.hooks } : {}),
+    ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
   });
   const signIn = new AgentSignInService({
     adapters: { get: (id) => registry.get(id) ?? null }, auth, hosts, runs: orchestrator, clock, ids,

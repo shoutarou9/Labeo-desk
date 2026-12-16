@@ -41,6 +41,7 @@ enum Line {
     Secret(SecretCall),
     Save { id: u64, changes: Value },
     Task(TaskAsk),
+    Run(RunAsk),
     SchedReady,
     SchedCheck,
     Unknown,
@@ -50,6 +51,14 @@ enum TaskAsk {
     Transition { id: u64, task_id: String, event: Value },
     CancelIdle { id: u64, task_id: String },
     Delete { id: u64, task_id: String },
+    Bad { id: u64 },
+}
+
+enum RunAsk {
+    SaveWorkspace { id: u64, workspace: Value },
+    StartBlocked { id: u64, task_id: String, failure: Value },
+    Begin { id: u64, run: Value },
+    PrepareFailed { id: u64, task_id: String, run_id: String, failure: Value },
     Bad { id: u64 },
 }
 
@@ -116,6 +125,9 @@ fn parse_line(line: &str) -> Line {
     if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
         if let Some(kind) = v.get("task").and_then(|t| t.as_str()) {
             return parse_task_ask(id, kind, &v);
+        }
+        if let Some(kind) = v.get("run").and_then(|t| t.as_str()) {
+            return parse_run_ask(id, kind, &v);
         }
         if let Some(changes) = v.get("changes") {
             return Line::Save { id, changes: changes.clone() };
@@ -194,6 +206,41 @@ fn parse_task_ask(id: u64, kind: &str, v: &Value) -> Line {
 fn task_ask_id(ask: &TaskAsk) -> u64 {
     match ask {
         TaskAsk::Transition { id, .. } | TaskAsk::CancelIdle { id, .. } | TaskAsk::Delete { id, .. } | TaskAsk::Bad { id } => *id,
+    }
+}
+
+fn parse_run_ask(id: u64, kind: &str, v: &Value) -> Line {
+    let task_id = v.get("taskId").and_then(|t| t.as_str()).filter(|s| is_id(s)).map(str::to_string);
+    let ask = match kind {
+        "save-workspace" => match v.get("workspace").filter(|w| w.is_object() && w.get("id").and_then(|i| i.as_str()).is_some_and(is_id)) {
+            Some(workspace) => RunAsk::SaveWorkspace { id, workspace: workspace.clone() },
+            None => RunAsk::Bad { id },
+        },
+        "start-blocked" => match (task_id, v.get("failure").filter(|f| f.is_object())) {
+            (Some(task_id), Some(failure)) => RunAsk::StartBlocked { id, task_id, failure: failure.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "begin" => match v.get("record").filter(|r| r.is_object()) {
+            Some(run) if run.get("id").and_then(|i| i.as_str()).is_some_and(is_id)
+                && run.get("taskId").and_then(|i| i.as_str()).is_some_and(is_id)
+                && run.get("state").and_then(|s| s.get("status")).and_then(|s| s.as_str()) == Some("preparing") => RunAsk::Begin { id, run: run.clone() },
+            _ => RunAsk::Bad { id },
+        },
+        "prepare-failed" => {
+            let run_id = v.get("runId").and_then(|t| t.as_str()).filter(|s| is_id(s)).map(str::to_string);
+            match (task_id, run_id, v.get("failure").filter(|f| f.is_object())) {
+                (Some(task_id), Some(run_id), Some(failure)) => RunAsk::PrepareFailed { id, task_id, run_id, failure: failure.clone() },
+                _ => RunAsk::Bad { id },
+            }
+        }
+        _ => RunAsk::Bad { id },
+    };
+    Line::Run(ask)
+}
+
+fn run_ask_id(ask: &RunAsk) -> u64 {
+    match ask {
+        RunAsk::SaveWorkspace { id, .. } | RunAsk::StartBlocked { id, .. } | RunAsk::Begin { id, .. } | RunAsk::PrepareFailed { id, .. } | RunAsk::Bad { id } => *id,
     }
 }
 
@@ -435,6 +482,14 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                     let (ok, notify) = run_task_ask(&ask);
                     if let Some(body) = notify { notify_outbox(&sidecar, &body); }
                     let _ = sidecar.write_line(&json!({ "id": task_ask_id(&ask), "task": true, "ok": ok }));
+                });
+            }
+            Line::Run(ask) => {
+                let sidecar = Arc::clone(&sidecar);
+                std::thread::spawn(move || {
+                    let (ok, notify) = run_run_ask(&ask);
+                    if let Some(body) = notify { notify_outbox(&sidecar, &body); }
+                    let _ = sidecar.write_line(&json!({ "id": run_ask_id(&ask), "run": true, "ok": ok }));
                 });
             }
             Line::SchedReady => {
@@ -1515,7 +1570,7 @@ fn commit_run(run_id: &str, cp: Option<&Checkpoint>, partial: bool) -> Result<bo
         let at = js_now();
         let state = doc.get("state").cloned().ok_or(())?;
         let kept = session_kept(&state);
-        let next = run_life::crash_detected(&state, &at)?;
+        let next = run_life::reduce_run(&state, &json!({"type": "crash-detected"}), &at)?;
         doc.as_object_mut().ok_or(())?.insert("state".into(), next.clone());
         write_run(tx, run_id, rev, &doc)?;
         let task_id = field_str(&doc, "taskId")?.to_string();
@@ -1891,6 +1946,84 @@ fn run_task_ask(ask: &TaskAsk) -> (bool, Option<Value>) {
         Ok((true, true)) => (true, Some(saved)),
         Ok((ok, _)) => (ok, None),
         Err(()) => { eprintln!("task: save failed"); (false, None) }
+    }
+}
+
+fn commit_workspace(ws: &Value) -> Result<bool, ()> {
+    let id = field_str(ws, "id")?.to_string();
+    let doc = serde_json::to_string(ws).map_err(|_| ())?;
+    with_immediate(|tx| saved_bool(tx.execute("INSERT INTO workspaces (id, revision, doc) VALUES (?1, 1, ?2)", (id, doc))).map(|()| true))
+}
+
+/// One transaction: the run Node built, then `run-started` on the task. Not queued: nothing is written.
+fn commit_run_begin(run: &Value) -> Result<bool, ()> {
+    let run_id = field_str(run, "id")?.to_string();
+    let task_id = field_str(run, "taskId")?.to_string();
+    let workspace_id = field_str(run, "workspaceId")?.to_string();
+    let state = run.get("state").cloned().filter(|s| s.get("status").and_then(|v| v.as_str()) == Some("preparing")).ok_or(())?;
+    let at = state.get("since").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).ok_or(())?.to_string();
+    with_immediate(|tx| {
+        let Some((rev, mut task)) = read_task(tx, &task_id)? else { return Ok(false) };
+        let from = nested_str(&task, "state", "status")?.to_string();
+        if from != "queued" { return Ok(false) }
+        if !task.get("runIds").and_then(|v| v.as_array()).is_some_and(|ids| ids.iter().all(|v| v.is_string())) { return Err(()) }
+        let doc = serde_json::to_string(run).map_err(|_| ())?;
+        saved_bool(tx.execute("INSERT INTO runs (id, revision, doc, task_id, status) VALUES (?1, 1, ?2, ?3, 'preparing')", (&run_id, doc, &task_id)))?;
+        append_outbox(tx, "run.transitioned", &json!({"type": "run.transitioned", "runId": run_id, "taskId": task_id, "from": Value::Null, "to": state}))?;
+        let tstate = task.get("state").cloned().ok_or(())?;
+        let next = task_life::reduce_task(&tstate, &json!({"type": "run-started", "runId": run_id, "workspaceId": workspace_id}), &at)?;
+        let obj = task.as_object_mut().ok_or(())?;
+        obj.get_mut("runIds").and_then(|v| v.as_array_mut()).ok_or(())?.push(Value::String(run_id.clone()));
+        obj.remove("agentSwitch");
+        // Two Node puts in this transaction (runIds, then run-started) land as one row at rev+2.
+        obj.insert("state".into(), next.clone());
+        obj.insert("revision".into(), json!(rev + 2));
+        let text = serde_json::to_string(&task).map_err(|_| ())?;
+        let project = task.get("projectId").and_then(|v| v.as_str()).ok_or(())?.to_string();
+        let status = next.get("status").and_then(|v| v.as_str()).ok_or(())?.to_string();
+        let n = tx.execute("UPDATE tasks SET revision = revision + 2, doc = ?1, project_id = ?2, status = ?3 WHERE id = ?4 AND revision = ?5", (text, project, status, &task_id, rev)).map_err(|_| ())?;
+        if n != 1 { return Err(()) }
+        append_outbox(tx, "task.transitioned", &json!({"type": "task.transitioned", "taskId": task_id, "from": from, "to": next}))?;
+        Ok(true)
+    })
+}
+
+/// `failStart`: prepare-failed on the run and run-failed on the task, attempt 1, no retry.
+fn commit_prepare_failed(task_id: &str, run_id: &str, failure: &Value) -> Result<bool, ()> {
+    if !failure.is_object() { return Ok(false) }
+    with_immediate(|tx| {
+        let Some((rev, mut doc)) = read_row(tx, "runs", run_id)? else { return Ok(false) };
+        if field_str(&doc, "taskId")? != task_id { return Ok(false) }
+        let from = nested_str(&doc, "state", "status")?.to_string();
+        let state = doc.get("state").cloned().ok_or(())?;
+        let at = js_now();
+        let Ok(next) = run_life::reduce_run(&state, &json!({"type": "prepare-failed", "failure": failure}), &at) else { return Ok(false) };
+        doc.as_object_mut().ok_or(())?.insert("state".into(), next.clone());
+        write_run(tx, run_id, rev, &doc)?;
+        append_outbox(tx, "run.transitioned", &json!({"type": "run.transitioned", "runId": run_id, "taskId": task_id, "from": from, "to": next}))?;
+        let Some((trev, mut task)) = read_task(tx, task_id)? else { return Err(()) };
+        let tfrom = nested_str(&task, "state", "status")?.to_string();
+        let tstate = task.get("state").cloned().ok_or(())?;
+        let tevent = json!({"type": "run-failed", "runId": run_id, "attempt": 1, "failure": failure, "retryAt": Value::Null});
+        let Ok(tnext) = task_life::reduce_task(&tstate, &tevent, &at) else { return Err(()) };
+        write_transition(tx, task_id, &mut task, trev, &tnext, &tfrom)?;
+        Ok(true)
+    })
+}
+
+fn run_run_ask(ask: &RunAsk) -> (bool, Option<Value>) {
+    let saved = json!({});
+    let result = match ask {
+        RunAsk::Bad { .. } => return (false, None),
+        RunAsk::SaveWorkspace { workspace, .. } => commit_workspace(workspace).map(|ok| (ok, ok)),
+        RunAsk::StartBlocked { task_id, failure, .. } => apply_task_event(task_id, &json!({"type": "start-blocked", "failure": failure})).map(|ok| (ok, ok)),
+        RunAsk::Begin { run, .. } => commit_run_begin(run).map(|ok| (ok, ok)),
+        RunAsk::PrepareFailed { task_id, run_id, failure, .. } => commit_prepare_failed(task_id, run_id, failure).map(|ok| (ok, ok)),
+    };
+    match result {
+        Ok((true, true)) => (true, Some(saved)),
+        Ok((ok, _)) => (ok, None),
+        Err(()) => { eprintln!("run: save failed"); (false, None) }
     }
 }
 
@@ -2780,6 +2913,61 @@ mod tests {
         let (kind, event): (String, String) = conn.query_row("SELECT type, event FROM outbox WHERE type = 'app.recovered'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(kind, "app.recovered");
         assert_eq!(serde_json::from_str::<serde_json::Value>(&event).unwrap(), serde_json::json!({"type":"app.recovered","interruptedRunIds":["r1"]}));
+        drop(conn);
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn begins_a_queued_run_and_keeps_prepare_rules() {
+        let dir = std::env::temp_dir().join(format!("labeo-begin-run-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("
+            CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL);
+            INSERT INTO projects (id, revision, repo_root_key, doc) VALUES ('p', 1, 'p', '{}');
+        ").unwrap();
+        let since = "2020-01-02T00:00:00.000Z";
+        let task = serde_json::json!({"id":"t1","projectId":"p","title":"Q","revision":4,"agentId":"claude-code","agentSwitch":{"from":"cursor-cli"},"runIds":[],"state":{"status":"queued","since":"2020-01-01T00:00:00.000Z","next":{"kind":"first"},"notBefore":null}});
+        conn.execute("INSERT INTO tasks (id, revision, project_id, status, doc) VALUES ('t1', 4, 'p', 'queued', ?1)", [task.to_string()]).unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        let record = serde_json::json!({"id":"r1","taskId":"t1","agentId":"claude-code","sequence":1,"purpose":"first","workspaceId":"w1","state":{"status":"preparing","since":since}});
+        assert!(super::commit_run_begin(&record).unwrap());
+        let (rev, status, raw): (i64, String, String) = conn.query_row("SELECT revision, status, doc FROM runs WHERE id = 'r1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(rev, 1);
+        assert_eq!(status, "preparing");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&raw).unwrap(), record);
+        let (trev, tstatus, raw): (i64, String, String) = conn.query_row("SELECT revision, status, doc FROM tasks WHERE id = 't1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(trev, 6);
+        assert_eq!(tstatus, "running");
+        assert_eq!(stored["revision"], 6);
+        assert_eq!(stored["runIds"], serde_json::json!(["r1"]));
+        assert!(stored.get("agentSwitch").is_none());
+        assert_eq!(stored["state"], serde_json::json!({"status":"running","since":since,"runId":"r1","workspaceId":"w1"}));
+        let events: Vec<(String, String)> = {
+            let mut stmt = conn.prepare("SELECT type, event FROM outbox ORDER BY sequence").unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        assert_eq!(events.len(), 2);
+        let run_ev: serde_json::Value = serde_json::from_str(&events[0].1).unwrap();
+        let task_ev: serde_json::Value = serde_json::from_str(&events[1].1).unwrap();
+        assert_eq!(events[0].0, "run.transitioned");
+        assert_eq!(run_ev, serde_json::json!({"type":"run.transitioned","runId":"r1","taskId":"t1","from":null,"to":{"status":"preparing","since":since}}));
+        assert_eq!(events[1].0, "task.transitioned");
+        assert_eq!(task_ev["type"], "task.transitioned");
+        assert_eq!(task_ev["from"], "queued");
+        assert_eq!(task_ev["to"], stored["state"]);
+        let preparing = serde_json::json!({"status":"preparing","since":"2020-01-01T00:00:00.000Z"});
+        let failure = serde_json::json!({"kind":"protocol-error","message":"mcp"});
+        let failed = super::run_life::reduce_run(&preparing, &serde_json::json!({"type":"prepare-failed","failure":failure}), since).unwrap();
+        assert_eq!(failed, serde_json::json!({"status":"failed","since":since,"failure":failure,"sessionRef":null,"usage":null}));
+        assert!(super::run_life::reduce_run(&preparing, &serde_json::json!({"type":"finished","report":{"outcome":{"kind":"completed"},"sessionRef":null,"usage":null}}), since).is_err());
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);
