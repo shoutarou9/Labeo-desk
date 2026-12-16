@@ -107,6 +107,7 @@ export function WindowChrome({ onHome, onSettings }: { onHome: () => void; onSet
   const menuAt = (id: string) => menus.find((m) => m.id === id) ?? null;
 
   const show = (id: string, keyboard = false) => {
+    load();
     const items = menuAt(id)?.items ?? [];
     setOpen(id);
     setSub(null);

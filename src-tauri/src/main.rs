@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,7 +31,33 @@ enum Line {
     Reply { id: u64, reply: Value },
     Event { channel: String, payload: Value },
     Dialog { id: u64, kind: String, extensions: Vec<String>, root: String },
+    Host { kind: &'static str, script: String },
+    Tray { running: u32, status: String, open: String, quit: String },
+    Message { id: u64, level: &'static str, title: String, message: String, detail: String, buttons: Vec<String> },
     Unknown,
+}
+
+static QUITTING: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicU32 = AtomicU32::new(0);
+static NEED: AtomicU32 = AtomicU32::new(0);
+
+fn known_host(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "reload" => "reload",
+        "force-reload" => "force-reload",
+        "zoom-reset" => "zoom-reset",
+        "zoom-in" => "zoom-in",
+        "zoom-out" => "zoom-out",
+        "devtools" => "devtools",
+        "fullscreen" => "fullscreen",
+        "minimize" => "minimize",
+        "toggle-maximize" => "toggle-maximize",
+        "close" => "close",
+        "about" => "about",
+        "quit" => "quit",
+        "eval" => "eval",
+        _ => return None,
+    })
 }
 
 fn parse_line(line: &str) -> Line {
@@ -47,14 +74,156 @@ fn parse_line(line: &str) -> Line {
                 let root = v.get("root").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 return Line::Dialog { id, kind: kind.to_string(), extensions, root };
             }
+            if kind == "message" {
+                let Some(level) = v.get("level").and_then(|x| x.as_str()).and_then(|s| match s {
+                    "info" => Some("info"),
+                    "error" => Some("error"),
+                    "question" => Some("question"),
+                    _ => None,
+                }) else { return Line::Unknown };
+                let message = v.get("message").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let buttons = v.get("buttons").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+                if message.is_empty() || buttons.is_empty() { return Line::Unknown; }
+                return Line::Message {
+                    id,
+                    level,
+                    title: v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    message,
+                    detail: v.get("detail").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    buttons,
+                };
+            }
         }
     }
     if let Some(channel) = v.get("channel").and_then(|x| x.as_str()) {
-        if matches!(channel, "labeo:events" | "labeo:activity" | "labeo:sign-in" | "labeo:notifications") {
+        if matches!(channel, "labeo:events" | "labeo:activity" | "labeo:sign-in" | "labeo:notifications" | "labeo:menu-command" | "labeo:navigate" | "labeo:update-status") {
             return Line::Event { channel: channel.to_string(), payload: v.get("payload").cloned().unwrap_or(Value::Null) };
         }
     }
+    if v.get("host").and_then(|x| x.as_str()) == Some("tray") {
+        let Some(running) = v.get("running").and_then(|x| x.as_u64()) else { return Line::Unknown };
+        let Some(status) = v.get("status").and_then(|x| x.as_str()) else { return Line::Unknown };
+        let Some(open) = v.get("open").and_then(|x| x.as_str()) else { return Line::Unknown };
+        let Some(quit) = v.get("quit").and_then(|x| x.as_str()) else { return Line::Unknown };
+        return Line::Tray { running: running as u32, status: status.to_string(), open: open.to_string(), quit: quit.to_string() };
+    }
+    if let Some(kind) = v.get("host").and_then(|x| x.as_str()).and_then(known_host) {
+        if kind == "eval" {
+            let Some(script) = v.get("script").and_then(|x| x.as_str()) else { return Line::Unknown };
+            return Line::Host { kind, script: script.to_string() };
+        }
+        return Line::Host { kind, script: String::new() };
+    }
     Line::Unknown
+}
+
+fn zoom_factor(level: f64) -> f64 {
+    1.2_f64.powf(level)
+}
+
+fn apply_zoom(win: &tauri::WebviewWindow, next: impl FnOnce(f64) -> f64) {
+    static LEVEL: Mutex<f64> = Mutex::new(0.0);
+    let mut level = LEVEL.lock().expect("zoom");
+    *level = next(*level).clamp(-8.0, 9.0);
+    let _ = win.set_zoom(zoom_factor(*level));
+}
+
+fn toggle_devtools(win: &tauri::WebviewWindow) {
+    // shortcut: WebView2 cannot close devtools, so on Windows this only opens them.
+    if win.is_devtools_open() { win.close_devtools(); } else { win.open_devtools(); }
+}
+
+fn show_about(app: &AppHandle) {
+    let mut dlg = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Info)
+        .set_title("Labeo Desk")
+        .set_description(format!("Labeo Desk v{}\nHand work to AI. Keep it yours.", env!("CARGO_PKG_VERSION")))
+        .set_buttons(rfd::MessageButtons::Ok);
+    if let Some(win) = app.get_webview_window("main") {
+        dlg = dlg.set_parent(&win);
+    }
+    std::thread::spawn(move || { dlg.show(); });
+}
+
+fn request_quit(app: &AppHandle) {
+    QUITTING.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+fn apply_host(app: &AppHandle, kind: &str, script: &str) {
+    if kind == "quit" { request_quit(app); return; }
+    if kind == "about" { show_about(app); return; }
+    let Some(win) = app.get_webview_window("main") else { return };
+    match kind {
+        "reload" | "force-reload" => { let _ = win.reload(); }
+        "zoom-reset" => apply_zoom(&win, |_| 0.0),
+        "zoom-in" => apply_zoom(&win, |level| level + 0.5),
+        "zoom-out" => apply_zoom(&win, |level| level - 0.5),
+        "devtools" => toggle_devtools(&win),
+        "fullscreen" => { if let Ok(on) = win.is_fullscreen() { let _ = win.set_fullscreen(!on); } }
+        "minimize" => { let _ = win.minimize(); }
+        "toggle-maximize" => {
+            if win.is_maximized().unwrap_or(false) { let _ = win.unmaximize(); } else { let _ = win.maximize(); }
+        }
+        "close" => { let _ = win.close(); }
+        "eval" => { let _ = win.eval(script); }
+        _ => {}
+    }
+}
+
+fn choice_index(result: &rfd::MessageDialogResult, buttons: &[String]) -> i64 {
+    match result {
+        rfd::MessageDialogResult::Ok => 0,
+        rfd::MessageDialogResult::Custom(text) if buttons.first() == Some(text) => 0,
+        rfd::MessageDialogResult::Cancel if buttons.len() < 2 => 0,
+        _ => 1,
+    }
+}
+
+fn show_message(parent: Option<&tauri::WebviewWindow>, level: &str, title: &str, message: &str, detail: &str, buttons: &[String]) -> i64 {
+    let body = if detail.is_empty() { message.to_string() } else { format!("{message}\n{detail}") };
+    let mut dlg = rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(body)
+        .set_level(if level == "error" { rfd::MessageLevel::Error } else { rfd::MessageLevel::Info });
+    dlg = if buttons.len() >= 2 {
+        dlg.set_buttons(rfd::MessageButtons::OkCancelCustom(buttons[0].clone(), buttons[1].clone()))
+    } else {
+        dlg.set_buttons(rfd::MessageButtons::OkCustom(buttons[0].clone()))
+    };
+    if let Some(win) = parent { dlg = dlg.set_parent(win); }
+    choice_index(&dlg.show(), buttons)
+}
+
+fn tray_menu(app: &AppHandle, status: &str, open: &str, quit: &str) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let open = tauri::menu::MenuItem::with_id(app, "tray-open", open, true, None::<&str>)?;
+    let status = tauri::menu::MenuItem::with_id(app, "tray-status", status, false, None::<&str>)?;
+    let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
+    let quit = tauri::menu::MenuItem::with_id(app, "tray-quit", quit, true, None::<&str>)?;
+    tauri::menu::Menu::with_items(app, &[&open, &status, &sep, &quit])
+}
+
+fn refresh_tray(app: &AppHandle, running: u32, status: &str, open: &str, quit: &str) {
+    RUNNING.store(running, Ordering::SeqCst);
+    let Some(tray) = app.try_state::<tauri::tray::TrayIcon>() else { return };
+    let _ = tray.set_tooltip(Some(format!("Labeo · {status}")));
+    if let Ok(menu) = tray_menu(app, status, open, quit) { let _ = tray.set_menu(Some(menu)); }
+}
+
+fn on_tray_click(app: &AppHandle) {
+    raise_main(app);
+    if NEED.load(Ordering::SeqCst) > 0 {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.emit("labeo:navigate", json!({ "taskId": null, "focus": "inbox" }));
+        }
+    }
+}
+
+fn raise_main(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
 }
 
 impl Sidecar {
@@ -135,7 +304,23 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
         match parse_line(&line) {
             Line::Reply { id, reply } => sidecar.resolve(id, reply),
             Line::Event { channel, payload } => {
+                if channel == "labeo:notifications" {
+                    if let Some(n) = payload.get("tasksNeedingYou").and_then(|x| x.as_u64()) {
+                        NEED.store(n as u32, Ordering::SeqCst);
+                    }
+                }
                 if let Some(win) = app.get_webview_window("main") { let _ = win.emit(&channel, payload); }
+            }
+            Line::Host { kind, script } => apply_host(&app, kind, &script),
+            Line::Tray { running, status, open, quit } => refresh_tray(&app, running, &status, &open, &quit),
+            Line::Message { id, level, title, message, detail, buttons } => {
+                let app = app.clone();
+                let sidecar = Arc::clone(&sidecar);
+                std::thread::spawn(move || {
+                    let parent = app.get_webview_window("main");
+                    let choice = show_message(parent.as_ref(), level, &title, &message, &detail, &buttons);
+                    let _ = sidecar.write_line(&json!({ "id": id, "choice": choice }));
+                });
             }
             Line::Dialog { id, kind, extensions, root } => {
                 let app = app.clone();
@@ -156,14 +341,17 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
     // Dev shortcut: the repo root is this crate's parent, fixed when the binary is built.
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let script = repo.join("out").join("sidecar").join("index.js");
-    let spawned = Command::new("node")
-        .arg(&script)
+    let mut cmd = Command::new("node");
+    cmd.arg(&script)
         .current_dir(&repo)
         .env("LABEO_VERSION", env!("CARGO_PKG_VERSION"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn();
+        .stderr(Stdio::inherit());
+    if cfg!(debug_assertions) {
+        cmd.env("LABEO_DEV_MENU", "1");
+    }
+    let spawned = cmd.spawn();
     let sidecar = Arc::new(Sidecar {
         stdin: Mutex::new(None),
         child: Mutex::new(None),
@@ -196,9 +384,46 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
     }
 }
 
+fn install_tray(app: &AppHandle) {
+    let icon_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../build/icon.ico");
+    let Ok(icon) = tauri::image::Image::from_path(&icon_path) else {
+        eprintln!("tray: icon missing");
+        return;
+    };
+    let Ok(menu) = tray_menu(app, "Nothing running", "Open Labeo Desk", "Quit Labeo Desk") else { return };
+    let built = tauri::tray::TrayIconBuilder::with_id("main")
+        .icon(icon)
+        .tooltip("Labeo · Nothing running")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            let left = matches!(event,
+                tauri::tray::TrayIconEvent::Click { button: tauri::tray::MouseButton::Left, button_state: tauri::tray::MouseButtonState::Up, .. }
+                | tauri::tray::TrayIconEvent::DoubleClick { button: tauri::tray::MouseButton::Left, .. });
+            if left { on_tray_click(tray.app_handle()); }
+        })
+        .on_menu_event(|app, event| {
+            if event.id.as_ref() == "tray-quit" { request_quit(app); }
+            else if event.id.as_ref() == "tray-open" { raise_main(app); }
+        })
+        .build(app);
+    if let Ok(tray) = built { app.manage(tray); }
+    else { eprintln!("tray: failed to create"); }
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| raise_main(app)))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if !QUITTING.load(Ordering::SeqCst) && RUNNING.load(Ordering::SeqCst) > 0 {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
+            install_tray(app.handle());
             app.manage(spawn_sidecar(app.handle().clone()));
             Ok(())
         })
@@ -214,7 +439,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_line, Line};
+    use super::{choice_index, parse_line, zoom_factor, Line};
 
     #[test]
     fn classifies_sidecar_lines() {
@@ -222,7 +447,23 @@ mod tests {
         assert!(matches!(parse_line(r#"{"channel":"labeo:events","payload":{}}"#), Line::Event { .. }));
         assert!(matches!(parse_line(r#"{"id":2,"dialog":"pick-files","extensions":["txt"]}"#), Line::Dialog { id: 2, .. }));
         assert!(matches!(parse_line(r#"{"id":3,"dialog":"other"}"#), Line::Unknown));
-        assert!(matches!(parse_line(r#"{"channel":"labeo:menu-command"}"#), Line::Unknown));
+        assert!(matches!(parse_line(r#"{"channel":"labeo:menu-command","payload":{"kind":"new-chat"}}"#), Line::Event { .. }));
+        assert!(matches!(parse_line(r#"{"channel":"labeo:navigate","payload":{"focus":"home"}}"#), Line::Event { .. }));
+        assert!(matches!(parse_line(r#"{"channel":"labeo:nope"}"#), Line::Unknown));
+        assert!(matches!(parse_line(r#"{"host":"reload"}"#), Line::Host { kind: "reload", .. }));
+        assert!(matches!(parse_line(r#"{"host":"eval","script":"document.execCommand(\"undo\")"}"#), Line::Host { kind: "eval", .. }));
+        assert!(matches!(parse_line(r#"{"host":"eval"}"#), Line::Unknown));
+        assert!(matches!(parse_line(r#"{"host":"explode"}"#), Line::Unknown));
+        assert!(matches!(parse_line(r#"{"host":"tray","running":2,"status":"2 running","open":"Open Labeo Desk","quit":"Quit Labeo Desk"}"#), Line::Tray { running: 2, .. }));
+        assert!(matches!(parse_line(r#"{"host":"tray"}"#), Line::Unknown));
+        assert!(matches!(parse_line(r#"{"channel":"labeo:update-status","payload":{}}"#), Line::Event { .. }));
+        assert!(matches!(parse_line(r#"{"id":4,"dialog":"message","level":"info","message":"Up to date","buttons":["OK"]}"#), Line::Message { id: 4, .. }));
+        assert!(matches!(parse_line(r#"{"id":5,"dialog":"message","level":"nope","message":"x","buttons":["OK"]}"#), Line::Unknown));
         assert!(matches!(parse_line("not json"), Line::Unknown));
+        assert_eq!(choice_index(&rfd::MessageDialogResult::Ok, &["OK".into()]), 0);
+        assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Update and Restart".into()), &["Update and Restart".into(), "Later".into()]), 0);
+        assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Later".into()), &["Update and Restart".into(), "Later".into()]), 1);
+        assert_eq!(choice_index(&rfd::MessageDialogResult::Cancel, &["Update and Restart".into(), "Later".into()]), 1);
+        assert!((zoom_factor(0.5) - 1.0954451150103321).abs() < 1e-12);
     }
 }

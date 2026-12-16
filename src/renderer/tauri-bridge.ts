@@ -2,9 +2,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ACTIVITY_CHANNEL, EVENTS_CHANNEL, NOTIFICATIONS_CHANNEL, SIGN_IN_CHANNEL, type Channel, type IpcReply, type LabeoApi, type RequestOf } from '../shared/ipc/contract';
-
-const off = () => () => {};
+import { ACTIVITY_CHANNEL, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, UPDATE_STATUS_CHANNEL, type Channel, type IpcReply, type LabeoApi, type MenuContext, type RequestOf } from '../shared/ipc/contract';
 
 function on<T>(channel: string): (listener: (e: T) => void) => () => void {
   return (listener) => {
@@ -32,19 +30,56 @@ async function unwrap<T>(channel: string, req: unknown): Promise<T> {
   return r.value;
 }
 
+/** Menu accelerators. File → New chat / Close chat do nothing while that item is disabled. */
+export function menuShortcut(e: { readonly key: string; readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly altKey: boolean; readonly metaKey: boolean }, ctx: MenuContext): string | null {
+  if (e.altKey || e.metaKey) return null;
+  const key = e.key.toLowerCase();
+  let id: string | null = null;
+  if (!e.ctrlKey && !e.shiftKey && key === 'f11') id = 'view.full-screen';
+  else if (e.ctrlKey && e.shiftKey && key === 'h') id = 'view.home';
+  else if (e.ctrlKey && e.shiftKey && key === 'r') id = 'view.force-reload';
+  else if (e.ctrlKey && e.shiftKey && key === 'i') id = 'view.dev-tools';
+  else if (e.ctrlKey && e.shiftKey && key === '+') id = 'view.zoom-in';
+  else if (e.ctrlKey && !e.shiftKey) {
+    if (key === 'n') id = 'file.new-chat';
+    else if (key === 'o') id = 'file.open-folder';
+    else if (key === 'w') id = 'file.close-chat';
+    else if (key === ',') id = 'file.settings';
+    else if (key === 'z') id = 'edit.undo';
+    else if (key === 'y') id = 'edit.redo';
+    else if (key === 'x') id = 'edit.cut';
+    else if (key === 'c') id = 'edit.copy';
+    else if (key === 'v') id = 'edit.paste';
+    else if (key === 'a') id = 'edit.select-all';
+    else if (key === 'r') id = 'view.reload';
+    else if (key === '0') id = 'view.reset-zoom';
+    else if (key === '=' || key === 'add') id = 'view.zoom-in';
+    else if (key === '-' || key === 'subtract') id = 'view.zoom-out';
+    else if (key === 'm') id = 'window.minimize';
+  }
+  if (id === 'file.new-chat' && !ctx.hasFolder) return null;
+  if (id === 'file.close-chat' && !ctx.hasChat) return null;
+  return id;
+}
+
+let menuCtx: MenuContext = { hasFolder: false, hasChat: false };
+
 const api: LabeoApi = {
   invoke: <C extends Channel>(channel: C, req: RequestOf<C>) => invoke<IpcReply<C>>('labeo_invoke', { channel, request: req ?? {} }),
   onEvent: on(EVENTS_CHANNEL),
   onActivity: on(ACTIVITY_CHANNEL),
   onSignIn: on(SIGN_IN_CHANNEL),
   onNotifications: on(NOTIFICATIONS_CHANNEL),
-  onNavigate: off,
-  onMenuCommand: off,
+  onNavigate: on(NAVIGATE_CHANNEL),
+  onMenuCommand: on(MENU_COMMAND_CHANNEL),
   chrome: {
     platform: 'win32',
-    describeMenus: async () => [],
+    describeMenus: () => unwrap('labeo:menu-describe', {}),
     invokeItem: (id) => unwrap('labeo:menu-invoke', { id }),
-    setMenuContext: () => {},
+    setMenuContext: (ctx) => {
+      if (typeof ctx.hasFolder === 'boolean' && typeof ctx.hasChat === 'boolean') menuCtx = { hasFolder: ctx.hasFolder, hasChat: ctx.hasChat };
+      void invoke('labeo_invoke', { channel: 'labeo:menu-context', request: ctx }).catch(() => {});
+    },
     minimize: () => { void getCurrentWindow().minimize(); },
     toggleMaximize: () => { void getCurrentWindow().toggleMaximize(); },
     close: () => { void getCurrentWindow().close(); },
@@ -64,14 +99,14 @@ const api: LabeoApi = {
   },
   updates: {
     status: () => unwrap('labeo:update-status-get', {}),
-    onStatus: off,
+    onStatus: on(UPDATE_STATUS_CHANNEL),
     check: async () => { await unwrap('labeo:update-check', {}); },
     pickFolder: () => unwrap('labeo:update-pick-folder', {}),
     resetFolder: () => unwrap('labeo:update-reset-folder', {}),
   },
   closeFolder: (projectId) => unwrap('folder:close', { projectId }),
   // A rejected promise here would re-enter the unhandled-rejection reporter.
-  reportError: () => {},
+  reportError: (report) => { void invoke('labeo_invoke', { channel: RENDERER_ERROR_CHANNEL, request: report }).catch(() => {}); },
 };
 
 /** Primary click on an empty title area. The second click of a double-click is left to the existing maximize handler. */
@@ -90,4 +125,10 @@ if (isTauri()) {
   document.addEventListener('mousedown', (e) => {
     if (shouldStartDrag(e)) void getCurrentWindow().startDragging();
   });
+  document.addEventListener('keydown', (e) => {
+    const id = menuShortcut(e, menuCtx);
+    if (!id) return;
+    e.preventDefault();
+    void api.chrome.invokeItem(id);
+  }, true);
 }

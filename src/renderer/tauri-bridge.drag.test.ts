@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { shouldStartDrag } from './tauri-bridge';
+import { menuShortcut, shouldStartDrag } from './tauri-bridge';
 
 describe('shouldStartDrag', () => {
   it('drags an empty title area, and skips controls and the second click of a double-click', () => {
@@ -18,5 +18,29 @@ describe('shouldStartDrag', () => {
     expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('.icon') })).toBe(false);
     document.body.innerHTML = '<main>body</main>';
     expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('main') })).toBe(false);
+  });
+});
+
+describe('menuShortcut', () => {
+  const key = (extra: { key: string; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; metaKey?: boolean }) =>
+    ({ ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...extra });
+
+  it('maps menu accelerators and skips New chat and Close chat while they are disabled', () => {
+    const on = { hasFolder: true, hasChat: true };
+    const off = { hasFolder: false, hasChat: false };
+    expect(menuShortcut(key({ key: 'n', ctrlKey: true }), off)).toBeNull();
+    expect(menuShortcut(key({ key: 'w', ctrlKey: true }), off)).toBeNull();
+    expect(menuShortcut(key({ key: 'n', ctrlKey: true }), on)).toBe('file.new-chat');
+    expect(menuShortcut(key({ key: 'w', ctrlKey: true }), on)).toBe('file.close-chat');
+    expect(menuShortcut(key({ key: 'o', ctrlKey: true }), off)).toBe('file.open-folder');
+    expect(menuShortcut(key({ key: ',', ctrlKey: true }), off)).toBe('file.settings');
+    expect(menuShortcut(key({ key: 'H', ctrlKey: true, shiftKey: true }), off)).toBe('view.home');
+    expect(menuShortcut(key({ key: 'z', ctrlKey: true }), on)).toBe('edit.undo');
+    expect(menuShortcut(key({ key: 'y', ctrlKey: true }), on)).toBe('edit.redo');
+    expect(menuShortcut(key({ key: 'Z', ctrlKey: true, shiftKey: true }), on)).toBeNull();
+    expect(menuShortcut(key({ key: '=', ctrlKey: true }), on)).toBe('view.zoom-in');
+    expect(menuShortcut(key({ key: 'F11' }), on)).toBe('view.full-screen');
+    expect(menuShortcut(key({ key: 'm', ctrlKey: true }), on)).toBe('window.minimize');
+    expect(menuShortcut(key({ key: 'Delete' }), on)).toBeNull();
   });
 });

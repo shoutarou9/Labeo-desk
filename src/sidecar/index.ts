@@ -9,13 +9,31 @@ import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
 import { createKeyringEncryptor } from '../infra/secrets/keyring-encryptor';
 import { relativeInside } from '../infra/fs/relative-inside';
+import type { RecentFolder } from '../core/types/ports';
+import { recentWithoutLoose } from '../infra/db/recent-folders-store';
 import { allowPendingAuthModes } from '../main/build-channel';
+import { buildFileMenuSpec, type FileMenuRow } from '../main/file-menu-spec';
 import { composeHeadless } from '../main/headless';
 import { buildHandlers } from '../main/ipc-handlers';
 import { createIntegrations } from '../main/integrations';
 import { labeoPaths } from '../main/paths';
+import { parseRendererError } from '../main/renderer-error';
 import { ATTACH_EXTENSIONS } from '../shared/attachments';
-import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, NOTIFICATIONS_CHANNEL, SIGN_IN_CHANNEL } from '../shared/ipc/contract';
+import type { MenuDesc, MenuItemDesc } from '../shared/chrome';
+import { t } from '../shared/copy/catalogue';
+import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, UPDATE_STATUS_CHANNEL, type MenuCommand, type MenuContext } from '../shared/ipc/contract';
+import { createUpdater, type UpdateDialog } from './updater';
+
+const ACTIVE = new Set(['queued', 'running', 'needs-decision']);
+
+/** Tray status line, same join as the Electron tray. */
+export function trayStatus(running: number, need: number): string {
+  return [running > 0 ? t('notify.trayRunning', { n: String(running) }) : t('notify.trayIdle'), need > 0 ? t('notify.trayNeedYou', { n: String(need) }) : null].filter((s): s is string => s !== null).join(' · ');
+}
+
+export function countRunning(statuses: readonly string[]): number {
+  return statuses.filter((s) => ACTIVE.has(s)).length;
+}
 
 const B64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -25,6 +43,126 @@ export function stageRequest(channel: string, request: unknown): unknown {
   const bytes = (request as { bytes?: unknown }).bytes;
   if (typeof bytes !== 'string' || !B64.test(bytes)) return request;
   return { ...(request as Record<string, unknown>), bytes: new Uint8Array(Buffer.from(bytes, 'base64')) };
+}
+
+/** Same Windows spelling as app-menu's acceleratorText. File rows stay blank, as on Electron. */
+const MODS = ['Ctrl', 'Shift', 'Alt'] as const;
+function acceleratorText(accelerator: string): string {
+  const mods = new Set<string>();
+  const keys: string[] = [];
+  for (const part of accelerator.split('+')) {
+    if (!part) continue;
+    if (/^(CommandOrControl|CmdOrCtrl|Control|Ctrl|Cmd|Command|Super|Meta)$/.test(part)) mods.add('Ctrl');
+    else if (part === 'Shift') mods.add('Shift');
+    else if (part === 'Alt' || part === 'Option' || part === 'AltGr') mods.add('Alt');
+    else if (part === 'Plus' || part === '=') keys.push('=');
+    else keys.push(part);
+  }
+  return [...MODS.filter((m) => mods.has(m)), ...keys].join('+');
+}
+
+const DEV_ONLY = new Set(['view.reload', 'view.force-reload', 'view.dev-tools', 'view.sep1']);
+
+function item(id: string, label: string, accelerator: string | null, enabled = true): MenuItemDesc {
+  return { id, type: 'normal', label, accelerator, enabled, checked: false, submenu: [] };
+}
+function sep(id: string): MenuItemDesc {
+  return { id, type: 'separator', label: '', accelerator: null, enabled: true, checked: false, submenu: [] };
+}
+const shown = (accelerator: string) => acceleratorText(accelerator);
+
+function fileItem(row: FileMenuRow): MenuItemDesc {
+  if (row.type === 'separator') return sep(row.id);
+  if (row.type === 'submenu') {
+    return { id: row.id, type: 'submenu', label: row.label ?? '', accelerator: null, enabled: row.enabled !== false, checked: false, submenu: (row.submenu ?? []).map(fileItem) };
+  }
+  return item(row.id, row.label ?? '', null, row.enabled !== false);
+}
+
+function findItem(items: readonly MenuItemDesc[], id: string): MenuItemDesc | null {
+  for (const row of items) {
+    if (row.id === id) return row;
+    const child = findItem(row.submenu, id);
+    if (child) return child;
+  }
+  return null;
+}
+
+/** Windows bar: File from the shared spec, then Edit / View / Window / Help with Electron's role labels. */
+export function describeMenus(ctx: MenuContext, recent: readonly RecentFolder[], dev: boolean): MenuDesc[] {
+  const view = [
+    item('view.home', 'Home', shown('CmdOrCtrl+Shift+H')), sep('view.sep-home'),
+    item('view.reload', 'Reload', shown('CmdOrCtrl+R')), item('view.force-reload', 'Force Reload', shown('Shift+CmdOrCtrl+R')),
+    item('view.dev-tools', 'Toggle Developer Tools', shown('Ctrl+Shift+I')), sep('view.sep1'),
+    item('view.reset-zoom', 'Actual Size', shown('CommandOrControl+0')), item('view.zoom-in', 'Zoom In', shown('CommandOrControl+Plus')),
+    item('view.zoom-out', 'Zoom Out', shown('CommandOrControl+-')), sep('view.sep2'),
+    item('view.full-screen', 'Toggle Full Screen', shown('F11')),
+  ].filter((row) => dev || !DEV_ONLY.has(row.id));
+  return [
+    { id: 'file', label: 'File', items: buildFileMenuSpec(ctx, recent).map(fileItem) },
+    { id: 'edit', label: 'Edit', items: [
+      item('edit.undo', 'Undo', shown('CommandOrControl+Z')), item('edit.redo', 'Redo', shown('Control+Y')), sep('edit.sep1'),
+      item('edit.cut', 'Cut', shown('CommandOrControl+X')), item('edit.copy', 'Copy', shown('CommandOrControl+C')), item('edit.paste', 'Paste', shown('CommandOrControl+V')),
+      item('edit.delete', 'Delete', null), sep('edit.sep2'), item('edit.select-all', 'Select All', shown('CommandOrControl+A')),
+    ] },
+    { id: 'view', label: 'View', items: view },
+    { id: 'window', label: 'Window', items: [
+      item('window.minimize', 'Minimize', shown('CommandOrControl+M')), item('window.zoom', 'Zoom', null), item('window.close', 'Close', shown('CommandOrControl+W')),
+    ] },
+    { id: 'help', label: 'Help', items: [item('help.learn-more', 'Learn More', null), sep('help.sep-about'), item('help.about', t('update.aboutMenu'), null)] },
+  ];
+}
+
+export type MenuAct =
+  | { readonly kind: 'command'; readonly command: MenuCommand }
+  | { readonly kind: 'clear-recent' }
+  | { readonly kind: 'quit' }
+  | { readonly kind: 'eval'; readonly script: string }
+  | { readonly kind: 'home' }
+  | { readonly kind: 'host'; readonly host: 'reload' | 'force-reload' | 'devtools' | 'zoom-reset' | 'zoom-in' | 'zoom-out' | 'fullscreen' | 'minimize' | 'toggle-maximize' | 'close' }
+  | { readonly kind: 'learn-more' }
+  | { readonly kind: 'about' };
+
+const EDIT: Record<string, string> = {
+  'edit.undo': 'undo', 'edit.redo': 'redo', 'edit.cut': 'cut', 'edit.copy': 'copy',
+  'edit.paste': 'paste', 'edit.delete': 'delete', 'edit.select-all': 'selectAll',
+};
+
+/** An enabled row in the described menu. Same id shape as Electron's invokeMenuItem. */
+export function menuAction(id: string, ctx: MenuContext, recent: readonly RecentFolder[], dev: boolean): MenuAct | null {
+  if (!/^[\w.-]{1,80}$/.test(id)) return null;
+  const found = describeMenus(ctx, recent, dev).map((m) => findItem(m.items, id)).find((row) => row) ?? null;
+  if (!found || found.type !== 'normal' || !found.enabled) return null;
+  const edit = EDIT[id];
+  if (edit) return { kind: 'eval', script: `document.execCommand(${JSON.stringify(edit)})` };
+  if (id === 'file.new-chat') return { kind: 'command', command: { kind: 'new-chat' } };
+  if (id === 'file.new-project') return { kind: 'command', command: { kind: 'new-project' } };
+  if (id === 'file.open-folder') return { kind: 'command', command: { kind: 'open-folder' } };
+  if (id === 'file.close-chat') return { kind: 'command', command: { kind: 'close-chat' } };
+  if (id === 'file.close-folder') return { kind: 'command', command: { kind: 'close-folder' } };
+  if (id === 'file.settings') return { kind: 'command', command: { kind: 'settings' } };
+  if (id === 'file.clear-recent') return { kind: 'clear-recent' };
+  if (id === 'file.exit') return { kind: 'quit' };
+  const recentHit = /^file\.recent\.(\d+)$/.exec(id);
+  if (recentHit) {
+    const row = recent[Number(recentHit[1])];
+    if (!row?.exists) return null;
+    return { kind: 'command', command: { kind: 'open-recent', path: row.path } };
+  }
+  if (id === 'view.home') return { kind: 'home' };
+  if (id === 'view.reload') return { kind: 'host', host: 'reload' };
+  if (id === 'view.force-reload') return { kind: 'host', host: 'force-reload' };
+  if (id === 'view.dev-tools') return { kind: 'host', host: 'devtools' };
+  if (id === 'view.reset-zoom') return { kind: 'host', host: 'zoom-reset' };
+  if (id === 'view.zoom-in') return { kind: 'host', host: 'zoom-in' };
+  if (id === 'view.zoom-out') return { kind: 'host', host: 'zoom-out' };
+  if (id === 'view.full-screen') return { kind: 'host', host: 'fullscreen' };
+  if (id === 'window.minimize') return { kind: 'host', host: 'minimize' };
+  if (id === 'window.zoom') return { kind: 'host', host: 'toggle-maximize' };
+  if (id === 'window.close') return { kind: 'host', host: 'close' };
+  if (id === 'help.learn-more') return { kind: 'learn-more' };
+  if (id === 'help.about') return { kind: 'about' };
+  return null;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,6 +205,7 @@ async function main(): Promise<void> {
     ...(process.env.LABEO_DATA_ROOT ? {} : { LABEO_DATA_ROOT: path.join(local as string, 'Labeo-Tauri') }),
   });
   const encryptor = createKeyringEncryptor();
+  let publishTray = () => {};
   const services = composeHeadless({
     dataRoot: paths.root,
     supervisorExe: path.join(repo, 'build', 'bin', 'labeo-supervisor.exe'),
@@ -80,8 +219,13 @@ async function main(): Promise<void> {
     autoSchedule: true,
     onSignInState: (agentId, state) => { write({ channel: SIGN_IN_CHANNEL, payload: { agentId, state } }); },
     onSignInWarning: (message, data) => { logger?.log('warn', 'sign-in', message, data); },
-    notify: { onChange: (counts) => { write({ channel: NOTIFICATIONS_CHANNEL, payload: counts }); } },
+    notify: { onChange: (counts) => { write({ channel: NOTIFICATIONS_CHANNEL, payload: counts }); publishTray(); } },
   });
+  publishTray = () => {
+    const running = countRunning(services.taskView.list().map((x) => x.status));
+    const need = services.notifications.counts().tasksNeedingYou;
+    write({ host: 'tray', running, status: trayStatus(running, need), open: t('notify.trayOpen'), quit: t('notify.trayQuit') });
+  };
   logger = createFileLogger({ dir: paths.logs, redactor: services.redactor });
   const log = logger.child('sidecar');
 
@@ -91,8 +235,29 @@ async function main(): Promise<void> {
   } catch (e) { log.error('recovery failed', { error: e }); }
 
   const integrations = createIntegrations({ dataRoot: paths.root, encryptor, log: (m, d) => log.warn(m, d) });
+  const openExternal = (url: string) => /^https:\/\//i.test(url) ? openInBrowser(url) : Promise.resolve(false);
+  let menuCtx: MenuContext = { hasFolder: false, hasChat: false };
+  const devMenus = process.env.LABEO_DEV_MENU === '1';
+  const rendererLog = logger.child('renderer');
+  const freshRecent = () => recentWithoutLoose(services.projects.list(), services.recentFolders.list());
+  const runMenu = (act: MenuAct) => {
+    if (act.kind === 'command') write({ channel: MENU_COMMAND_CHANNEL, payload: act.command });
+    else if (act.kind === 'clear-recent') services.recentFolders.clear();
+    else if (act.kind === 'quit') write({ host: 'quit' });
+    else if (act.kind === 'eval') write({ host: 'eval', script: act.script });
+    else if (act.kind === 'home') write({ channel: NAVIGATE_CHANNEL, payload: { taskId: null, focus: 'home' } });
+    else if (act.kind === 'host') write({ host: act.host });
+    else if (act.kind === 'learn-more') void openExternal('https://design-layer.com');
+    else write({ host: 'about' });
+  };
   let seq = 0;
   const waiters = new Map<number, (paths: readonly string[]) => void>();
+  const choices = new Map<number, (choice: number) => void>();
+  const askChoice = (dialog: UpdateDialog) => new Promise<number>((resolve) => {
+    const id = ++seq;
+    choices.set(id, resolve);
+    write({ id, dialog: 'message', ...dialog });
+  });
   const ask = (dialog: string, extra: Record<string, unknown> = {}) => new Promise<readonly string[]>((resolve) => {
     const id = ++seq;
     waiters.set(id, resolve);
@@ -114,11 +279,24 @@ async function main(): Promise<void> {
       return rels;
     },
     openPath: (p) => explorer(p),
-    openExternal: (url) => /^https:\/\//i.test(url) ? openInBrowser(url) : Promise.resolve(false),
+    openExternal,
   }, integrations);
 
-  services.outbox.subscribe('renderer', async (env) => { write({ channel: EVENTS_CHANNEL, payload: env }); });
+  services.outbox.subscribe('renderer', async (env) => {
+    write({ channel: EVENTS_CHANNEL, payload: env });
+    if (env.event.type === 'task.transitioned') publishTray();
+  });
   services.onActivity((e) => { write({ channel: ACTIVITY_CHANNEL, payload: e }); });
+  write({ channel: NOTIFICATIONS_CHANNEL, payload: services.notifications.counts() });
+  publishTray();
+
+  const updater = createUpdater({
+    version: process.env.LABEO_VERSION ?? '',
+    settingsFile: path.join(paths.root, 'update-settings.json'),
+    log: logger.child('updater'),
+    push: (status) => write({ channel: UPDATE_STATUS_CHANNEL, payload: status }),
+    choose: (dialog) => askChoice(dialog),
+  });
 
   const rl = readline.createInterface({ input: process.stdin });
   rl.on('line', (line) => {
@@ -128,8 +306,56 @@ async function main(): Promise<void> {
     const o = msg as Record<string, unknown>;
     if (typeof o.id === 'number' && typeof o.channel === 'string' && 'request' in o) {
       const id = o.id;
+      if (o.channel === 'labeo:menu-describe' || o.channel === 'labeo:menu-context' || o.channel === 'labeo:menu-invoke' || o.channel === RENDERER_ERROR_CHANNEL) {
+        try {
+          if (o.channel === 'labeo:menu-describe') write({ id, reply: { ok: true, value: describeMenus(menuCtx, freshRecent(), devMenus) } });
+          else if (o.channel === 'labeo:menu-context') {
+            const req = o.request;
+            if (req && typeof req === 'object') {
+              const c = req as { hasFolder?: unknown; hasChat?: unknown };
+              if (typeof c.hasFolder === 'boolean' && typeof c.hasChat === 'boolean') menuCtx = { hasFolder: c.hasFolder, hasChat: c.hasChat };
+            }
+            write({ id, reply: { ok: true, value: null } });
+          } else if (o.channel === 'labeo:menu-invoke') {
+            const rawId = o.request && typeof o.request === 'object' ? (o.request as { id?: unknown }).id : undefined;
+            const act = typeof rawId === 'string' ? menuAction(rawId, menuCtx, freshRecent(), devMenus) : null;
+            if (act) runMenu(act);
+            write({ id, reply: { ok: true, value: act !== null } });
+          } else {
+            const r = parseRendererError(o.request);
+            if (r) rendererLog.error(`renderer ${r.kind}`, { message: r.message, ...(r.stack ? { stack: r.stack } : {}), ...(r.componentStack ? { componentStack: r.componentStack } : {}) });
+            write({ id, reply: { ok: true, value: null } });
+          }
+        } catch (e) {
+          log.error(`ipc ${o.channel} failed`, { error: e });
+          write({ id, reply: { ok: false, error: { kind: 'internal', message: 'internal error' } } });
+        }
+        return;
+      }
+      if (o.channel === 'labeo:update-status-get' || o.channel === 'labeo:update-check' || o.channel === 'labeo:update-pick-folder' || o.channel === 'labeo:update-reset-folder') {
+        void (async () => {
+          try {
+            if (o.channel === 'labeo:update-status-get') write({ id, reply: { ok: true, value: updater.status() } });
+            else if (o.channel === 'labeo:update-check') { await updater.checkInteractive(); write({ id, reply: { ok: true, value: null } }); }
+            else if (o.channel === 'labeo:update-pick-folder') {
+              const picked = (await ask('pick-folder'))[0] ?? null;
+              write({ id, reply: { ok: true, value: updater.setFolder(picked) } });
+            } else write({ id, reply: { ok: true, value: updater.resetFolder() } });
+          } catch (e) {
+            log.error(`ipc ${o.channel} failed`, { error: e });
+            write({ id, reply: { ok: false, error: { kind: 'internal', message: 'internal error' } } });
+          }
+        })();
+        return;
+      }
       void dispatch(handlers, o.channel, stageRequest(o.channel, o.request), (e) => log.error(`ipc ${o.channel} failed`, { error: e }))
         .then((reply) => write({ id, reply }));
+      return;
+    }
+    if (typeof o.id === 'number' && typeof o.choice === 'number') {
+      const done = choices.get(o.id);
+      choices.delete(o.id);
+      done?.(o.choice);
       return;
     }
     if (typeof o.id === 'number' && Array.isArray(o.paths)) {
@@ -141,6 +367,8 @@ async function main(): Promise<void> {
   rl.on('close', () => {
     for (const done of waiters.values()) done([]);
     waiters.clear();
+    for (const done of choices.values()) done(1);
+    choices.clear();
     try { services.close(); } catch (e) { log.error('close failed', { error: e }); }
     process.exit(0);
   });
@@ -149,6 +377,7 @@ async function main(): Promise<void> {
   void services.agentPanel.refresh();
   void services.agentPanel.refreshAccounts().catch(() => {});
   services.scheduler.kick();
+  updater.scheduleStartupCheck();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
