@@ -730,16 +730,198 @@ fn read_channel(channel: &str) -> Result<Value, ()> {
     Ok(Value::Array(rows))
 }
 
+fn utf16_len(s: &str) -> usize { s.encode_utf16().count() }
+fn no_nul(s: &str) -> bool { !s.contains('\0') }
+fn is_id(s: &str) -> bool { let n = utf16_len(s); (1..=100).contains(&n) && no_nul(s) }
+fn is_text(s: &str, max: usize) -> bool { utf16_len(s) <= max && no_nul(s) }
+fn is_win_path(s: &str) -> bool {
+    if !no_nul(s) { return false; }
+    let units = utf16_len(s);
+    if units > 32_767 { return false; }
+    // zod min: between min and min*2 UTF-16 units, the length is code points.
+    let len = if (3..6).contains(&units) { s.chars().count() } else { units };
+    len >= 3
+}
+
+fn norm_path(p: &str) -> String { p.replace('/', "\\").trim_end_matches('\\').to_lowercase() }
+
+fn base_name(p: &str) -> String {
+    let trimmed = p.trim_end_matches(['\\', '/']);
+    trimmed.rsplit(['\\', '/']).next().filter(|s| !s.is_empty()).unwrap_or(p).to_string()
+}
+
+fn empty_obj(v: &Value) -> bool { v.as_object().is_some_and(|m| m.is_empty()) }
+
+fn ok_value(value: Value) -> Value { json!({ "ok": true, "value": value }) }
+
+fn with_settings<T>(write: bool, f: impl FnOnce(&rusqlite::Connection) -> Result<T, ()>) -> Result<T, ()> {
+    let root = DATA_ROOT.lock().ok().and_then(|g| g.clone()).ok_or(())?;
+    let conn = open_secret_db(&root, !write)?;
+    f(&conn)
+}
+
+fn setting_doc(conn: &rusqlite::Connection, key: &str) -> Result<Option<String>, ()> {
+    conn.query_row("SELECT doc FROM settings WHERE key = ?1", [key], |row| row.get(0)).map(Some).or_else(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+        _ => Err(()),
+    })
+}
+
+fn upsert_setting(conn: &rusqlite::Connection, key: &str, doc: &str) -> Result<(), ()> {
+    conn.execute("INSERT INTO settings (key, doc) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET doc = excluded.doc", (key, doc)).map(|_| ()).map_err(|_| ())
+}
+
+fn default_prefs() -> Value {
+    json!({ "theme": "dark", "chatWidth": 380, "chatHidden": false, "lastProjectId": null })
+}
+
+fn ui_prefs(conn: &rusqlite::Connection) -> Result<Value, ()> {
+    let Some(doc) = setting_doc(conn, "ui-prefs")? else { return Ok(default_prefs()) };
+    let stored: Value = serde_json::from_str(&doc).map_err(|_| ())?;
+    let stored = stored.as_object().ok_or(())?;
+    let mut out = default_prefs();
+    let obj = out.as_object_mut().ok_or(())?;
+    for key in ["theme", "chatWidth", "chatHidden", "lastProjectId", "lastModelByAgent", "lastEffortByAgent", "implementationAgent", "openFoldersByProject", "openProjectIds"] {
+        if let Some(v) = stored.get(key) { obj.insert(key.to_string(), v.clone()); }
+    }
+    Ok(out)
+}
+
+fn nullable_id(v: &Value) -> bool { v.is_null() || v.as_str().is_some_and(is_id) }
+
+fn id_text_record(v: &Value) -> bool {
+    v.as_object().is_some_and(|m| m.iter().all(|(k, val)| is_id(k) && (val.is_null() || val.as_str().is_some_and(|s| is_text(s, 100)))))
+}
+
+fn folder_map(v: &Value) -> bool {
+    let Some(m) = v.as_object() else { return false };
+    m.iter().all(|(k, entry)| {
+        let Some(e) = entry.as_object() else { return false };
+        let active_ok = match e.get("active") {
+            Some(Value::Null) => true,
+            Some(Value::String(s)) => is_text(s, 240),
+            _ => false,
+        };
+        is_id(k) && e.len() == 2 && active_ok
+            && e.get("paths").and_then(|p| p.as_array()).is_some_and(|paths| paths.len() <= 20 && paths.iter().all(|p| p.as_str().is_some_and(|s| is_text(s, 240))))
+    })
+}
+
+fn validate_prefs(v: &Value) -> Option<Value> {
+    let obj = v.as_object()?;
+    let allowed = ["theme", "chatWidth", "chatHidden", "lastProjectId", "lastModelByAgent", "lastEffortByAgent", "implementationAgent", "openFoldersByProject", "openProjectIds"];
+    if obj.keys().any(|k| !allowed.contains(&k.as_str())) { return None; }
+    if !matches!(obj.get("theme").and_then(|t| t.as_str()), Some("dark" | "light" | "system")) { return None; }
+    if !obj.get("chatWidth").and_then(|n| n.as_i64()).is_some_and(|n| (320..=4000).contains(&n)) { return None; }
+    if !obj.get("chatHidden").is_some_and(|b| b.is_boolean()) { return None; }
+    if !obj.get("lastProjectId").is_some_and(nullable_id) { return None; }
+    if obj.get("lastModelByAgent").is_some_and(|v| !id_text_record(v)) { return None; }
+    if obj.get("lastEffortByAgent").is_some_and(|v| !id_text_record(v)) { return None; }
+    if obj.get("implementationAgent").is_some_and(|v| !nullable_id(v)) { return None; }
+    if obj.get("openFoldersByProject").is_some_and(|v| !folder_map(v)) { return None; }
+    if obj.get("openProjectIds").is_some_and(|v| !v.as_array().is_some_and(|a| a.len() <= 40 && a.iter().all(|id| id.as_str().is_some_and(is_id)))) { return None; }
+    Some(v.clone())
+}
+
+fn loose_ids(conn: &rusqlite::Connection) -> Result<Vec<String>, ()> {
+    let mut stmt = conn.prepare("SELECT id FROM projects WHERE json_extract(doc, '$.loose') = 1").map_err(|_| ())?;
+    let ids = stmt.query_map([], |row| row.get(0)).map_err(|_| ())?.collect::<Result<Vec<String>, _>>().map_err(|_| ());
+    ids
+}
+
+fn loose_roots(conn: &rusqlite::Connection) -> Result<Vec<String>, ()> {
+    let mut stmt = conn.prepare("SELECT doc FROM projects WHERE json_extract(doc, '$.loose') = 1").map_err(|_| ())?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|_| ())?;
+    let mut out = Vec::new();
+    for row in rows {
+        let doc: Value = serde_json::from_str(&row.map_err(|_| ())?).map_err(|_| ())?;
+        let root = doc.get("repoRoot").and_then(|r| r.as_str()).ok_or(())?;
+        out.push(norm_path(root));
+    }
+    Ok(out)
+}
+
+fn save_prefs(conn: &rusqlite::Connection, mut prefs: Value) -> Result<(), ()> {
+    let loose = loose_ids(conn)?;
+    if !loose.is_empty() {
+        let obj = prefs.as_object_mut().ok_or(())?;
+        if obj.get("lastProjectId").and_then(|v| v.as_str()).is_some_and(|id| loose.iter().any(|x| x == id)) {
+            obj.insert("lastProjectId".to_string(), Value::Null);
+        }
+        if let Some(ids) = obj.get("openProjectIds").cloned() {
+            let kept = ids.as_array().ok_or(())?.iter().filter(|id| id.as_str().is_some_and(|s| !loose.iter().any(|x| x == s))).cloned().collect();
+            obj.insert("openProjectIds".to_string(), Value::Array(kept));
+        }
+    }
+    upsert_setting(conn, "ui-prefs", &serde_json::to_string(&prefs).map_err(|_| ())?)
+}
+
+fn read_recent(conn: &rusqlite::Connection) -> Result<Vec<String>, ()> {
+    let Some(doc) = setting_doc(conn, "recent-folders")? else { return Ok(Vec::new()) };
+    let Ok(v) = serde_json::from_str::<Value>(&doc) else { return Ok(Vec::new()) };
+    let Some(arr) = v.as_array() else { return Ok(Vec::new()) };
+    Ok(arr.iter().filter_map(|x| x.as_str()).filter(|s| !s.is_empty()).take(10).map(str::to_string).collect())
+}
+
+fn recent_list(conn: &rusqlite::Connection) -> Result<Value, ()> {
+    let paths = read_recent(conn)?;
+    let loose = loose_roots(conn)?;
+    let shown: Vec<String> = if loose.is_empty() { paths } else { paths.into_iter().filter(|p| !loose.iter().any(|r| r == &norm_path(p))).collect() };
+    Ok(Value::Array(shown.into_iter().map(|path| json!({
+        "path": path,
+        "label": base_name(&path),
+        "exists": std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false),
+    })).collect()))
+}
+
+fn record_recent(conn: &rusqlite::Connection, path: &str) -> Result<(), ()> {
+    if loose_roots(conn)?.iter().any(|r| r == &norm_path(path)) { return Ok(()) }
+    let mut next = vec![path.to_string()];
+    for old in read_recent(conn)? {
+        if norm_path(&old) != norm_path(path) { next.push(old); }
+        if next.len() == 10 { break; }
+    }
+    upsert_setting(conn, "recent-folders", &serde_json::to_string(&next).map_err(|_| ())?)
+}
+
+fn clear_recent(conn: &rusqlite::Connection) -> Result<(), ()> { upsert_setting(conn, "recent-folders", "[]") }
+
+fn read_forward(channel: &str, value: Result<Value, ()>) -> Option<Value> {
+    match value {
+        Ok(v) => Some(ok_value(v)),
+        Err(()) => { eprintln!("{channel}: Node に回した"); None }
+    }
+}
+
+fn write_result(value: Result<Value, ()>) -> Option<Value> {
+    Some(match value {
+        Ok(v) => ok_value(v),
+        Err(()) => internal_error(),
+    })
+}
+
 fn try_rust_read(channel: &str, request: &Value) -> Option<Value> {
     if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
-    if !matches!(channel, "projects:list" | "rules:list") { return None; }
-    if !request.as_object().is_some_and(|m| m.is_empty()) { return None; }
-    match read_channel(channel) {
-        Ok(value) => Some(json!({ "ok": true, "value": value })),
-        Err(()) => {
-            eprintln!("{channel}: Node に回した");
-            None
+    match channel {
+        "projects:list" | "rules:list" if empty_obj(request) => read_forward(channel, read_channel(channel)),
+        "ui:prefs" if empty_obj(request) => read_forward(channel, with_settings(false, ui_prefs)),
+        "recent:list" if empty_obj(request) => read_forward(channel, with_settings(false, recent_list)),
+        "recent:clear" if empty_obj(request) => write_result(with_settings(true, clear_recent).map(|()| json!(true))),
+        "ui:set-prefs" => {
+            let Some(prefs) = validate_prefs(request) else { return None };
+            write_result(with_settings(true, |conn| save_prefs(conn, prefs)).map(|()| json!(true)))
         }
+        "recent:record" => {
+            let obj = request.as_object()?;
+            if obj.len() != 1 { return None; }
+            let path = obj.get("path").and_then(|p| p.as_str()).filter(|p| is_win_path(p))?;
+            let path = path.to_string();
+            write_result(with_settings(true, |conn| record_recent(conn, &path)).map(|()| json!(true)))
+        }
+        "labeo:menu-invoke" if request.get("id").and_then(|v| v.as_str()) == Some("file.clear-recent") => {
+            write_result(with_settings(true, clear_recent).map(|()| json!(true)))
+        }
+        _ => None,
     }
 }
 
@@ -950,6 +1132,76 @@ mod tests {
         assert_eq!(rules, serde_json::json!([{"id":"r","name":"Mine","scope":{"kind":"global"}}]));
         assert!(super::try_rust_read("projects:add", &serde_json::json!({})).is_none());
         assert!(super::try_rust_read("projects:list", &serde_json::json!({"x":1})).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_ui_prefs_and_recent_folders() {
+        let dir = std::env::temp_dir().join(format!("labeo-prefs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join("Folder");
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, doc TEXT NOT NULL); CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);").unwrap();
+        conn.execute("INSERT INTO settings (key, doc) VALUES ('agent-auth:x', 'keep')", []).unwrap();
+        let loose = folder.display().to_string();
+        conn.execute("INSERT INTO projects (id, revision, repo_root_key, doc) VALUES ('loose', 1, 'loose', ?1)", [format!(r#"{{"id":"loose","loose":true,"repoRoot":{}}}"#, serde_json::to_string(&loose).unwrap())]).unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        let defaults = super::try_rust_read("ui:prefs", &serde_json::json!({})).unwrap();
+        assert_eq!(defaults["value"], serde_json::json!({"theme":"dark","chatWidth":380,"chatHidden":false,"lastProjectId":null}));
+        conn.execute("INSERT INTO settings (key, doc) VALUES ('ui-prefs', ?1)", [r#"{"theme":"light","old":1,"lastModelByAgent":{"a":null}}"#]).unwrap();
+        let overlaid = super::try_rust_read("ui:prefs", &serde_json::json!({})).unwrap();
+        assert_eq!(overlaid["value"]["theme"], "light");
+        assert_eq!(overlaid["value"]["chatWidth"], 380);
+        assert_eq!(overlaid["value"]["lastModelByAgent"], serde_json::json!({"a":null}));
+        assert!(overlaid["value"].get("old").is_none());
+        let bad = serde_json::json!({"theme":"blue","chatWidth":380,"chatHidden":false,"lastProjectId":null});
+        assert!(super::try_rust_read("ui:set-prefs", &bad).is_none());
+        let set = serde_json::json!({"theme":"system","chatWidth":400,"chatHidden":true,"lastProjectId":"loose","openProjectIds":["loose","kept"]});
+        assert_eq!(super::try_rust_read("ui:set-prefs", &set).unwrap()["value"], true);
+        let saved: String = conn.query_row("SELECT doc FROM settings WHERE key = 'ui-prefs'", [], |r| r.get(0)).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["lastProjectId"], serde_json::Value::Null);
+        assert_eq!(saved["openProjectIds"], serde_json::json!(["kept"]));
+        assert_eq!(saved["theme"], "system");
+        let path = loose.replace('\\', "/");
+        assert_eq!(super::try_rust_read("recent:record", &serde_json::json!({"path": path})).unwrap()["value"], true);
+        assert_eq!(super::try_rust_read("recent:list", &serde_json::json!({})).unwrap()["value"], serde_json::json!([]));
+        conn.execute("DELETE FROM projects WHERE id = 'loose'", []).unwrap();
+        let kept = dir.join("kept-dir");
+        std::fs::create_dir_all(&kept).unwrap();
+        let kept_path = kept.display().to_string();
+        assert_eq!(super::try_rust_read("recent:record", &serde_json::json!({"path": kept_path})).unwrap()["value"], true);
+        let listed = super::try_rust_read("recent:list", &serde_json::json!({})).unwrap();
+        assert_eq!(listed["value"][0]["path"], kept_path);
+        assert_eq!(listed["value"][0]["label"], "kept-dir");
+        assert_eq!(listed["value"][0]["exists"], true);
+        let again = kept_path.replace('\\', "/");
+        super::try_rust_read("recent:record", &serde_json::json!({"path": again})).unwrap();
+        let listed = super::try_rust_read("recent:list", &serde_json::json!({})).unwrap();
+        assert_eq!(listed["value"].as_array().unwrap().len(), 1);
+        assert_eq!(super::try_rust_read("labeo:menu-invoke", &serde_json::json!({"id":"file.clear-recent"})).unwrap()["value"], true);
+        assert_eq!(super::try_rust_read("recent:list", &serde_json::json!({})).unwrap()["value"], serde_json::json!([]));
+        assert!(super::try_rust_read("labeo:menu-invoke", &serde_json::json!({"id":"file.open-folder"})).is_none());
+        assert_eq!(conn.query_row::<String, _, _>("SELECT doc FROM settings WHERE key = 'agent-auth:x'", [], |r| r.get(0)).unwrap(), "keep");
+        drop(conn);
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        let two = "\u{1F600}\u{1F600}";
+        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": two})).is_none());
+        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": "ab"})).is_none());
+        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": "abc", "x": 1})).is_none());
+        assert!(super::is_win_path("\u{1F600}ab"));
+        let mut prefs = serde_json::json!({"theme":"dark","chatWidth":320.5,"chatHidden":false,"lastProjectId":null});
+        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
+        prefs["chatWidth"] = serde_json::json!(319);
+        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
+        prefs["chatWidth"] = serde_json::json!(4001);
+        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
+        prefs["chatWidth"] = serde_json::json!(320);
+        prefs["lastProjectId"] = serde_json::json!("a\0b");
+        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
