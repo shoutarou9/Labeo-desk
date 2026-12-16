@@ -337,7 +337,128 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
     sidecar.fail_all();
 }
 
+fn resolve_data_root(explicit: Option<std::ffi::OsString>, local: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    if let Some(root) = explicit.filter(|s| !s.is_empty()) {
+        return Some(root.into());
+    }
+    let local = local.filter(|s| !s.is_empty())?;
+    Some(std::path::PathBuf::from(local).join("Labeo-Tauri"))
+}
+
+fn backup_stamp() -> String {
+    #[repr(C)]
+    struct SysTime { y: u16, m: u16, w: u16, d: u16, h: u16, min: u16, s: u16, ms: u16 }
+    extern "system" {
+        fn GetLocalTime(t: *mut SysTime);
+    }
+    let mut t = SysTime { y: 0, m: 0, w: 0, d: 0, h: 0, min: 0, s: 0, ms: 0 };
+    unsafe { GetLocalTime(&mut t) };
+    format!("labeo-{:04}{:02}{:02}-{:02}{:02}{:02}.db", t.y, t.m, t.d, t.h, t.min, t.s)
+}
+
+fn remove_partials(dir: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for ent in rd.flatten() {
+        if ent.file_name().to_string_lossy().starts_with("labeo.tmp") {
+            let _ = std::fs::remove_file(ent.path());
+        }
+    }
+}
+
+fn prune_backups(dir: &std::path::Path) -> Result<(), String> {
+    remove_partials(dir);
+    let mut names = Vec::new();
+    for ent in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let name = ent.map_err(|e| e.to_string())?.file_name();
+        let text = name.to_string_lossy();
+        if text.starts_with("labeo-") && text.ends_with(".db") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    if names.len() > 5 {
+        for name in &names[..names.len() - 5] {
+            std::fs::remove_file(dir.join(name)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn file_suffix(path: &std::path::Path, extra: &str) -> std::path::PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(extra);
+    os.into()
+}
+
+fn set_readonly(path: &std::path::Path, readonly: bool) -> Result<(), String> {
+    let mut perms = std::fs::metadata(path).map_err(|e| e.to_string())?.permissions();
+    perms.set_readonly(readonly);
+    std::fs::set_permissions(path, perms).map_err(|e| e.to_string())
+}
+
+// Holds -shm read-only so a SQLite reader cannot stamp it, then clears that flag.
+struct ShmHold { path: std::path::PathBuf }
+
+impl Drop for ShmHold {
+    fn drop(&mut self) {
+        let _ = set_readonly(&self.path, false);
+    }
+}
+
+fn backup_db(db: &std::path::Path) -> Result<(), String> {
+    // A crash mid-backup leaves -shm read-only; clear that before this attempt.
+    let shm_now = file_suffix(db, "-shm");
+    if shm_now.is_file() && std::fs::metadata(&shm_now).is_ok_and(|m| m.permissions().readonly()) {
+        set_readonly(&shm_now, false)?;
+    }
+    let dir = db.parent().ok_or("no data directory")?.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    remove_partials(&dir);
+    let wal = file_suffix(db, "-wal");
+    let shm = file_suffix(db, "-shm");
+    let had_wal = wal.is_file();
+    let had_shm = shm.is_file();
+    let hold = if had_shm {
+        set_readonly(&shm, true)?;
+        Some(ShmHold { path: shm.clone() })
+    } else {
+        None
+    };
+    let tmp = dir.join("labeo.tmp");
+    let run = (|| -> Result<(), String> {
+        // Read-only: a normal close checkpoints WAL and would rewrite labeo.db.
+        let src = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+        src.backup(rusqlite::MAIN_DB, &tmp, None).map_err(|e| e.to_string())?;
+        drop(src);
+        let copy = rusqlite::Connection::open_with_flags(&tmp, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+        let status: String = copy.query_row("PRAGMA quick_check", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+        drop(copy);
+        if status != "ok" { return Err(format!("quick_check {status}")); }
+        // shortcut: one backup per second; a second launch in that second skips the new file.
+        std::fs::rename(&tmp, dir.join(backup_stamp())).map_err(|e| e.to_string())?;
+        prune_backups(&dir)?;
+        Ok(())
+    })();
+    drop(hold);
+    if !had_wal { let _ = std::fs::remove_file(&wal); }
+    if !had_shm { let _ = std::fs::remove_file(&shm); }
+    if run.is_err() { remove_partials(&dir); }
+    run
+}
+
+fn backup_if_db(root: &std::path::Path) -> Result<(), String> {
+    let db = root.join("data").join("labeo.db");
+    if !db.is_file() { return Ok(()); }
+    backup_db(&db)
+}
+
 fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
+    let root = resolve_data_root(std::env::var_os("LABEO_DATA_ROOT"), std::env::var_os("LOCALAPPDATA"));
+    if let Some(root) = &root {
+        if let Err(e) = backup_if_db(root) {
+            eprintln!("backup: {}", e.replace('\n', " "));
+        }
+    }
     // Dev shortcut: the repo root is this crate's parent, fixed when the binary is built.
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let script = repo.join("out").join("sidecar").join("index.js");
@@ -348,6 +469,9 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    if let Some(root) = &root {
+        cmd.env("LABEO_DATA_ROOT", root);
+    }
     if cfg!(debug_assertions) {
         cmd.env("LABEO_DEV_MENU", "1");
     }
@@ -439,7 +563,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{choice_index, parse_line, zoom_factor, Line};
+    use super::{backup_if_db, choice_index, file_suffix, parse_line, resolve_data_root, zoom_factor, Line};
+    use std::path::PathBuf;
 
     #[test]
     fn classifies_sidecar_lines() {
@@ -465,5 +590,56 @@ mod tests {
         assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Later".into()), &["Update and Restart".into(), "Later".into()]), 1);
         assert_eq!(choice_index(&rfd::MessageDialogResult::Cancel, &["Update and Restart".into(), "Later".into()]), 1);
         assert!((zoom_factor(0.5) - 1.0954451150103321).abs() < 1e-12);
+    }
+
+    #[test]
+    fn backs_up_existing_db_and_keeps_five() {
+        assert_eq!(resolve_data_root(Some("D:\\x".into()), Some("C:\\Local".into())), Some(PathBuf::from("D:\\x")));
+        assert_eq!(resolve_data_root(None, Some("C:\\Local".into())), Some(PathBuf::from("C:\\Local").join("Labeo-Tauri")));
+        assert_eq!(resolve_data_root(Some("".into()), None), None);
+
+        let dir = std::env::temp_dir().join(format!("labeo-backup-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("root");
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        assert!(backup_if_db(&dir.join("empty")).is_ok());
+
+        let db = data.join("labeo.db");
+        {
+            let writer = rusqlite::Connection::open(&db).unwrap();
+            writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER); INSERT INTO t VALUES (7);").unwrap();
+            writer.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).unwrap();
+        }
+        let before_db = std::fs::read(&db).unwrap();
+        let before_wal = std::fs::read(file_suffix(&db, "-wal")).unwrap();
+        let before_shm = std::fs::read(file_suffix(&db, "-shm")).unwrap();
+        let backups = data.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        for i in 1..=5 {
+            std::fs::write(backups.join(format!("labeo-20200101-00000{i}.db")), b"old").unwrap();
+        }
+        std::fs::write(backups.join("labeo.tmp"), b"partial").unwrap();
+        std::fs::write(backups.join("notes.txt"), b"keep").unwrap();
+
+        backup_if_db(&root).unwrap();
+        assert_eq!(std::fs::read(&db).unwrap(), before_db);
+        assert_eq!(std::fs::read(file_suffix(&db, "-wal")).unwrap(), before_wal);
+        assert_eq!(std::fs::read(file_suffix(&db, "-shm")).unwrap(), before_shm);
+
+        let names: Vec<_> = std::fs::read_dir(&backups).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("labeo-") && n.ends_with(".db")).collect();
+        assert_eq!(names.len(), 5);
+        assert!(!backups.join("labeo-20200101-000001.db").exists());
+        assert!(backups.join("labeo-20200101-000002.db").exists());
+        assert!(!backups.join("labeo.tmp").exists());
+        assert_eq!(std::fs::read(backups.join("notes.txt")).unwrap(), b"keep");
+        let fresh = names.iter().find(|n| !n.starts_with("labeo-20200101-")).unwrap();
+        let copy = rusqlite::Connection::open_with_flags(backups.join(fresh), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(copy.query_row("select id from t", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
+
+        std::fs::write(&db, b"not a database").unwrap();
+        assert!(backup_if_db(&root).is_err());
+        assert!(!backups.join("labeo.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
