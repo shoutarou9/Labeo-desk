@@ -27,17 +27,12 @@ const api: LabeoApi = {
   onMenuCommand: on<MenuCommand>('labeo:menu-command'),
   chrome: {
     platform: process.platform,
-    describeMenus: () => ipcRenderer.invoke('labeo:menu-describe'),
     invokeItem: (id) => ipcRenderer.invoke('labeo:menu-invoke', id),
     setMenuContext: (ctx: MenuContext) => { ipcRenderer.send('labeo:menu-context', ctx); },
     minimize: () => windowCmd('minimize'),
     toggleMaximize: () => windowCmd('toggle-maximize'),
     close: () => windowCmd('close'),
     setOverlay: (theme) => windowCmd('overlay', theme),
-  },
-  recentFolders: {
-    list: () => unwrap('recent:list', {}),
-    clear: async () => { await unwrap('recent:clear', {}); },
   },
   // Chat attachments: named calls only. The dialog runs in main; dropped/pasted files go over as bytes.
   attachments: {
@@ -55,7 +50,6 @@ const api: LabeoApi = {
     pickFolder: () => ipcRenderer.invoke('labeo:update-pick-folder'),
     resetFolder: () => ipcRenderer.invoke('labeo:update-reset-folder'),
   },
-  closeFolder: (projectId) => unwrap('folder:close', { projectId }),
   // Literal channel (not imported): the sandboxed preload bundles only what it needs. Matches RENDERER_ERROR_CHANNEL.
   reportError: (report: RendererErrorReport) => { ipcRenderer.send('labeo:renderer-error', report); },
 };

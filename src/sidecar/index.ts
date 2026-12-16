@@ -8,7 +8,6 @@ import { createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
 import { createKeyringEncryptor } from '../infra/secrets/keyring-encryptor';
-import { relativeInside } from '../infra/fs/relative-inside';
 import type { RecentFolder } from '../core/types/ports';
 import { recentWithoutLoose } from '../infra/db/recent-folders-store';
 import { allowPendingAuthModes } from '../main/build-channel';
@@ -137,19 +136,11 @@ export function menuAction(id: string, ctx: MenuContext, recent: readonly Recent
   const edit = EDIT[id];
   if (edit) return { kind: 'eval', script: `document.execCommand(${JSON.stringify(edit)})` };
   if (id === 'file.new-chat') return { kind: 'command', command: { kind: 'new-chat' } };
-  if (id === 'file.new-project') return { kind: 'command', command: { kind: 'new-project' } };
   if (id === 'file.open-folder') return { kind: 'command', command: { kind: 'open-folder' } };
   if (id === 'file.close-chat') return { kind: 'command', command: { kind: 'close-chat' } };
-  if (id === 'file.close-folder') return { kind: 'command', command: { kind: 'close-folder' } };
   if (id === 'file.settings') return { kind: 'command', command: { kind: 'settings' } };
   if (id === 'file.clear-recent') return { kind: 'clear-recent' };
   if (id === 'file.exit') return { kind: 'quit' };
-  const recentHit = /^file\.recent\.(\d+)$/.exec(id);
-  if (recentHit) {
-    const row = recent[Number(recentHit[1])];
-    if (!row?.exists) return null;
-    return { kind: 'command', command: { kind: 'open-recent', path: row.path } };
-  }
   if (id === 'view.home') return { kind: 'home' };
   if (id === 'view.reload') return { kind: 'host', host: 'reload' };
   if (id === 'view.force-reload') return { kind: 'host', host: 'force-reload' };
@@ -276,16 +267,7 @@ async function main(): Promise<void> {
     locale: Intl.DateTimeFormat().resolvedOptions().locale,
     testAgents: false,
     pickFolder: async () => (await ask('pick-folder'))[0] ?? null,
-    pickCreateParent: async () => (await ask('pick-create-parent'))[0] ?? null,
     pickFiles: () => ask('pick-files', { extensions: [...ATTACH_EXTENSIONS] }),
-    pickProjectFiles: async (root) => {
-      const rels: string[] = [];
-      for (const folder of await ask('pick-project-files', { root })) {
-        const rel = relativeInside(root, folder, 'directory');
-        if (rel && !rels.includes(rel)) rels.push(rel);
-      }
-      return rels;
-    },
     openPath: (p) => explorer(p),
     openExternal,
   }, integrations);
@@ -332,10 +314,9 @@ async function main(): Promise<void> {
         }
         return;
       }
-      if (o.channel === 'labeo:menu-describe' || o.channel === 'labeo:menu-context' || o.channel === 'labeo:menu-invoke' || o.channel === RENDERER_ERROR_CHANNEL) {
+      if (o.channel === 'labeo:menu-context' || o.channel === 'labeo:menu-invoke' || o.channel === RENDERER_ERROR_CHANNEL) {
         try {
-          if (o.channel === 'labeo:menu-describe') write({ id, reply: { ok: true, value: describeMenus(menuCtx, freshRecent(), devMenus) } });
-          else if (o.channel === 'labeo:menu-context') {
+          if (o.channel === 'labeo:menu-context') {
             const req = o.request;
             if (req && typeof req === 'object') {
               const c = req as { hasFolder?: unknown; hasChat?: unknown };

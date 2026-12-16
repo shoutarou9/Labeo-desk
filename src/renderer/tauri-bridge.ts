@@ -74,7 +74,6 @@ const api: LabeoApi = {
   onMenuCommand: on(MENU_COMMAND_CHANNEL),
   chrome: {
     platform: 'win32',
-    describeMenus: () => unwrap('labeo:menu-describe', {}),
     invokeItem: (id) => unwrap('labeo:menu-invoke', { id }),
     setMenuContext: (ctx) => {
       if (typeof ctx.hasFolder === 'boolean' && typeof ctx.hasChat === 'boolean') menuCtx = { hasFolder: ctx.hasFolder, hasChat: ctx.hasChat };
@@ -85,10 +84,6 @@ const api: LabeoApi = {
     close: () => { void getCurrentWindow().close(); },
     setOverlay: () => {},
     ownCaption: true,
-  },
-  recentFolders: {
-    list: () => unwrap('recent:list', {}),
-    clear: async () => { await unwrap('recent:clear', {}); },
   },
   attachments: {
     pick: (already) => unwrap('attachments:pick', { already }),
@@ -104,7 +99,6 @@ const api: LabeoApi = {
     pickFolder: () => unwrap('labeo:update-pick-folder', {}),
     resetFolder: () => unwrap('labeo:update-reset-folder', {}),
   },
-  closeFolder: (projectId) => unwrap('folder:close', { projectId }),
   // A rejected promise here would re-enter the unhandled-rejection reporter.
   reportError: (report) => { void invoke('labeo_invoke', { channel: RENDERER_ERROR_CHANNEL, request: report }).catch(() => {}); },
 };

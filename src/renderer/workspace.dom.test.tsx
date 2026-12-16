@@ -129,7 +129,6 @@ describe('layout', () => {
     expect(within(folders[0]!).getByTestId('ai-rail-chats').hasAttribute('inert')).toBe(true);
     expect(within(folders[1]!).getByTestId('ai-rail-file-name').closest('button')?.getAttribute('aria-current')).toBe('true');
     await waitFor(() => expect(api.calls.filter((c) => c.channel === 'ui:set-prefs').at(-1)?.req).toMatchObject({ openProjectIds: ['p1', 'p3'], lastProjectId: 'p3' }));
-    expect(api.calls.some((c) => c.channel === 'projects:pick-files')).toBe(false);
 
     api.respond('projects:pick-folder', 'D:\\blog');
     api.respond('projects:add', { ok: false, error: { kind: 'already-added', projectId: 'p2' } } as never);

@@ -1,22 +1,13 @@
 // The application menu. Same roles and accelerators as Electron's default menu (undo, copy, reload, zoom, quit, …).
-// Setting it as the application menu keeps those accelerators working when no menu is open. On Windows the native
-// bar is hidden and the renderer draws the dropdown from describeBar(). On macOS this stays the native menu bar.
+// Setting it as the application menu keeps those accelerators working when the bar is hidden.
 // File menu follows the agent-workspace model: chats and folders only — no New file / Save / Close file.
-import { BrowserWindow, Menu, type MenuItem, type MenuItemConstructorOptions, shell, type WebContents } from 'electron';
+import { BrowserWindow, Menu, type MenuItemConstructorOptions, shell, type WebContents } from 'electron';
 import type { RecentFolder } from '../core/types/ports';
-import type { MenuDesc, MenuItemDesc } from '../shared/chrome';
 import { MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, type MenuCommand, type MenuContext } from '../shared/ipc/contract';
 import { buildFileMenuSpec } from './file-menu-spec';
 import { t } from '../shared/copy/catalogue';
 
-export const MENU_IDS = ['file', 'edit', 'view', 'window', 'help'] as const;
-export type MenuId = (typeof MENU_IDS)[number];
-
 const sep = (id: string): MenuItemConstructorOptions => ({ id, type: 'separator' });
-
-export function isMenuId(v: unknown): v is MenuId {
-  return typeof v === 'string' && (MENU_IDS as readonly string[]).includes(v);
-}
 
 export interface AppMenuDeps {
   getContext(): MenuContext;
@@ -54,11 +45,6 @@ export function sendMenuCommand(cmd: MenuCommand, bw?: BrowserWindow | null) {
   w?.webContents.send(MENU_COMMAND_CHANNEL, cmd);
 }
 
-const FILE_HIDE_ACCEL = new Set([
-  'file.new-chat', 'file.new-project', 'file.open-folder', 'file.open-recent', 'file.close-chat',
-  'file.close-folder', 'file.settings', 'file.exit', 'file.clear-recent',
-]);
-
 function fileSubmenu(deps: AppMenuDeps): MenuItemConstructorOptions[] {
   const recent = deps.getRecent();
   const send = (cmd: MenuCommand) => (_i: unknown, bw: unknown) => {
@@ -66,21 +52,10 @@ function fileSubmenu(deps: AppMenuDeps): MenuItemConstructorOptions[] {
   };
   const clickFor = (id: string): MenuItemConstructorOptions['click'] | undefined => {
     if (id === 'file.new-chat') return send({ kind: 'new-chat' });
-    if (id === 'file.new-project') return send({ kind: 'new-project' });
     if (id === 'file.open-folder') return send({ kind: 'open-folder' });
     if (id === 'file.close-chat') return send({ kind: 'close-chat' });
-    if (id === 'file.close-folder') return send({ kind: 'close-folder' });
     if (id === 'file.settings') return send({ kind: 'settings' });
     if (id === 'file.clear-recent') return () => deps.clearRecent();
-    const m = /^file\.recent\.(\d+)$/.exec(id);
-    if (m) {
-      const row = recent[Number(m[1])];
-      if (!row) return undefined;
-      return (_i, bw) => {
-        if (!row.exists) return;
-        deps.send({ kind: 'open-recent', path: row.path }, bw instanceof BrowserWindow ? bw : null);
-      };
-    }
     return undefined;
   };
 
@@ -142,49 +117,6 @@ export function buildAppMenu(deps: AppMenuDeps): Menu {
     { id: 'help', label: 'Help', submenu: helpSubmenu(deps.help) },
   ];
   return Menu.buildFromTemplate(template);
-}
-
-const MODS = ['Ctrl', 'Shift', 'Alt'] as const;
-
-/** Windows labels: modifier order Ctrl, Shift, Alt, and Zoom In as Ctrl+= rather than Ctrl++. */
-export function acceleratorText(accelerator: string): string {
-  const mods = new Set<string>();
-  const keys: string[] = [];
-  for (const part of accelerator.split('+')) {
-    if (!part) continue;
-    if (/^(CommandOrControl|CmdOrCtrl|Control|Ctrl|Cmd|Command|Super|Meta)$/.test(part)) mods.add('Ctrl');
-    else if (part === 'Shift') mods.add('Shift');
-    else if (part === 'Alt' || part === 'Option' || part === 'AltGr') mods.add('Alt');
-    else if (part === 'Plus' || part === '=') keys.push('=');
-    else keys.push(part);
-  }
-  return [...MODS.filter((m) => mods.has(m)), ...keys].join('+');
-}
-
-/** Reload and DevTools stay registered for accelerators, and show in the dropdown only during dev. */
-const DEV_ONLY = new Set(['view.reload', 'view.force-reload', 'view.dev-tools', 'view.sep1']);
-
-function describeItem(item: MenuItem, hideAccel: boolean): MenuItemDesc {
-  const type = item.type === 'separator' || item.type === 'submenu' || item.type === 'checkbox' || item.type === 'radio' ? item.type : 'normal';
-  const fileRow = item.id.startsWith('file.') || FILE_HIDE_ACCEL.has(item.id);
-  return {
-    id: item.id,
-    type,
-    label: item.label,
-    accelerator: hideAccel || fileRow || !item.accelerator ? null : acceleratorText(item.accelerator),
-    enabled: item.enabled,
-    checked: item.checked,
-    submenu: item.submenu ? [...item.submenu.items].map((child) => describeItem(child, hideAccel || fileRow)) : [],
-  };
-}
-
-/** Top-level menus the custom bar shows, in menu order. `dev` keeps Reload and DevTools in View. */
-export function describeBar(menu: Menu, dev: boolean): MenuDesc[] {
-  return menu.items.filter((item) => item.submenu && isMenuId(item.id)).map((item) => ({
-    id: item.id,
-    label: item.label,
-    items: [...item.submenu!.items].map((row) => describeItem(row, false)).filter((row) => dev || !DEV_ONLY.has(row.id)),
-  }));
 }
 
 const EDIT: Record<string, (wc: WebContents) => void> = {

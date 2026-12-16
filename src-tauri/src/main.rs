@@ -30,7 +30,7 @@ fn internal_error() -> Value {
 enum Line {
     Reply { id: u64, reply: Value },
     Event { channel: String, payload: Value },
-    Dialog { id: u64, kind: String, extensions: Vec<String>, root: String },
+    Dialog { id: u64, kind: String, extensions: Vec<String> },
     Host { kind: &'static str, script: String },
     Tray { running: u32, status: String, open: String, quit: String },
     Message { id: u64, level: &'static str, title: String, message: String, detail: String, buttons: Vec<String> },
@@ -94,12 +94,11 @@ fn parse_line(line: &str) -> Line {
             return Line::Reply { id, reply: reply.clone() };
         }
         if let Some(kind) = v.get("dialog").and_then(|x| x.as_str()) {
-            if matches!(kind, "pick-folder" | "pick-create-parent" | "pick-files" | "pick-project-files") {
+            if matches!(kind, "pick-folder" | "pick-files") {
                 let extensions = v.get("extensions").and_then(|x| x.as_array()).map(|a| {
                     a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()
                 }).unwrap_or_default();
-                let root = v.get("root").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                return Line::Dialog { id, kind: kind.to_string(), extensions, root };
+                return Line::Dialog { id, kind: kind.to_string(), extensions };
             }
             if kind == "message" {
                 let Some(level) = v.get("level").and_then(|x| x.as_str()).and_then(|s| match s {
@@ -310,12 +309,11 @@ impl Sidecar {
     }
 }
 
-fn open_dialog(parent: Option<&tauri::WebviewWindow>, kind: &str, extensions: &[String], root: &str) -> Vec<String> {
+fn open_dialog(parent: Option<&tauri::WebviewWindow>, kind: &str, extensions: &[String]) -> Vec<String> {
     let mut dlg = rfd::FileDialog::new();
     if let Some(w) = parent { dlg = dlg.set_parent(w); }
     let paths: Vec<std::path::PathBuf> = match kind {
-        "pick-folder" | "pick-create-parent" => dlg.pick_folder().into_iter().collect(),
-        "pick-project-files" => dlg.set_directory(root).pick_folder().into_iter().collect(),
+        "pick-folder" => dlg.pick_folder().into_iter().collect(),
         "pick-files" => {
             let ext: Vec<&str> = extensions.iter().map(String::as_str).collect();
             dlg.add_filter("Images and text files", &ext).pick_files().unwrap_or_default()
@@ -349,12 +347,12 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                     let _ = sidecar.write_line(&json!({ "id": id, "choice": choice }));
                 });
             }
-            Line::Dialog { id, kind, extensions, root } => {
+            Line::Dialog { id, kind, extensions } => {
                 let app = app.clone();
                 let sidecar = Arc::clone(&sidecar);
                 std::thread::spawn(move || {
                     let parent = app.get_webview_window("main");
-                    let paths = open_dialog(parent.as_ref(), &kind, &extensions, &root);
+                    let paths = open_dialog(parent.as_ref(), &kind, &extensions);
                     let _ = sidecar.write_line(&json!({ "id": id, "paths": paths }));
                 });
             }
@@ -698,15 +696,6 @@ fn normalize_project(mut doc: Value) -> Result<Value, ()> {
     Ok(doc)
 }
 
-fn rule_summary(doc: &Value) -> Result<Value, ()> {
-    let obj = doc.as_object().ok_or(())?;
-    let mut out = serde_json::Map::new();
-    for key in ["id", "name", "scope"] {
-        if let Some(v) = obj.get(key) { out.insert(key.to_string(), v.clone()); }
-    }
-    Ok(Value::Object(out))
-}
-
 fn rows_of(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Value>, ()> {
     let mut stmt = conn.prepare(sql).map_err(|_| ())?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0)).map_err(|_| ())?;
@@ -718,13 +707,11 @@ fn read_channel(channel: &str) -> Result<Value, ()> {
     let conn = open_secret_db(&root, true)?;
     let docs = match channel {
         "projects:list" => rows_of(&conn, "SELECT doc FROM projects ORDER BY json_extract(doc, '$.createdAt'), id")?,
-        "rules:list" => rows_of(&conn, "SELECT doc FROM rule_sets")?,
         _ => return Err(()),
     };
     drop(conn);
     let rows = match channel {
         "projects:list" => docs.into_iter().map(normalize_project).collect::<Result<Vec<_>, _>>()?,
-        "rules:list" => docs.iter().map(rule_summary).collect::<Result<Vec<_>, _>>()?,
         _ => return Err(()),
     };
     Ok(Value::Array(rows))
@@ -1013,25 +1000,6 @@ fn git_branch(folder: &str) -> (bool, String) {
     (true, branch)
 }
 
-fn bad_project_name(raw: &str) -> bool {
-    let name = raw.trim();
-    if name.is_empty() || name == "." || name == ".." { return true; }
-    if name.contains(['\\', '/']) || raw.ends_with(['.', ' ']) { return true; }
-    let lower = name.to_lowercase();
-    let stem = lower.split('.').next().unwrap_or("");
-    const RESERVED: &[&str] = &["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
-    if RESERVED.contains(&lower.as_str()) || RESERVED.contains(&stem) { return true; }
-    utf16_len(name) > 100 || name.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\0') || (c as u32) < 32)
-}
-
-fn create_empty(parent: &str, name: &str) -> Result<String, &'static str> {
-    let target = std::path::Path::new(parent).join(name);
-    if target.exists() { return Err("exists"); }
-    std::fs::create_dir(&target).map_err(|_| "mkdir-failed")?;
-    let text = target.to_string_lossy().into_owned();
-    Ok(resolve_dir(&text).unwrap_or(text))
-}
-
 fn invalid_request() -> Value {
     json!({ "ok": false, "error": { "kind": "invalid-request", "message": "invalid request" } })
 }
@@ -1054,15 +1022,6 @@ fn add_path(request: &Value) -> Option<&str> {
     let path = obj.get("path")?.as_str()?;
     if !is_win_path(path) { return None; }
     Some(path)
-}
-
-fn create_fields(request: &Value) -> Option<(&str, &str)> {
-    let obj = request.as_object()?;
-    if obj.len() != 2 { return None; }
-    let parent = obj.get("parentPath")?.as_str()?;
-    let name = obj.get("name")?.as_str()?;
-    if !is_win_path(parent) || name.is_empty() || !is_text(name, 100) { return None; }
-    Some((parent, name))
 }
 
 fn db_constraint(err: &rusqlite::Error) -> bool {
@@ -1160,17 +1119,6 @@ fn project_add(request: &Value) -> (Value, Option<String>) {
     reply_add(save_project(path, false))
 }
 
-fn project_create(request: &Value) -> (Value, Option<String>) {
-    let Some((parent, raw)) = create_fields(request) else { return (invalid_request(), None); };
-    if bad_project_name(raw) { return (kind_result("bad-name"), None); }
-    let Some(parent) = resolve_dir(parent) else { return (kind_result("parent-missing"), None); };
-    let folder = match create_empty(&parent, raw.trim()) {
-        Ok(path) => path,
-        Err(kind) => return (kind_result(kind), None),
-    };
-    reply_add(save_project(&folder, false))
-}
-
 fn project_chats(request: &Value) -> (Value, Option<String>) {
     if !empty_obj(request) { return (invalid_request(), None); }
     let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { return (internal_error(), None); };
@@ -1185,7 +1133,6 @@ fn try_rust_project(channel: &str, request: &Value) -> Option<(Value, Option<Str
     if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
     Some(match channel {
         "projects:add" => project_add(request),
-        "projects:create" => project_create(request),
         "projects:chats" => project_chats(request),
         _ => return None,
     })
@@ -1203,7 +1150,7 @@ fn notify_project_added(sidecar: &Sidecar, project_id: &str) {
 fn try_rust_read(channel: &str, request: &Value) -> Option<Value> {
     if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
     match channel {
-        "projects:list" | "rules:list" if empty_obj(request) => read_forward(channel, read_channel(channel)),
+        "projects:list" if empty_obj(request) => read_forward(channel, read_channel(channel)),
         "ui:prefs" if empty_obj(request) => read_forward(channel, with_settings(false, ui_prefs)),
         "recent:list" if empty_obj(request) => read_forward(channel, with_settings(false, recent_list)),
         "notifications:list" if empty_obj(request) => read_forward(channel, with_settings(false, notification_list)),
@@ -1233,7 +1180,7 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
         return Ok(json!({ "ok": false, "error": { "kind": "unknown-channel", "message": "unknown channel" } }));
     }
     if let Some(reply) = try_rust_read(&channel, &request) { return Ok(reply); }
-    if matches!(channel.as_str(), "projects:add" | "projects:create" | "projects:chats") {
+    if matches!(channel.as_str(), "projects:add" | "projects:chats") {
         let ch = channel.clone();
         let req = request.clone();
         let sidecar = Arc::clone(&*app.state::<Arc<Sidecar>>());
@@ -1430,7 +1377,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
-        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL); CREATE TABLE rule_sets (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, doc TEXT NOT NULL);").unwrap();
+        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);").unwrap();
         for (id, doc) in [
             ("b", r#"{"id":"b","createdAt":"2020-01-01T00:00:00.000Z","name":"b"}"#),
             ("c", r#"{"id":"c","createdAt":"2021-01-01T00:00:00.000Z","hasGit":false}"#),
@@ -1438,18 +1385,15 @@ mod tests {
         ] {
             conn.execute("INSERT INTO projects (id, revision, repo_root_key, doc) VALUES (?1, 1, ?1, ?2)", (id, doc)).unwrap();
         }
-        conn.execute("INSERT INTO rule_sets (id, revision, doc) VALUES ('r', 1, ?1)", [r#"{"id":"r","name":"Mine","scope":{"kind":"global"},"rules":[]}"#]).unwrap();
         let prev = super::DATA_ROOT.lock().unwrap().clone();
         *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
         let projects = super::read_channel("projects:list").unwrap();
-        let rules = super::read_channel("rules:list").unwrap();
         *super::DATA_ROOT.lock().unwrap() = prev;
         assert_eq!(projects, serde_json::json!([
             {"id":"a","createdAt":"2020-01-01T00:00:00.000Z","hasGit":true},
             {"id":"b","createdAt":"2020-01-01T00:00:00.000Z","name":"b","hasGit":true},
             {"id":"c","createdAt":"2021-01-01T00:00:00.000Z","hasGit":false}
         ]));
-        assert_eq!(rules, serde_json::json!([{"id":"r","name":"Mine","scope":{"kind":"global"}}]));
         assert!(super::try_rust_read("projects:add", &serde_json::json!({})).is_none());
         assert!(super::try_rust_read("projects:list", &serde_json::json!({"x":1})).is_none());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1632,26 +1576,12 @@ mod tests {
         assert_eq!(rev, 2);
         assert_eq!(stored["loose"], true);
         assert_eq!(chat["value"], stored);
-        let parent = real.clone();
-        let (bad, added) = super::try_rust_project("projects:create", &serde_json::json!({"parentPath": parent, "name": "con"})).unwrap();
-        assert!(added.is_none());
-        assert_eq!(bad["value"]["error"]["kind"], "bad-name");
-        assert!(!dir.join("con").exists());
-        std::fs::create_dir(shop.join("taken")).unwrap();
-        let (exists, _) = super::try_rust_project("projects:create", &serde_json::json!({"parentPath": parent, "name": "taken"})).unwrap();
-        assert_eq!(exists["value"]["error"]["kind"], "exists");
-        let missing = dir.join("no-parent");
-        let (gone, _) = super::try_rust_project("projects:create", &serde_json::json!({"parentPath": missing.display().to_string(), "name": "ok"})).unwrap();
-        assert_eq!(gone["value"]["error"]["kind"], "parent-missing");
-        assert!(!missing.exists());
         let before: i64 = conn.query_row("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap();
         for (ch, req) in [
             ("projects:add", serde_json::json!({})),
             ("projects:add", serde_json::json!({"path": 7})),
             ("projects:add", serde_json::json!({"path": "C:\\ok", "x": 1})),
             ("projects:add", serde_json::json!("C:\\ok")),
-            ("projects:create", serde_json::json!({"parentPath": "C:\\ok"})),
-            ("projects:create", serde_json::json!({"parentPath": "C:\\ok", "name": ""})),
             ("projects:chats", serde_json::json!({"x": 1})),
             ("projects:chats", serde_json::json!([])),
         ] {
@@ -1673,7 +1603,6 @@ mod tests {
         let _flag = PutBack(std::env::var_os("LABEO_RUST_READS"));
         std::env::set_var("LABEO_RUST_READS", "0");
         assert!(super::try_rust_project("projects:add", &serde_json::json!({"path": real})).is_none());
-        assert!(super::try_rust_project("projects:create", &serde_json::json!({"parentPath": real, "name": "z"})).is_none());
         assert!(super::try_rust_project("projects:chats", &serde_json::json!({})).is_none());
         assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap(), before);
         drop(conn);

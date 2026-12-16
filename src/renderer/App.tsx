@@ -1,7 +1,6 @@
-import { Button } from './design-system/Button';
 // Agent workspace: the left rail lists each folder the user has opened, with that folder's chats.
 // Opening a folder adds that project (any folder on this PC). Ctrl+B hides the chat.
-// Settings and new-project take the whole window. No open folder still shows a chat.
+// Settings takes the whole window. No open folder still shows a chat.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, AddProjectError } from '../core/types/project';
 import type { AgentView, TaskSummary } from '../core/types/task-view';
@@ -9,7 +8,6 @@ import type { NotificationFocus } from '../core/types/notification';
 import type { MenuCommand } from '../shared/ipc/contract';
 import { t, type CopyKey } from '../shared/copy/catalogue';
 import { call } from './api';
-import { Onboarding, type Notice } from './features/board/Board';
 import { ChatDraftView } from './features/tasks/ChatDraftView';
 import { TaskDetailView } from './features/tasks/TaskDetailView';
 import { useDeleteChat } from './features/tasks/use-delete-chat';
@@ -32,15 +30,14 @@ const ADD_ERROR_KEY: Record<AddProjectError['kind'], CopyKey> = {
   'not-found': 'project.notFound', 'already-added': 'project.alreadyAdded',
 };
 
-const ACTIVE_AGENT = new Set(['queued', 'running', 'needs-decision']);
+type Notice = { kind: 'ok' | 'error'; text: string } | null;
 
 type Route =
-  /** Nothing chosen yet: a new chat in the open project (Onboarding when no project is open). */
+  /** Nothing chosen yet: a new chat in the open project. */
   | { name: 'home' }
   | { name: 'settings'; section?: 'general' | 'agents' | 'keyboard'; nonce?: number }
   | { name: 'draft'; projectId: string; nonce: number }
   | { name: 'task'; id: string; focus?: NotificationFocus; nonce?: number }
-  | { name: 'new-project'; nonce: number }
   /** The Labeo chat (`id: null` = a new one, created on the first message). */
   | { name: 'labeo'; id: string | null; nonce: number };
 
@@ -77,8 +74,6 @@ export function App() {
   const [draftAgentId, setDraftAgentId] = useState<string | null>(null);
   /** Agent the Labeo chat sends the next message to (null = Auto). */
   const [labeoAgentId, setLabeoAgentId] = useState<string | null>(null);
-  const [closeFolderConfirm, setCloseFolderConfirm] = useState(false);
-  const [closingFolder, setClosingFolder] = useState(false);
   const tasks = useTaskList();
   const labeo = useLabeoList();
   const counts = useNotificationCounts();
@@ -285,7 +280,10 @@ export function App() {
     });
   }, [openProjectId, route.name]);
 
-  const addOrOpen = useCallback(async (path: string) => {
+  const pickOpenFolder = useCallback(async () => {
+    const picked = await window.labeo.invoke('projects:pick-folder', {});
+    if (!picked.ok || !picked.value) return;
+    const path = picked.value;
     setNotice(null);
     const r = await window.labeo.invoke('projects:add', { path });
     if (!r.ok) { setNotice({ kind: 'error', text: t('project.notFound') }); return; }
@@ -302,34 +300,11 @@ export function App() {
     setNotice({ kind: 'error', text: t(ADD_ERROR_KEY[r.value.error.kind]) });
   }, [refreshProjects, openFolder]);
 
-  const pickOpenFolder = useCallback(async () => {
-    const r = await window.labeo.invoke('projects:pick-folder', {});
-    if (r.ok && r.value) await addOrOpen(r.value);
-  }, [addOrOpen]);
-
   const dismissRailFolder = useCallback((projectId: string) => {
     const next = closeOpenProject(openIds, projectId, openProjectId);
     setPrefs({ openProjectIds: next.ids, lastProjectId: next.active });
     if (next.active !== openProjectId) setRoute({ name: 'home' });
   }, [openIds, openProjectId, setPrefs]);
-
-  const finishCloseFolder = useCallback(async () => {
-    if (!openProjectId) return;
-    setClosingFolder(true);
-    try {
-      await window.labeo.closeFolder(openProjectId);
-    } catch { /* still close the view */ }
-    dismissRailFolder(openProjectId);
-    setCloseFolderConfirm(false);
-    setClosingFolder(false);
-  }, [openProjectId, dismissRailFolder]);
-
-  const requestCloseFolder = useCallback(() => {
-    if (!openProjectId) return;
-    const running = folderTasks.some((x) => ACTIVE_AGENT.has(x.status));
-    if (running) setCloseFolderConfirm(true);
-    else void finishCloseFolder();
-  }, [openProjectId, folderTasks, finishCloseFolder]);
 
   const closeChat = useCallback(() => {
     if (route.name !== 'task' && route.name !== 'draft' && route.name !== 'labeo') return;
@@ -338,13 +313,10 @@ export function App() {
 
   useEffect(() => window.labeo.onMenuCommand((cmd: MenuCommand) => {
     if (cmd.kind === 'new-chat') newChat();
-    else if (cmd.kind === 'new-project') setRoute({ name: 'new-project', nonce: Date.now() });
     else if (cmd.kind === 'open-folder') void pickOpenFolder();
-    else if (cmd.kind === 'open-recent') void addOrOpen(cmd.path);
     else if (cmd.kind === 'close-chat') closeChat();
-    else if (cmd.kind === 'close-folder') requestCloseFolder();
     else if (cmd.kind === 'settings') setRoute({ name: 'settings', nonce: Date.now() });
-  }), [newChat, pickOpenFolder, addOrOpen, closeChat, requestCloseFolder]);
+  }), [newChat, pickOpenFolder, closeChat]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -359,7 +331,7 @@ export function App() {
         if (next) setRoute({ name: 'task', id: next.id, focus: 'decision', nonce: Date.now() });
       }
       else if (e.ctrlKey && !e.shiftKey && k === 'b') { e.preventDefault(); toggleChat(); }
-      else if (e.ctrlKey && !e.shiftKey && k === 'k' && openProjectId && route.name !== 'settings' && route.name !== 'new-project') {
+      else if (e.ctrlKey && !e.shiftKey && k === 'k' && openProjectId && route.name !== 'settings') {
         // Search chats: the chat sidebar's dropdown opens with its search field focused.
         e.preventDefault();
         showChat();
@@ -372,14 +344,13 @@ export function App() {
         else setRoute({ name: 'settings', nonce: Date.now() });
       }
       else if (e.key === 'Escape' && !typing && !el?.isContentEditable && !e.defaultPrevented) {
-        if (closeFolderConfirm) { setCloseFolderConfirm(false); return; }
-        if (route.name === 'settings' || route.name === 'new-project') goHome();
+        if (route.name === 'settings') goHome();
         else if (main.current?.contains(el)) focusNav();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [route, order, folderTasks, toggleChat, showChat, openProjectId, focusNav, goHome, closeFolderConfirm, openWaiting]);
+  }, [route, order, folderTasks, toggleChat, showChat, openProjectId, focusNav, goHome, openWaiting]);
 
   const renameChat = useCallback((c: TreeChat, title: string) => {
     const done = () => { labeo.reload(); tasks.reload(); };
@@ -392,20 +363,6 @@ export function App() {
 
   let content: React.ReactNode;
   if (projects === null) content = <p className="muted pad">{t('common.loading')}</p>;
-  else if (route.name === 'new-project') content = (
-    <div className="page"><div className="page-body">
-      <Onboarding
-        key={route.nonce}
-        startCreate
-        onCancel={() => setRoute({ name: 'home' })}
-        onAdded={async (p) => {
-          await refreshProjects();
-          const full = (await call('projects:list', {})).find((x) => x.id === p.id);
-          openFolder(p.id, p.path ?? full?.repoRoot);
-        }}
-      />
-    </div></div>
-  );
   else if (route.name === 'settings') content = <Settings key={route.nonce ?? 0} agents={agents} onChange={() => { void refreshAgents(false); void refreshProjects(); }} prefs={prefs} setPrefs={setPrefs} section={route.section ?? null} onOpenChat={(id) => setRoute({ name: 'task', id })} {...(chatProject ? { onClose: goHome } : {})} />;
   else if (route.name === 'draft' && draftProject) content = (
     <ChatDraftView
@@ -448,8 +405,8 @@ export function App() {
       onOpen={openTreeChat} onNew={newLabeo} onAddProject={() => void pickOpenFolder()} onRename={renameChat} onDelete={deleteTreeChat}
     />
   ) : null;
-  // Settings and a new project take the whole window; otherwise the rail and the chat (the chats project when no folder is open).
-  const fullPage = projects === null || !chatProject || route.name === 'settings' || route.name === 'new-project';
+  // Settings takes the whole window; otherwise the rail and the chat (the chats project when no folder is open).
+  const fullPage = projects === null || !chatProject || route.name === 'settings';
   return (
     <div className="app-frame">
     {window.labeo.chrome.ownCaption ? <CaptionButtons /> : null}
@@ -481,18 +438,6 @@ export function App() {
     )}
     {notice?.kind === 'error' ? <p className="notice notice-error small delete-toast" role="alert" onClick={() => setNotice(null)} data-testid="notice">{notice.text}</p> : null}
     {deletion.error ? <p className="notice notice-error small delete-toast" role="alert" onClick={deletion.dismiss} data-testid="delete-error">{deletion.error}</p> : null}
-    {closeFolderConfirm ? (
-      <div className="scrim" onMouseDown={() => !closingFolder && setCloseFolderConfirm(false)}>
-        <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-folder-title" onMouseDown={(e) => e.stopPropagation()} data-testid="close-folder-dialog"
-          onKeyDown={(e) => { if (e.key === 'Escape' && !closingFolder) { e.stopPropagation(); setCloseFolderConfirm(false); } }}>
-          <p id="close-folder-title">{t('ws.closeFolderBody')}</p>
-          <div className="row-end">
-            <Button variant="secondary" size="md" disabled={closingFolder} onClick={() => setCloseFolderConfirm(false)} data-testid="close-folder-keep">{t('ws.closeFolderKeep')}</Button>
-            <Button variant="danger" size="md" disabled={closingFolder} onClick={() => void finishCloseFolder()} data-testid="close-folder-confirm">{t('ws.closeFolderConfirm')}</Button>
-          </div>
-        </div>
-      </div>
-    ) : null}
     </div>
   );
 }

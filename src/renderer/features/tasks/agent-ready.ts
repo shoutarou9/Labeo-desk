@@ -1,4 +1,4 @@
-// Whether an agent can be picked in a composer, and why not. Shared by ChatDraftView and NewTask.
+// Whether an agent can be picked in a composer, and why not.
 import type { AgentView } from '../../../core/types/task-view';
 import { t } from '../../../shared/copy/catalogue';
 

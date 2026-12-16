@@ -50,11 +50,9 @@ export function installFakeApi(): FakeApi {
     onNavigate: sub(navigate),
     onMenuCommand: sub(menuCmds),
     chrome: {
-      platform: 'win32', describeMenus: async () => [], invokeItem: async () => false,
+      platform: 'win32', invokeItem: async () => false,
       setMenuContext: () => {}, minimize: () => {}, toggleMaximize: () => {}, close: () => {}, setOverlay: () => {},
     },
-    recentFolders: { list: async () => [], clear: async () => {} },
-    closeFolder: async () => ({ stopped: 0 }),
     updates: {
       status: async () => UPDATE_STATUS, onStatus: () => () => {}, check: async () => {},
       pickFolder: async () => UPDATE_STATUS, resetFolder: async () => UPDATE_STATUS,

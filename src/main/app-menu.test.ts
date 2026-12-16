@@ -6,7 +6,7 @@ describe('File menu (agent workspace)', () => {
     const items = buildFileMenuSpec({ hasFolder: true, hasChat: true }, []);
     const ids = items.map((i) => i.id);
     expect(ids).toEqual([
-      'file.new-chat', 'file.new-project', 'file.sep-create',
+      'file.new-chat', 'file.sep-create',
       'file.open-folder', 'file.open-recent', 'file.sep-open',
       'file.close-chat', 'file.close-folder', 'file.sep-close',
       'file.settings', 'file.exit',

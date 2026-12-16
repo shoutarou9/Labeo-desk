@@ -17,7 +17,7 @@ const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'labeo 
 afterAll(async () => { for (let i = 0; i < 40; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 250)); } } });
 const enc = { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s, 'utf8').reverse(), decryptString: (b: Buffer) => Buffer.from(b).reverse().toString('utf8') };
 const FAKE = 'fake-live' as AgentId;
-const UI: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickCreateParent: async () => null, pickFiles: async () => [], pickProjectFiles: async () => [], openPath: async () => true, openExternal: async () => true };
+const UI: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickFiles: async () => [], openPath: async () => true, openExternal: async () => true };
 
 function open(dataRoot: string) {
   const a = composeHeadless({

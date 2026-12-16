@@ -3,14 +3,13 @@
  * handler runs; unknown channels and malformed input are rejected. Types only flow to the renderer.
  */
 import { z } from 'zod';
-import type { AddProjectError, CreateProjectError, Project } from '../../core/types/project';
+import type { AddProjectError, Project } from '../../core/types/project';
 import type { ActivityEntry, DomainEventEnvelope } from '../../core/types/events';
 import type { AgentId, IsoTimestamp, Result, TaskId } from '../../core/types/primitives';
 import type { AgentAccountInfo } from '../../core/types/account';
 import type { AgentView, TaskDetail, TaskSummary, UiPreferences } from '../../core/types/task-view';
 import type { ModelOption } from '../../core/types/adapter';
 import type { VendorSignInState } from '../../core/types/signin';
-import type { RuleSet } from '../../core/types/rules';
 import type { NotificationCounts, NotificationFocus, NotificationRecord } from '../../core/types/notification';
 import type { RecentFolder } from '../../core/types/ports';
 import type { UsageSummary } from '../../core/types/usage';
@@ -50,11 +49,6 @@ export const requestSchemas = {
   /** The data-folder chats project (no user folder open). Created once, then reused. */
   'projects:chats': empty,
   'projects:pick-folder': empty,
-  'projects:pick-parent': empty,
-  /** Open existing files inside this project folder. Relative paths; empty when cancelled. */
-  'projects:pick-files': z.object({ root: winPath }).strict(),
-  'projects:create': z.object({ parentPath: winPath, name: text(100).pipe(z.string().min(1)) }).strict(),
-  'rules:list': empty,
   'agents:list': z.object({ refresh: z.boolean() }).strict(),
   /** The agent's model menu from its SDK. A built-in list when it cannot be fetched; that fallback is not cached. */
   'agents:models': agentReq,
@@ -149,8 +143,6 @@ export const requestSchemas = {
     z.object({ token }).strict(),
     z.object({ taskId: id, runId: id, path: z.string().min(1).max(300).refine(noNul) }).strict(),
   ]),
-  /** Stop running agent work for a folder (after Close folder confirm). */
-  'folder:close': z.object({ projectId: id }).strict(),
   // Labeo chat: each message goes to the agent picked in the composer.
   'labeo:list': empty,
   'labeo:get': z.object({ chatId: id }).strict(),
@@ -194,10 +186,6 @@ export interface Responses {
   'projects:add': Result<Project, AddProjectError>;
   'projects:chats': Project;
   'projects:pick-folder': string | null;
-  'projects:pick-parent': string | null;
-  'projects:pick-files': readonly string[];
-  'projects:create': Result<Project, CreateProjectError>;
-  'rules:list': readonly Pick<RuleSet, 'id' | 'name' | 'scope'>[];
   'agents:list': readonly AgentView[];
   'agents:models': readonly ModelOption[];
   'agents:accounts': readonly { readonly agentId: AgentId; readonly account: AgentAccountInfo }[];
@@ -249,7 +237,6 @@ export interface Responses {
   'recent:list': readonly RecentFolder[];
   'recent:clear': boolean;
   'recent:record': boolean;
-  'folder:close': { readonly stopped: number };
   'attachments:pick': AttachResult;
   'attachments:stage': AttachResult;
   'attachments:discard': boolean;
@@ -295,11 +282,8 @@ export interface NavigatePush { readonly taskId: string | null; readonly focus: 
 export const MENU_COMMAND_CHANNEL = 'labeo:menu-command';
 export type MenuCommand =
   | { readonly kind: 'new-chat' }
-  | { readonly kind: 'new-project' }
   | { readonly kind: 'open-folder' }
-  | { readonly kind: 'open-recent'; readonly path: string }
   | { readonly kind: 'close-chat' }
-  | { readonly kind: 'close-folder' }
   | { readonly kind: 'settings' };
 export type PushedEvent = DomainEventEnvelope;
 /** The login URL is live only: shown and opened on the user's click, never persisted or logged. */
@@ -322,8 +306,6 @@ export async function dispatch(handlers: Handlers, channel: unknown, raw: unknow
   }
 }
 
-import type { MenuDesc } from '../chrome';
-
 /** What the File menu needs to enable/disable New chat / Close chat. */
 export interface MenuContext {
   readonly hasFolder: boolean;
@@ -333,8 +315,6 @@ export interface MenuContext {
 /** Window chrome. Preload exposes only these calls, never ipcRenderer. */
 export interface ChromeApi {
   readonly platform: NodeJS.Platform;
-  /** Top-level menus and their items, from the main-process menu. */
-  describeMenus(): Promise<readonly MenuDesc[]>;
   /** Run one item by the id main assigned. Edit roles act on the page. */
   invokeItem(id: string): Promise<boolean>;
   /** Enables File → New chat / Close chat from the renderer's open folder and selection. */
@@ -347,12 +327,6 @@ export interface ChromeApi {
   readonly ownCaption?: true;
 }
 
-/** Named preload APIs for recent folders and closing a folder (stop agents). Never exposes ipcRenderer. */
-export interface RecentFoldersApi {
-  list(): Promise<readonly RecentFolder[]>;
-  clear(): Promise<void>;
-}
-
 /** The API preload exposes as `window.labeo`. */
 export interface LabeoApi {
   invoke<C extends Channel>(channel: C, req: RequestOf<C>): Promise<IpcReply<C>>;
@@ -363,14 +337,10 @@ export interface LabeoApi {
   onNavigate(listener: (e: NavigatePush) => void): () => void;
   onMenuCommand(listener: (e: MenuCommand) => void): () => void;
   readonly chrome: ChromeApi;
-  /** File → Open recent: list and clear (paths only). */
-  readonly recentFolders: RecentFoldersApi;
   /** Chat attachments (images and files on the composer). Never exposes ipcRenderer or a file path. */
   readonly attachments: AttachmentsApi;
   /** Local-folder updates (Help → Check for Updates…). Folder picking and installing happen in main. */
   readonly updates: UpdatesApi;
-  /** After Close folder confirm: stop agents for this project. */
-  closeFolder(projectId: string): Promise<{ readonly stopped: number }>;
   /** Fire-and-forget: a renderer crash, uncaught error or unhandled rejection, for the app log (main redacts it). */
   reportError(report: RendererErrorReport): void;
 }

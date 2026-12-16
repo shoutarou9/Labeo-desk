@@ -268,7 +268,7 @@ function ChoiceCard({ c, chatId, onDone, L }: { c: Choice; chatId: string; onDon
   );
 }
 
-export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettings = () => {}, lastModelByAgent = {}, lastEffortByAgent = {}, implementationAgentId = null, preferredAgentId = null, onAgentChange = () => {}, targetFiles = [] }: {
+export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettings = () => {}, lastModelByAgent = {}, lastEffortByAgent = {}, implementationAgentId = null, preferredAgentId = null, onAgentChange = () => {} }: {
   chatId: string | null; project: Project; agents: readonly AgentView[]; onCreated: (chatId: string) => void;
   /** Left rail: who the next message goes to (null = Auto). */
   preferredAgentId?: string | null;
@@ -280,8 +280,6 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   lastEffortByAgent?: Readonly<Record<string, string | null>> | undefined;
   /** Settings → Agents "Implementation agent": Auto's default agent (its model and effort show on the menu). */
   implementationAgentId?: string | null;
-  /** Sidebar paths this message asks the agent to edit in the project. */
-  targetFiles?: readonly string[];
 }) {
   const locale = useLocale();
   const L = (k: CopyKey, p: Record<string, string> = {}) => t(k, p, locale);
@@ -353,7 +351,6 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
         chatId, projectId: project.id, text, agent,
         models: Object.fromEntries(agents.map((a) => [a.id, pickOf(a.id)])),
         ...(!choice && att.tokens.length > 0 ? { attachments: att.tokens, attachmentNames: att.items.map((x) => x.name) } : {}),
-        ...(!choice && targetFiles.length > 0 ? { files: [...targetFiles] } : {}),
       });
       if (r.ok) { if (!choice) { att.sent(); setMsg(''); } if (!chatId) onCreated(r.chatId); else reload(); }
       else setError(L('labeo.sendError'));

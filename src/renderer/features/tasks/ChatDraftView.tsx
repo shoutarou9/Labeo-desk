@@ -7,7 +7,6 @@ import { t } from '../../../shared/copy/catalogue';
 import { call } from '../../api';
 import { agentReady } from './agent-ready';
 import { implementationAgent } from '../../../shared/routing/implementation-agent';
-import { withTargetFiles } from '../../../shared/chat-files';
 import { ModelMenu, type ModelChoice } from './ModelPicker';
 import { Icon, ProjectTile } from '../../design-system/icons';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
@@ -22,7 +21,7 @@ function titleFrom(message: string): string {
 
 export function ChatDraftView({
   project, agents, onStarted, implementationAgentId = null, onModelPicked = () => {}, onEffortPicked = () => {},
-  initialAgentId = null, onAgentChange = () => {}, targetFiles = [],
+  initialAgentId = null, onAgentChange = () => {},
 }: {
   /** Settings → Agents "Implementation agent": the agent Auto runs on when it is connected. */
   implementationAgentId?: string | null;
@@ -32,8 +31,6 @@ export function ChatDraftView({
   initialAgentId?: string | null;
   /** The agent the draft will run on changed (null = Auto). */
   onAgentChange?: (agentId: string | null) => void;
-  /** Sidebar paths this message asks the agent to edit in the project. */
-  targetFiles?: readonly string[];
   project: Project;
   /** Kept for call-site compatibility; one window shows one folder. */
   projects?: readonly Project[];
@@ -87,7 +84,7 @@ export function ChatDraftView({
         projectId: project.id,
         agentId,
         title: titleFrom(text),
-        instruction: withTargetFiles(text, targetFiles),
+        instruction: text,
         ruleSetIds: [],
         start: true,
         model: choice.model,

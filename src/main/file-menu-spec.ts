@@ -24,7 +24,6 @@ export function buildFileMenuSpec(ctx: MenuContext, recent: readonly RecentFolde
 
   return [
     { id: 'file.new-chat', type: 'normal', label: 'New chat', accelerator: 'CmdOrCtrl+N', enabled: ctx.hasFolder },
-    { id: 'file.new-project', type: 'normal', label: 'New project…' },
     { id: 'file.sep-create', type: 'separator' },
     { id: 'file.open-folder', type: 'normal', label: 'Open folder…', accelerator: 'CmdOrCtrl+O' },
     { id: 'file.open-recent', type: 'submenu', label: 'Open recent', submenu: recentRows },

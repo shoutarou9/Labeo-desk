@@ -17,12 +17,8 @@ export interface UiPorts {
   readonly locale: string;
   readonly testAgents: boolean;
   pickFolder(): Promise<string | null>;
-  /** Parent folder for "New project" (may create a directory in the dialog). */
-  pickCreateParent(): Promise<string | null>;
   /** The open-file dialog for chat attachments (accepted types only). Empty when cancelled. */
   pickFiles(): Promise<readonly string[]>;
-  /** Open existing files inside a project folder. Relative paths; empty when cancelled. */
-  pickProjectFiles(root: string): Promise<readonly string[]>;
   /** Opens a folder in Explorer. */
   openPath(p: string): Promise<boolean>;
   /** Opens an https URL in the default browser (the Cursor login page, on the user's click). */
@@ -65,13 +61,6 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
       return project;
     },
     'projects:pick-folder': () => ui.pickFolder(),
-    'projects:pick-parent': () => ui.pickCreateParent(),
-    'projects:pick-files': (r) => ui.pickProjectFiles(r.root),
-    'projects:create': (r) => s.projects.create(r.parentPath, r.name),
-    'rules:list': () => s.db.prepare('SELECT doc FROM rule_sets').all().map((row) => {
-      const rs = JSON.parse((row as { doc: string }).doc) as { id: RuleSetId; name: string; scope: never };
-      return { id: rs.id, name: rs.name, scope: rs.scope };
-    }),
     'agents:list': async (r) => { if (r.refresh) await Promise.all([s.agentPanel.refresh(), s.agentPanel.refreshAccounts().catch(() => {})]); return noteStates(s.agentPanel.list()); },
     'agents:accounts': async (r) => {
       if (r.refresh) await s.agentPanel.refreshAccounts(r.agentId ? agent(r.agentId) : undefined);
@@ -200,19 +189,5 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'github:create-pull-request': (r) => integ().github.createPullRequest(r),
     'github:list-issues': (r) => integ().github.listIssues(r),
     'github:create-issue': (r) => integ().github.createIssue(r),
-    'folder:close': async (r) => {
-      const ACTIVE = new Set(['queued', 'running', 'needs-decision']);
-      let stopped = 0;
-      for (const t of s.taskView.list()) {
-        if (t.projectId !== r.projectId || !ACTIVE.has(t.status)) continue;
-        const d = s.taskView.get(task(t.id));
-        if (d?.controls.stop) {
-          if (await s.taskView.stop(task(t.id))) stopped += 1;
-        } else if (d?.controls.cancel) {
-          if (await s.taskView.cancel(task(t.id))) stopped += 1;
-        }
-      }
-      return { stopped };
-    },
   };
 }

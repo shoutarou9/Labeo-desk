@@ -10,7 +10,7 @@ import { compose, supervisorPath, testAgentsFrom, type Services } from './compos
 import { createNotifyShell } from './notify-shell';
 import type { TaskId } from '../core/types/primitives';
 import { createMainWindow, hardenSession, redrawWindow } from './window';
-import { buildAppMenu, describeBar, invokeMenuItem, sendMenuCommand, type AppMenuDeps } from './app-menu';
+import { buildAppMenu, invokeMenuItem, sendMenuCommand, type AppMenuDeps } from './app-menu';
 import { TITLE_BAR_OVERLAY, type ChromeTheme } from '../shared/chrome';
 import { createLocalUpdater } from './updater';
 import { runSelfTest } from './self-test';
@@ -21,7 +21,6 @@ import { buildHandlers } from './ipc-handlers';
 import { createIntegrations } from './integrations';
 import { ATTACH_EXTENSIONS } from '../shared/attachments';
 import { recentWithoutLoose } from '../infra/db/recent-folders-store';
-import { relativeInside } from '../infra/fs/relative-inside';
 import { t } from '../shared/copy/catalogue';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -54,12 +53,6 @@ async function pickFolder(): Promise<string | null> {
   return r.canceled ? null : (r.filePaths[0] ?? null);
 }
 
-async function pickCreateParent(): Promise<string | null> {
-  const opts = { title: 'Choose where to create the project', properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> };
-  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
-  return r.canceled ? null : (r.filePaths[0] ?? null);
-}
-
 /**
  * A file dialog parented to this window cannot take a selection on Windows: the hidden title bar
  * (titleBarOverlay) keeps the click, so the list opens and nothing in it can be chosen.
@@ -78,25 +71,6 @@ async function showFileDialog(opts: {
     }
   }
   return win && !win.isDestroyed() ? dialog.showOpenDialog(win, opts) : dialog.showOpenDialog(opts);
-}
-
-async function pickProjectFiles(root: string): Promise<readonly string[]> {
-  // A trailing separator makes the Windows folder dialog put "." in the name field,
-  // so the chosen folder comes back as the project root. multiSelections with
-  // openDirectory does the same: Windows returns the folder you are browsing
-  // (the project) instead of the folder you clicked, and the rail already has that.
-  const directory = root.replace(/[\\/]+$/, '');
-  const r = await showFileDialog({
-    title: 'Open folder', defaultPath: directory,
-    properties: ['openDirectory'],
-  });
-  if (r.canceled) return [];
-  const rels: string[] = [];
-  for (const folder of r.filePaths) {
-    const rel = relativeInside(root, folder, 'directory');
-    if (rel && !rels.includes(rel)) rels.push(rel);
-  }
-  return rels;
 }
 
 async function pickFiles(): Promise<readonly string[]> {
@@ -146,7 +120,7 @@ async function main(): Promise<void> {
   hardenSession({ devServer });
   const s = services;
   const h = buildHandlers(s, {
-    version: app.getVersion(), locale: app.getLocale(), testAgents: s.testAgents, pickFolder, pickCreateParent, pickFiles, pickProjectFiles,
+    version: app.getVersion(), locale: app.getLocale(), testAgents: s.testAgents, pickFolder, pickFiles,
     openPath: async (p) => (await shell.openPath(p)) === '',
     openExternal: async (url) => { if (!/^https:\/\//i.test(url)) return false; await shell.openExternal(url); return true; },
   }, createIntegrations({ dataRoot: paths.root, encryptor: safeStorage, log: (m, d) => log.warn(m, d) }));
@@ -216,12 +190,6 @@ async function main(): Promise<void> {
     }
   };
   installMenu();
-  ipcMain.handle('labeo:menu-describe', (event) => {
-    if (!ownWindow(event.sender.id)) return [];
-    installMenu(); // refresh Open recent and enabled flags
-    const devMenus = !app.isPackaged && (Boolean(process.env.ELECTRON_RENDERER_URL) || process.env.LABEO_DEV_MENU === '1');
-    return describeBar(appMenu, devMenus);
-  });
   ipcMain.handle('labeo:menu-invoke', (event, id: unknown) => {
     if (!ownWindow(event.sender.id) || !win || typeof id !== 'string') return false;
     return invokeMenuItem(appMenu, id, win.webContents);

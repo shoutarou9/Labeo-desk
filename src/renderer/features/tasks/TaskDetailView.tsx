@@ -22,7 +22,6 @@ import { ReviewBar } from './Approvals';
 import { useDeleteChat } from './use-delete-chat';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
 import { LabeoAvatar, usePrefersReducedMotion } from '../avatar/LabeoAvatar';
-import { withTargetFiles } from '../../../shared/chat-files';
 const PURPOSE: Record<RunView['purpose'], string> = { first: 'First run', retry: 'Retry', 'follow-up': 'Follow-up', answer: 'With your answer', recover: 'After a restart' };
 const GROUP_CLASS = (g: string) => `status-pill group-${g}`;
 
@@ -129,7 +128,7 @@ function composerBlocked(d: TaskDetail): string | null {
 }
 
 /** `onModelPicked`: remember the pick as this agent's default for new chats. */
-function Composer({ d, onDone, onModelPicked, onEffortPicked, targetFiles = [] }: { d: TaskDetail; onDone: () => void; targetFiles?: readonly string[]; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined }) {
+function Composer({ d, onDone, onModelPicked, onEffortPicked }: { d: TaskDetail; onDone: () => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined }) {
   const [msg, setMsg] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
   // Opening a chat puts the caret in the composer, not on a toolbar button.
@@ -189,7 +188,7 @@ function Composer({ d, onDone, onModelPicked, onEffortPicked, targetFiles = [] }
     const tokens = att.tokens;
     const sent = question && !d.controls.followUp
       ? call('decisions:answer', { decisionId: question.id, answer: { kind: 'question', text: msg.trim() } })
-      : call('tasks:follow-up', { taskId: d.task.id, message: withTargetFiles(msg.trim(), targetFiles), ...(tokens.length > 0 ? { attachments: tokens } : {}) });
+      : call('tasks:follow-up', { taskId: d.task.id, message: msg.trim(), ...(tokens.length > 0 ? { attachments: tokens } : {}) });
     void sent
       .then((ok) => { if (ok) att.sent(); })
       .finally(() => { setBusy(false); setMsg(''); onDone(); });
@@ -251,10 +250,8 @@ interface LegacyRunFields {
 function legacy<T extends object>(r: T): T & LegacyRunFields;
 function legacy<T extends object>(r: T | undefined): (T & LegacyRunFields) | undefined;
 function legacy<T extends object>(r: T | undefined) { return r as (T & LegacyRunFields) | undefined; }
-export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, onModelPicked, onEffortPicked, onDeleted = () => onBack(), breadcrumb, targetFiles = [] }: {
+export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, onModelPicked, onEffortPicked, onDeleted = () => onBack(), breadcrumb }: {
   breadcrumb?: ReactNode; taskId: string; onBack: () => void; onDeleted?: (taskId: string) => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; focus?: 'decision' | 'result' | 'inbox' | null; focusNonce?: number;
-  /** Sidebar paths a follow-up asks the agent to edit in the project. */
-  targetFiles?: readonly string[];
 }) {
   const { detail, reload } = useTaskDetail(taskId);
   const [runsShown, setRunsShown] = useState(false);
@@ -311,7 +308,7 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, o
   return (
     <ChatLayout testId="task-detail" labelledBy="task-title" data={{ status: s }} breadcrumb={breadcrumb}
       header={<TopBar d={d} onDone={reload} runsShown={runsShown} onToggleRuns={() => setRunsShown((v) => !v)} onDeleted={onDeleted} />}
-      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} targetFiles={targetFiles} />}>
+      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} />}>
       <Timeline taskId={d.task.id} store={activity.store} version={activity.version} state={activity.state} instruction={d.task.instruction} agentName={d.summary.agentName} agentMark={d.summary.agentMark} footer={footer} footerKey={footerKey} runLabels={runLabels} />
     </ChatLayout>
   );

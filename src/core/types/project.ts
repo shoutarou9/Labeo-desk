@@ -38,14 +38,6 @@ export type AddProjectError =
   | { readonly kind: 'not-found' }
   | { readonly kind: 'already-added'; readonly projectId: ProjectId };
 
-/** Why a new project folder could not be created. */
-export type CreateProjectError =
-  | { readonly kind: 'bad-name' }
-  | { readonly kind: 'parent-missing' }
-  | { readonly kind: 'exists' }
-  | { readonly kind: 'mkdir-failed' }
-  | AddProjectError;
-
 /**
  * Optional setup when a task first touches the project folder (install deps, copy env files).
  */

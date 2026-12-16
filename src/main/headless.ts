@@ -13,7 +13,6 @@ import { createDirectWorkspaceManager, readCurrentBranch } from '../infra/worksp
 import { createCheckpointStore } from '../infra/checkpoints/checkpoint-store';
 import { prepareRunHost, type ScriptRunner } from '../infra/process/run-host';
 import { ProjectService } from '../app/projects/project-service';
-import { createEmptyFolder } from '../infra/fs/create-folder';
 import { resolveDir } from '../infra/fs/resolve-dir';
 import { TaskService } from '../app/tasks/task-service';
 import { chatSummary } from '../app/routing/routing';
@@ -292,9 +291,6 @@ export function composeHeadless(o: HeadlessOptions) {
     db, uow, outbox, secrets, workspaces, orchestrator, recovery, redactor, dataRoot: o.dataRoot,
     projects: new ProjectService({
       uow, repos: gitRepoInspector, clock, ids, folders: { resolveDir },
-      createFolder: {
-        createEmpty: createEmptyFolder,
-      },
     }),
     checkpoints,
     tasks: new TaskService({ uow, clock, ids }),

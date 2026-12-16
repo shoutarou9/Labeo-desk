@@ -95,7 +95,7 @@ describe('chat attachments', () => {
     expect(b.attachments.savedDataUrl('..', imgPath)).toBeNull();
 
     // Through IPC: the preview is served only for a run of that chat.
-    const ui: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickCreateParent: async () => null, pickFiles: async () => [], pickProjectFiles: async () => [], openPath: async () => true, openExternal: async () => true };
+    const ui: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickFiles: async () => [], openPath: async () => true, openExternal: async () => true };
     const h = buildHandlers(b, ui);
     expect(await dispatch(h, 'attachments:preview', { taskId: id, runId, path: imgPath })).toMatchObject({ ok: true, value: expect.stringMatching(/^data:image\/png/) });
     expect(await dispatch(h, 'attachments:preview', { taskId: 'other-task', runId, path: imgPath })).toEqual({ ok: true, value: null });
@@ -117,7 +117,7 @@ describe('chat attachments', () => {
     expect(r.rejected).toEqual([{ name: 'big.png', reason: 'too-large' }, { name: 'tool.exe', reason: 'unsupported' }]);
     expect(a.attachments.stageBytes('x.txt', 'text/plain', new Uint8Array(1), 10).rejected).toEqual([{ name: 'x.txt', reason: 'too-many' }]);
     // Through IPC the bytes themselves are capped before a handler runs.
-    const ui: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickCreateParent: async () => null, pickFiles: async () => [big, ok], pickProjectFiles: async () => [], openPath: async () => true, openExternal: async () => true };
+    const ui: UiPorts = { version: '0', locale: 'en', testAgents: true, pickFolder: async () => null, pickFiles: async () => [big, ok], openPath: async () => true, openExternal: async () => true };
     const h = buildHandlers(a, ui);
     expect(await dispatch(h, 'attachments:stage', { name: 'b.png', mime: 'image/png', bytes: new Uint8Array(ATTACH_MAX_BYTES + 1), already: 0 })).toMatchObject({ ok: false, error: { kind: 'invalid-request' } });
     const picked = await dispatch(h, 'attachments:pick', { already: 0 });

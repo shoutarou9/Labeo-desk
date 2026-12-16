@@ -30,7 +30,7 @@ describe('Tauri menu', () => {
     expect(describeMenus(ctx, [], false)[2]!.items.map((i) => i.id)).not.toContain('view.reload');
 
     expect(menuAction('file.new-chat', { hasFolder: false, hasChat: false }, [], true)).toBeNull();
-    expect(menuAction('file.recent.0', ctx, recent, true)).toEqual({ kind: 'command', command: { kind: 'open-recent', path: 'C:\\shop' } });
+    expect(menuAction('file.recent.0', ctx, recent, true)).toBeNull();
     expect(menuAction('file.recent.1', ctx, recent, true)).toBeNull();
     expect(menuAction('file.clear-recent', ctx, recent, true)).toEqual({ kind: 'clear-recent' });
     expect(menuAction('file.exit', ctx, [], true)).toEqual({ kind: 'quit' });

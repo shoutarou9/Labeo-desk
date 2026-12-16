@@ -10,7 +10,6 @@ import type { Controls, TaskDetail, TaskSummary } from '../../../core/types/task
 import type { TaskState } from '../../../core/types/task';
 import { installFakeApi, type FakeApi } from '../../fake-api.test-util';
 import { TaskDetailView } from './TaskDetailView';
-import { NewTask } from './NewTask';
 
 let api: FakeApi;
 beforeEach(() => { api = installFakeApi(); });

@@ -14,9 +14,8 @@ type Entries<K extends string> = { readonly [P in K]: string };
 
 export interface Catalogue {
   readonly app: Entries<'name' | 'tagline'>;
-  readonly board: Entries<'title' | 'emptyTitle' | 'addProject' | 'projects' | 'noTasksYet' | 'openFolder' | 'openFolderBody' | 'newProject' | 'newProjectBody' | 'projectName' | 'create'>;
-  readonly project: Entries<'added' | 'notFound' | 'notARepo' | 'gitMissing' | 'alreadyAdded'
-    | 'badName' | 'parentMissing' | 'exists' | 'mkdirFailed' | 'createGitFailed'>;
+  readonly board: Entries<'title' | 'addProject' | 'projects' | 'openFolder'>;
+  readonly project: Entries<'added' | 'notFound' | 'notARepo' | 'gitMissing' | 'alreadyAdded' | 'createGitFailed'>;
   readonly failure: Entries<Failure['kind']>;
   readonly signInFailure: Entries<SignInFailureReason>;
   readonly update: Entries<'available' | 'downloading' | 'ready' | 'restart' | 'checkMenu' | 'aboutMenu' | 'availableMenu' | 'aboutBody' | 'latest' | 'availableBody'
@@ -28,7 +27,7 @@ export interface Catalogue {
   readonly group: Entries<TaskGroup | 'all'>;
   readonly status: Entries<TaskStatus>;
   readonly tasks: Entries<'title' | 'new' | 'emptyBody' | 'noMatch' | 'filterState' | 'filterProject' | 'allProjects' | 'unread' | 'needsYou' | 'lastActivity'>;
-  readonly newTask: Entries<'apiKeyNeeded' | 'cliLoginNotAllowed' | 'title' | 'project' | 'agent' | 'taskTitle' | 'taskTitleHint' | 'instruction' | 'instructionHint' | 'rules' | 'noRules' | 'start' | 'saveDraft' | 'cursorNotice' | 'cursorNoShell' | 'claudeNotice' | 'agentUnavailable' | 'needsKey' | 'emptyInstruction' | 'canRunCommands' | 'noCommands' | 'asksLive' | 'noLive'>;
+  readonly newTask: Entries<'apiKeyNeeded' | 'cliLoginNotAllowed' | 'rules' | 'agentUnavailable' | 'needsKey' | 'emptyInstruction' | 'canRunCommands' | 'noCommands' | 'asksLive' | 'noLive'>;
   readonly detail: Entries<'notFound' | 'agent' | 'project' | 'runs' | 'run' | 'live' | 'liveEmpty' | 'liveLoading' | 'jumpToLatest' | 'decisions' | 'result' | 'noChanges' | 'files' | 'diffLoading' | 'diffEmpty' | 'pickFile' | 'agentClaim' | 'folders' | 'usage' | 'cost' | 'branch' | 'resumed' | 'filesChanged' | 'restoreTurn' | 'restoreConfirm' | 'restoreDone' | 'notCheckpointed' | 'showRuns' | 'hideRuns'>;
   readonly controls: Entries<'start' | 'stop' | 'cancel' | 'retry' | 'followUp' | 'followUpHint' | 'send' | 'openFolder' | 'confirmCancel'>;
   readonly decision: Entries<'title' | 'permission' | 'allowOnce' | 'allowTask' | 'deny' | 'question' | 'answer' | 'send' | 'choice' | 'recovery' | 'resume' | 'restart' | 'cancelTask' | 'afterTurn' | 'agentAsks' | 'whyAgent' | 'gone' | 'expired' | 'askAgain' | 'sendFailed' | 'runCommand' | 'writeOutsideTitle' | 'allowAction' | 'showMore' | 'showLess'>;
@@ -55,9 +54,9 @@ export interface Catalogue {
     | 'noActive' | 'working' | 'failed' | 'review' | 'snooze' | 'snoozeHour' | 'snoozeTomorrow' | 'snoozeMonday' | 'unsnooze' | 'snoozedUntil' | 'settle' | 'unsettle'
     | 'rename' | 'pin' | 'unpin' | 'deleteChat' | 'more' | 'chatActions' | 'needsYouIn'
     | 'homeTitle' | 'homeBody' | 'composer' | 'composerPlaceholder' | 'composerFollowUp' | 'composerRunning' | 'composerDecision' | 'composerFailed' | 'composerDraft' | 'composerQueued'
-    | 'composerHint' | 'defaultModel' | 'model' | 'thinking' | 'effort' | 'noEffort' | 'effortUnavailable' | 'agentModels' | 'defaultEffort' | 'autoModel' | 'showMoreModels' | 'showFewerModels' | 'otherAgentHint' | 'modelLocked' | 'ranWith' | 'agentDefaultModel' | 'modeAsks' | 'modeFixed' | 'modeNoCommands' | 'options' | 'you' | 'changes' | 'appearance' | 'theme' | 'themeDark' | 'themeLight'
+    | 'composerHint' | 'defaultModel' | 'model' | 'thinking' | 'effort' | 'noEffort' | 'effortUnavailable' | 'agentModels' | 'defaultEffort' | 'autoModel' | 'showMoreModels' | 'showFewerModels' | 'otherAgentHint' | 'modelLocked' | 'ranWith' | 'agentDefaultModel' | 'modeAsks' | 'modeFixed' | 'modeNoCommands' | 'you' | 'changes' | 'appearance' | 'theme' | 'themeDark' | 'themeLight'
     | 'themeSystem' | 'shortcuts' | 'kNew' | 'kNewHere' | 'kComposer' | 'kNext' | 'kSearch' | 'kSidebar' | 'kHome' | 'kInbox' | 'kSettings' | 'kEscape'
-    | 'nothingNeedsYou' | 'titleOptional' | 'closeFolderTitle' | 'closeFolderBody' | 'closeFolderConfirm' | 'closeFolderKeep' | 'rowTitle'
+    | 'nothingNeedsYou' | 'rowTitle'
     | 'openFolder' | 'openFolderFailed' | 'folders' | 'folderName' | 'folderClose' | 'folderRemove' | 'folderRemoveHint' | 'folderHint' | 'noFolder'>;
 }
 
@@ -65,16 +64,9 @@ export const en: Catalogue = {
   app: { name: 'Labeo Desk', tagline: 'Hand work to AI. Keep it yours.' },
   board: {
     title: 'Board',
-    emptyTitle: 'Add your first project',
     addProject: 'Add project',
     projects: 'Projects',
-    noTasksYet: 'No chats yet.',
     openFolder: 'Open folder',
-    openFolderBody: 'Add any folder on this PC.',
-    newProject: 'New project',
-    newProjectBody: 'Create an empty folder for agents to work in.',
-    projectName: 'Project name',
-    create: 'Create',
   },
   project: {
     added: 'Added {name}.',
@@ -82,10 +74,6 @@ export const en: Catalogue = {
     notARepo: 'That folder can’t be used.',
     gitMissing: 'Git isn’t installed. Install Git for Windows, then try again.',
     alreadyAdded: 'This folder is already open in Labeo.',
-    badName: 'Choose a simple folder name without path characters or trailing dots.',
-    parentMissing: 'That folder doesn’t exist.',
-    exists: 'A folder with that name already exists there.',
-    mkdirFailed: 'The folder could not be created.',
     createGitFailed: 'The folder could not be set up.',
   },
   failure: {
@@ -134,12 +122,7 @@ export const en: Catalogue = {
     unread: 'New activity', needsYou: 'Needs you', lastActivity: 'Last activity',
   },
   newTask: {
-    title: 'New chat', project: 'Project', agent: 'Agent', taskTitle: 'Title', taskTitleHint: 'Optional. A short name for the list.',
-    instruction: 'What should the agent do?', instructionHint: 'Be specific: the result you want, and where.', rules: 'Rules and skills', noRules: 'No rule sets yet.',
-    start: 'Start chat', saveDraft: 'Save draft',
-    cursorNotice: 'Cursor can’t ask while it works. It can reach only the project folder and the folders listed here, so add every folder it needs now.',
-    cursorNoShell: 'Cursor can’t run commands in this chat.',
-    claudeNotice: 'Claude Code asks you before it runs commands or writes outside these folders.',
+    rules: 'Rules and skills',
     agentUnavailable: 'This agent isn’t ready on this PC. Check Settings.', needsKey: 'Add an API key or sign in for this agent in Settings first.', apiKeyNeeded: 'API key needed', cliLoginNotAllowed: 'This build can’t use the agent’s own CLI login yet. Add an API key in Settings.',
     emptyInstruction: 'Write what you want to work on.',
     canRunCommands: 'Commands: asks first, except read-only ones', noCommands: 'Commands: none', asksLive: 'Asks you during the run', noLive: 'Decides nothing during the run',
@@ -310,16 +293,12 @@ export const en: Catalogue = {
     composer: 'Message the agent', composerPlaceholder: 'Ask anything.', composerFollowUp: 'Ask a follow-up…', composerRunning: 'The agent is working. Stop it to change course.',
     composerDecision: 'Answer the decision above to continue.', composerFailed: 'Retry to run it again.',
     composerDraft: 'Send a message to start.', composerQueued: 'Waiting to start.', composerHint: 'Enter to send, Shift+Enter for a new line', model: 'Model', thinking: 'Thinking…', effort: 'Effort', agentModels: '{agent} models', defaultEffort: 'Default', noEffort: 'This model has no effort setting', effortUnavailable: 'Effort isn’t available for this model', autoModel: 'Auto', showMoreModels: 'Show more models', showFewerModels: 'Show fewer', otherAgentHint: 'New session with a handoff', modelLocked: 'You can change the model when the reply finishes', ranWith: 'Ran on {agent} · {model}', agentDefaultModel: '{agent} default',
-    defaultModel: 'Default model', modeAsks: 'Asks before acting', modeFixed: 'Fixed permissions', modeNoCommands: 'No commands', options: 'Access and rules',
+    defaultModel: 'Default model', modeAsks: 'Asks before acting', modeFixed: 'Fixed permissions', modeNoCommands: 'No commands',
     you: 'You', changes: '{files} files, +{add} −{del}',
     appearance: 'Appearance', theme: 'Theme', themeDark: 'Dark', themeLight: 'Light', themeSystem: 'System',
     shortcuts: 'Keyboard', kNew: 'New chat', kNewHere: 'New chat in this project', kComposer: 'Write to the agent',
     kNext: 'Next chat that needs you', kSearch: 'Search chats', kSidebar: 'Hide or show the chat', kHome: 'Home', kInbox: 'Waiting for you', kSettings: 'Settings', kEscape: 'Back from Settings',
-    nothingNeedsYou: 'Nothing needs you right now.', titleOptional: 'Title (optional)',
-    closeFolderTitle: 'Close folder?',
-    closeFolderBody: 'Agents are still running. Close anyway?',
-    closeFolderConfirm: 'Close anyway',
-    closeFolderKeep: 'Keep open',
+    nothingNeedsYou: 'Nothing needs you right now.',
     rowTitle: '{agent} · {title}',
     openFolder: 'Open folder', openFolderFailed: 'Couldn’t open the folder picker.', folders: 'Folders', folderName: 'Folder', folderClose: 'Close folder',
     folderRemove: 'Remove folder', folderRemoveHint: 'The folder and its files stay on disk.',
