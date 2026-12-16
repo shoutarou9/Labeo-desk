@@ -1,7 +1,7 @@
 // Review (docs/06 revised): agents edit the project folder directly. There is no merge/import step.
 // Follow-ups continue the session; per-turn checkpoints (CheckpointStore) are the safety net for restore.
 import type { Clock, IdFactory } from '../../core/types/ports';
-import type { AgentSessionRef, Result, TaskId } from '../../core/types/primitives';
+import type { AgentSessionRef, Result, TaskId, WorkspaceId } from '../../core/types/primitives';
 import type { Run } from '../../core/types/task';
 import { applyTask, type ActivityInput, type Uow } from '../orchestrator/run-orchestrator';
 
@@ -22,8 +22,8 @@ export class ReviewService {
       return project ? { task, project, lastRunId } : null;
     });
   }
-  /** A follow-up: the next run continues the agent's session when it can, with the user's message. */
-  async requestChanges(taskId: TaskId, message: string): Promise<Result<void, string>> {
+  /** Session and folder a follow-up would continue. Does not change the task. */
+  plan(taskId: TaskId): Result<{ readonly resumeSession: AgentSessionRef | null; readonly workspaceId: WorkspaceId }, string> {
     const ctx = this.load(taskId);
     const s = ctx?.task.state;
     if (!ctx || !s || !(s.status === 'review' || s.status === 'done' || s.status === 'failed')) return { ok: false, error: 'chat is busy' };
@@ -33,7 +33,14 @@ export class ReviewService {
     const session = sessionToResume(runs);
     const wsId = ('workspaceId' in s ? s.workspaceId : null) ?? runs.at(-1)?.workspaceId ?? null;
     if (!wsId) return { ok: false, error: 'no workspace' };
-    await this.d.uow.write((tx) => applyTask(tx, taskId, { type: 'request-changes', message, resumeSession: session, workspaceId: wsId }, this.d.clock.now()));
+    return { ok: true, value: { resumeSession: session, workspaceId: wsId } };
+  }
+
+  /** A follow-up: the next run continues the agent's session when it can, with the user's message. */
+  async requestChanges(taskId: TaskId, message: string): Promise<Result<void, string>> {
+    const plan = this.plan(taskId);
+    if (!plan.ok) return plan;
+    await this.d.uow.write((tx) => applyTask(tx, taskId, { type: 'request-changes', message, resumeSession: plan.value.resumeSession, workspaceId: plan.value.workspaceId }, this.d.clock.now()));
     return { ok: true, value: undefined };
   }
 }

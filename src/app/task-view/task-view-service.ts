@@ -7,7 +7,7 @@ import type { ActivityEntry } from '../../core/types/events';
 import type { ChangeSet } from '../../core/types/changeset';
 import type { Clock, IdFactory, TaskOrganizationStore, TaskSeenStore } from '../../core/types/ports';
 import type { AbsolutePath, AgentId, DecisionId, IsoTimestamp, ProjectId, Result, RuleSetId, RunId, TaskId } from '../../core/types/primitives';
-import type { Run, Task } from '../../core/types/task';
+import type { Run, Task, TaskEvent } from '../../core/types/task';
 import type { AgentCapabilities } from '../../core/types/agent';
 import { controlsFor, GROUP_OF, type ControlName } from '../../core/lifecycle/task-controls';
 import type { NewTaskRequest, RunView, TaskDetail, TaskSummary } from '../../core/types/task-view';
@@ -15,6 +15,12 @@ import type { CheckpointStore } from '../../core/types/checkpoint';
 import type { CheckpointTurnView, TurnChangesView } from '../../core/types/task-view';
 
 export type { NewTaskRequest, RunView, TaskDetail, TaskSummary };
+
+export interface RustTaskOps {
+  transition(taskId: TaskId, event: TaskEvent): Promise<boolean>;
+  cancelIdle(taskId: TaskId): Promise<boolean>;
+  remove(taskId: TaskId): Promise<boolean>;
+}
 import { applyTask, type Uow } from '../orchestrator/run-orchestrator';
 import type { ReviewService } from '../review/review-service';
 import { DEFAULT_RETRY } from '../tasks/task-service';
@@ -45,6 +51,8 @@ export class TaskViewService {
     readonly release: (taskId: TaskId) => Promise<void>;
     /** Something changed that the scheduler should look at (a task became queued). */
     readonly kick: () => void;
+    /** Tauri: Rust applies the transition, the void-and-cancel, or the record delete. Absent: this process does. */
+    readonly rustTasks?: RustTaskOps;
     /** Chat attachments: staged files handed to the task's next run. */
     readonly attachments?: { assign(taskId: TaskId, tokens: readonly string[]): number };
     /** A new chat was created (before the scheduler is kicked): main pins its edit mode to the Settings default. */
@@ -303,19 +311,21 @@ export class TaskViewService {
       if (d?.liveRunId && this.d.orchestrator.isLive(d.liveRunId)) return false; // still stopping: keep everything
     }
     const runIds = [...t.runIds];
-    const gone = await this.d.uow.write((tx) => {
-      const task = tx.tasks.get(taskId);
-      if (!task) return false;
-      const workspaceIds = new Set<string>();
-      for (const id of task.runIds) { const r = tx.runs.get(id); if (r) workspaceIds.add(r.workspaceId); tx.runs.remove(id); }
-      if ('workspaceId' in task.state && task.state.workspaceId) workspaceIds.add(task.state.workspaceId);
-      for (const w of workspaceIds) tx.workspaces.remove(w as never);
-      for (const x of tx.decisions.listByTask(taskId)) tx.decisions.remove(x.id);
-      for (const x of tx.explanations.listByTask(taskId)) tx.explanations.remove(x.runId);
-      tx.tasks.remove(taskId);
-      tx.appendEvent({ type: 'task.deleted', taskId });
-      return true;
-    });
+    const gone = this.d.rustTasks
+      ? await this.d.rustTasks.remove(taskId)
+      : await this.d.uow.write((tx) => {
+        const task = tx.tasks.get(taskId);
+        if (!task) return false;
+        const workspaceIds = new Set<string>();
+        for (const id of task.runIds) { const r = tx.runs.get(id); if (r) workspaceIds.add(r.workspaceId); tx.runs.remove(id); }
+        if ('workspaceId' in task.state && task.state.workspaceId) workspaceIds.add(task.state.workspaceId);
+        for (const w of workspaceIds) tx.workspaces.remove(w as never);
+        for (const x of tx.decisions.listByTask(taskId)) tx.decisions.remove(x.id);
+        for (const x of tx.explanations.listByTask(taskId)) tx.explanations.remove(x.runId);
+        tx.tasks.remove(taskId);
+        tx.appendEvent({ type: 'task.deleted', taskId });
+        return true;
+      });
     if (!gone) return false;
     for (const r of runIds) { try { this.d.activity.removeRun(r); } catch { /* best effort: the records are gone */ } }
     try { this.d.checkpoints.removeTask(taskId); } catch { /* best effort */ }
@@ -374,6 +384,8 @@ export class TaskViewService {
       // The orchestrator cancels the task when the run ends; then the task folder is released.
       await this.d.orchestrator.cancel(d.liveRunId);
       for (let i = 0; i < 100 && this.d.orchestrator.isLive(d.liveRunId); i++) await new Promise((r) => setTimeout(r, 100));
+    } else if (this.d.rustTasks) {
+      if (!await this.d.rustTasks.cancelIdle(taskId)) return false;
     } else {
       const status = await this.d.uow.write((tx) => {
         const t = tx.tasks.get(taskId);
@@ -398,11 +410,18 @@ export class TaskViewService {
   }
 
   async followUp(taskId: TaskId, message: string, attachments: readonly string[] = []): Promise<boolean> {
-    if (!message.trim() || !this.require(taskId, 'followUp')) return false;
-    const r = await this.d.review.requestChanges(taskId, message.trim());
-    if (r.ok && attachments.length > 0) this.d.attachments?.assign(taskId, attachments);
-    if (r.ok) this.d.kick();
-    return r.ok;
+    const trimmed = message.trim();
+    if (!trimmed || !this.require(taskId, 'followUp')) return false;
+    const ok = this.d.rustTasks ? await this.followUpInRust(taskId, trimmed) : (await this.d.review.requestChanges(taskId, trimmed)).ok;
+    if (ok && attachments.length > 0) this.d.attachments?.assign(taskId, attachments);
+    if (ok) this.d.kick();
+    return ok;
+  }
+
+  private async followUpInRust(taskId: TaskId, message: string): Promise<boolean> {
+    const plan = this.d.review.plan(taskId);
+    if (!plan.ok || !this.d.rustTasks) return false;
+    return this.d.rustTasks.transition(taskId, { type: 'request-changes', message, resumeSession: plan.value.resumeSession, workspaceId: plan.value.workspaceId });
   }
 
   /** The task folder to open, when the control is on. */

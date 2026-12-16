@@ -29,7 +29,7 @@ import { AgentSignInService } from '../app/agents/agent-sign-in-service';
 import { AgentPanel } from '../app/agents/agent-panel';
 import { ReviewService } from '../app/review/review-service';
 import { Scheduler } from '../app/scheduler/scheduler';
-import { TaskViewService } from '../app/task-view/task-view-service';
+import { TaskViewService, type RustTaskOps } from '../app/task-view/task-view-service';
 import { createTaskSeenStore } from '../infra/db/task-seen-store';
 import { createTaskOrganizationStore, createUiPreferencesStore } from '../infra/db/task-organization-store';
 import { createRecentFoldersStore } from '../infra/db/recent-folders-store';
@@ -59,6 +59,8 @@ export interface HeadlessOptions {
   readonly secretStore?: SecretStore;
   /** Persists task, run, workspace, change set, decision, explanation and outbox writes. Absent: Node commits them. */
   readonly saveClerk?: SaveClerk;
+  /** Follow-up, idle cancel, and delete ask Rust to change the task. Absent: this process does. */
+  readonly rustTasks?: RustTaskOps;
   /** A startup save failed (chat import, same-file warning). The process keeps starting. */
   readonly onSaveError?: (message: string, error: unknown) => void;
   /** The agents of this composition. A function gets what adapters need from infra (protected locations). */
@@ -232,6 +234,7 @@ export function composeHeadless(o: HeadlessOptions) {
     },
     kick: () => scheduler.kick(),
     attachments,
+    ...(o.rustTasks ? { rustTasks: o.rustTasks } : {}),
   });
   // Labeo chat: sends each message to the agent the user picked (Auto = the Implementation agent) and runs it in the chat's
   // agent session through the task view (same run/worker code). Not-yet-probed agents count as usable.

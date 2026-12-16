@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+mod task_life;
+
 struct Waiters {
     dead: bool,
     next: u64,
@@ -36,7 +38,15 @@ enum Line {
     Message { id: u64, level: &'static str, title: String, message: String, detail: String, buttons: Vec<String> },
     Secret(SecretCall),
     Save { id: u64, changes: Value },
+    Task(TaskAsk),
     Unknown,
+}
+
+enum TaskAsk {
+    Transition { id: u64, task_id: String, event: Value },
+    CancelIdle { id: u64, task_id: String },
+    Delete { id: u64, task_id: String },
+    Bad { id: u64 },
 }
 
 enum SecretCall {
@@ -89,6 +99,9 @@ fn parse_secret(id: u64, v: &Value) -> Option<Line> {
 fn parse_line(line: &str) -> Line {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return Line::Unknown };
     if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
+        if let Some(kind) = v.get("task").and_then(|t| t.as_str()) {
+            return parse_task_ask(id, kind, &v);
+        }
         if let Some(changes) = v.get("changes") {
             return Line::Save { id, changes: changes.clone() };
         }
@@ -146,6 +159,27 @@ fn parse_line(line: &str) -> Line {
         return Line::Host { kind, script: String::new() };
     }
     Line::Unknown
+}
+
+fn parse_task_ask(id: u64, kind: &str, v: &Value) -> Line {
+    let task_id = v.get("taskId").and_then(|t| t.as_str()).filter(|s| is_id(s)).map(str::to_string);
+    let ask = match (kind, task_id) {
+        ("transition", Some(task_id)) => match v.get("event").filter(|e| e.is_object()) {
+            Some(event) => TaskAsk::Transition { id, task_id, event: event.clone() },
+            None => TaskAsk::Bad { id },
+        },
+        ("cancel-idle", Some(task_id)) => TaskAsk::CancelIdle { id, task_id },
+        ("delete", Some(task_id)) => TaskAsk::Delete { id, task_id },
+        ("transition" | "cancel-idle" | "delete", None) => TaskAsk::Bad { id },
+        _ => return Line::Unknown,
+    };
+    Line::Task(ask)
+}
+
+fn task_ask_id(ask: &TaskAsk) -> u64 {
+    match ask {
+        TaskAsk::Transition { id, .. } | TaskAsk::CancelIdle { id, .. } | TaskAsk::Delete { id, .. } | TaskAsk::Bad { id } => *id,
+    }
 }
 
 fn zoom_factor(level: f64) -> f64 {
@@ -376,6 +410,14 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                         SaveResult::Failed => json!({ "id": id, "saved": false }),
                     };
                     let _ = sidecar.write_line(&saved);
+                });
+            }
+            Line::Task(ask) => {
+                let sidecar = Arc::clone(&sidecar);
+                std::thread::spawn(move || {
+                    let (ok, notify) = run_task_ask(&ask);
+                    if let Some(body) = notify { notify_outbox(&sidecar, &body); }
+                    let _ = sidecar.write_line(&json!({ "id": task_ask_id(&ask), "task": true, "ok": ok }));
                 });
             }
             Line::Unknown => eprintln!("sidecar: unknown line"),
@@ -1337,10 +1379,11 @@ fn parse_agent_model(v: &Value) -> Option<(String, String, Option<String>)> {
     Some((id_field(obj, "taskId")?, id_field(obj, "agentId")?, text_or_null(obj, "model", 100)?))
 }
 
-fn saved_reply(result: Result<bool, ()>) -> (Value, bool) {
+fn saved_reply(result: Result<bool, ()>) -> (Value, Option<Value>) {
     match result {
-        Ok(v) => (ok_value(json!(v)), v),
-        Err(()) => (internal_error(), false),
+        Ok(true) => (ok_value(json!(true)), Some(json!({}))),
+        Ok(false) => (ok_value(json!(false)), None),
+        Err(()) => (internal_error(), None),
     }
 }
 
@@ -1429,16 +1472,16 @@ fn apply_agent(tx: &rusqlite::Transaction, doc: &mut Value, agent: &str, model: 
     Ok(true)
 }
 
-fn task_rename(request: &Value) -> (Value, bool) {
-    let Some((id, title)) = parse_rename(request) else { return (invalid_request(), false); };
+fn task_rename(request: &Value) -> (Value, Option<Value>) {
+    let Some((id, title)) = parse_rename(request) else { return (invalid_request(), None); };
     saved_reply(rewrite_task(&id, |_tx, doc| {
         doc.as_object_mut().ok_or(())?.insert("title".into(), Value::String(title));
         Ok(true)
     }))
 }
 
-fn task_set_effort(request: &Value) -> (Value, bool) {
-    let Some((id, effort)) = parse_effort(request) else { return (invalid_request(), false); };
+fn task_set_effort(request: &Value) -> (Value, Option<Value>) {
+    let Some((id, effort)) = parse_effort(request) else { return (invalid_request(), None); };
     saved_reply(rewrite_task(&id, |_tx, doc| {
         let value = match effort { Some(s) => Value::String(s), None => Value::Null };
         doc.as_object_mut().ok_or(())?.insert("effort".into(), value);
@@ -1446,20 +1489,284 @@ fn task_set_effort(request: &Value) -> (Value, bool) {
     }))
 }
 
-fn task_set_agent_model(request: &Value) -> (Value, bool) {
-    let Some((id, agent, model)) = parse_agent_model(request) else { return (invalid_request(), false); };
+fn task_set_agent_model(request: &Value) -> (Value, Option<Value>) {
+    let Some((id, agent, model)) = parse_agent_model(request) else { return (invalid_request(), None); };
     // shortcut: Claude Code and Cursor only, add an agent here when one is registered.
-    if agent != "claude-code" && agent != "cursor-cli" { return (ok_value(json!(false)), false); }
+    if agent != "claude-code" && agent != "cursor-cli" { return (ok_value(json!(false)), None); }
     saved_reply(rewrite_task(&id, |tx, doc| apply_agent(tx, doc, &agent, model.as_deref())))
 }
 
+fn with_immediate<T>(f: impl FnOnce(&rusqlite::Transaction) -> Result<T, ()>) -> Result<T, ()> {
+    let _gate = write_gate();
+    let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { return Err(()) };
+    let mut conn = open_secret_db(&root, false)?;
+    if conn.execute_batch("PRAGMA foreign_keys = ON").is_err() { return Err(()) }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| ())?;
+    let out = f(&tx)?;
+    tx.commit().map_err(|_| ())?;
+    Ok(out)
+}
+
+fn append_outbox(tx: &rusqlite::Transaction, kind: &str, event: &Value) -> Result<(), ()> {
+    let id = uuid_v4()?;
+    let text = serde_json::to_string(event).map_err(|_| ())?;
+    saved_bool(tx.execute("INSERT INTO outbox (id, at, type, event) VALUES (?1, ?2, ?3, ?4)", (id, js_now(), kind, text)))
+}
+
+fn write_transition(tx: &rusqlite::Transaction, id: &str, doc: &mut Value, rev: i64, next: &Value, from: &str) -> Result<(), ()> {
+    let obj = doc.as_object_mut().ok_or(())?;
+    obj.insert("state".into(), next.clone());
+    obj.insert("revision".into(), json!(rev + 1));
+    let text = serde_json::to_string(doc).map_err(|_| ())?;
+    let project = field_str(doc, "projectId")?;
+    let status = next.get("status").and_then(|v| v.as_str()).ok_or(())?;
+    let n = tx.execute("UPDATE tasks SET revision = revision + 1, doc = ?1, project_id = ?2, status = ?3 WHERE id = ?4 AND revision = ?5", (text, project, status, id, rev)).map_err(|_| ())?;
+    if n != 1 { return Err(()) }
+    append_outbox(tx, "task.transitioned", &json!({"type": "task.transitioned", "taskId": id, "from": from, "to": next}))
+}
+
+fn apply_task_event(task_id: &str, event: &Value) -> Result<bool, ()> {
+    with_immediate(|tx| {
+        let Some((rev, mut doc)) = read_task(tx, task_id)? else { return Ok(false) };
+        let from = nested_str(&doc, "state", "status")?.to_string();
+        let state = doc.get("state").cloned().ok_or(())?;
+        let Ok(next) = task_life::reduce_task(&state, event, &js_now()) else { return Ok(false) };
+        write_transition(tx, task_id, &mut doc, rev, &next, &from)?;
+        Ok(true)
+    })
+}
+
+fn void_open_decisions(tx: &rusqlite::Transaction, task_id: &str, at: &str) -> Result<(), ()> {
+    let mut stmt = tx.prepare("SELECT id, revision, doc FROM decisions WHERE state = 'open' AND json_extract(doc, '$.taskId') = ?1").map_err(|_| ())?;
+    let rows = stmt.query_map([task_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))).map_err(|_| ())?;
+    let rows = rows.collect::<Result<Vec<_>, _>>().map_err(|_| ())?;
+    drop(stmt);
+    for (id, rev, raw) in rows {
+        let mut doc: Value = serde_json::from_str(&raw).map_err(|_| ())?;
+        doc.as_object_mut().ok_or(())?.insert("status".into(), json!({"state": "void", "reason": "task-cancelled", "at": at}));
+        let text = serde_json::to_string(&doc).map_err(|_| ())?;
+        let n = tx.execute("UPDATE decisions SET revision = revision + 1, doc = ?1, state = 'void' WHERE id = ?2 AND revision = ?3", (text, &id, rev)).map_err(|_| ())?;
+        if n != 1 { return Err(()) }
+        append_outbox(tx, "decision.closed", &json!({"type": "decision.closed", "decisionId": id, "taskId": task_id}))?;
+    }
+    Ok(())
+}
+
+enum IdleCancel { Missing, Already, Saved }
+
+fn cancel_idle(task_id: &str) -> Result<IdleCancel, ()> {
+    with_immediate(|tx| {
+        let Some((rev, mut doc)) = read_task(tx, task_id)? else { return Ok(IdleCancel::Missing) };
+        let from = nested_str(&doc, "state", "status")?.to_string();
+        if from == "cancelled" { return Ok(IdleCancel::Already) }
+        let at = js_now();
+        let state = doc.get("state").cloned().ok_or(())?;
+        let next = task_life::reduce_task(&state, &json!({"type": "cancel"}), &at)?;
+        void_open_decisions(tx, task_id, &at)?;
+        write_transition(tx, task_id, &mut doc, rev, &next, &from)?;
+        Ok(IdleCancel::Saved)
+    })
+}
+
+fn id_list(tx: &rusqlite::Transaction, sql: &str, id: &str) -> Result<Vec<String>, ()> {
+    let mut stmt = tx.prepare(sql).map_err(|_| ())?;
+    let rows = stmt.query_map([id], |row| row.get::<_, String>(0)).map_err(|_| ())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|_| ())
+}
+
+fn delete_task_records(task_id: &str) -> Result<bool, ()> {
+    with_immediate(|tx| {
+        let Some((_, doc)) = read_task(tx, task_id)? else { return Ok(false) };
+        let mut workspaces = Vec::new();
+        let mut keep = |ws: &str| { if !ws.is_empty() && !workspaces.iter().any(|x: &String| x == ws) { workspaces.push(ws.to_string()); } };
+        if let Some(ws) = doc.get("state").and_then(|s| s.get("workspaceId")).and_then(|v| v.as_str()) { keep(ws); }
+        let mut stmt = tx.prepare("SELECT id, doc FROM runs WHERE task_id = ?1").map_err(|_| ())?;
+        let runs = stmt.query_map([task_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(|_| ())?;
+        let runs = runs.collect::<Result<Vec<_>, _>>().map_err(|_| ())?;
+        drop(stmt);
+        for (id, raw) in &runs {
+            let run: Value = serde_json::from_str(raw).map_err(|_| ())?;
+            if let Some(ws) = run.get("workspaceId").and_then(|v| v.as_str()) { keep(ws); }
+            saved_bool(tx.execute("DELETE FROM runs WHERE id = ?1", [id]))?;
+        }
+        for ws in &workspaces {
+            tx.execute("DELETE FROM workspaces WHERE id = ?1", [ws]).map_err(|_| ())?;
+        }
+        for id in id_list(tx, "SELECT id FROM decisions WHERE json_extract(doc, '$.taskId') = ?1", task_id)? {
+            tx.execute("DELETE FROM decisions WHERE id = ?1", [&id]).map_err(|_| ())?;
+        }
+        for id in id_list(tx, "SELECT id FROM explanations WHERE task_id = ?1", task_id)? {
+            tx.execute("DELETE FROM explanations WHERE id = ?1", [&id]).map_err(|_| ())?;
+        }
+        saved_bool(tx.execute("DELETE FROM tasks WHERE id = ?1", [task_id]))?;
+        append_outbox(tx, "task.deleted", &json!({"type": "task.deleted", "taskId": task_id}))?;
+        Ok(true)
+    })
+}
+
+fn run_task_ask(ask: &TaskAsk) -> (bool, Option<Value>) {
+    let saved = json!({});
+    let result = match ask {
+        TaskAsk::Bad { .. } => return (false, None),
+        TaskAsk::Transition { task_id, event, .. } => apply_task_event(task_id, event).map(|ok| (ok, ok)),
+        TaskAsk::CancelIdle { task_id, .. } => cancel_idle(task_id).map(|c| match c {
+            IdleCancel::Missing => (false, false),
+            IdleCancel::Already => (true, false),
+            IdleCancel::Saved => (true, true),
+        }),
+        TaskAsk::Delete { task_id, .. } => delete_task_records(task_id).map(|ok| (ok, ok)),
+    };
+    match result {
+        Ok((true, true)) => (true, Some(saved)),
+        Ok((ok, _)) => (ok, None),
+        Err(()) => { eprintln!("task: save failed"); (false, None) }
+    }
+}
+
+fn is_token(s: &str) -> bool { s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) }
+
+fn utf16_prefix(s: &str, max: usize) -> String {
+    let mut units = 0;
+    let mut end = 0;
+    for (i, ch) in s.char_indices() {
+        let n = ch.len_utf16();
+        if units + n > max { break; }
+        units += n;
+        end = i + ch.len_utf8();
+    }
+    s[..end].to_string()
+}
+
+struct NewTask {
+    project: String,
+    agent: String,
+    title: String,
+    instruction: String,
+    rules: Vec<String>,
+    start: bool,
+    model: Option<String>,
+    effort: Option<String>,
+    attachments: Vec<String>,
+}
+
+fn optional_text(obj: &serde_json::Map<String, Value>, key: &str) -> Option<Option<String>> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) if is_text(s, 100) => Some(Some(s.clone())),
+        _ => None,
+    }
+}
+
+fn parse_create(v: &Value) -> Option<NewTask> {
+    let obj = v.as_object()?;
+    const ALLOWED: [&str; 9] = ["projectId", "agentId", "title", "instruction", "ruleSetIds", "start", "model", "effort", "attachments"];
+    if obj.keys().any(|k| !ALLOWED.contains(&k.as_str())) { return None; }
+    for key in ["projectId", "agentId", "title", "instruction", "ruleSetIds", "start"] {
+        if !obj.contains_key(key) { return None; }
+    }
+    let title = obj.get("title")?.as_str()?;
+    let instruction = obj.get("instruction")?.as_str()?;
+    if !is_text(title, 200) || instruction.is_empty() || !is_text(instruction, 20_000) { return None; }
+    let rules_v = obj.get("ruleSetIds")?.as_array()?;
+    if rules_v.len() > 50 { return None; }
+    let mut rules = Vec::new();
+    for rule in rules_v {
+        let s = rule.as_str()?;
+        if !is_id(s) { return None; }
+        rules.push(s.to_string());
+    }
+    let attachments = match obj.get("attachments") {
+        None => Vec::new(),
+        Some(Value::Array(a)) if a.len() <= 10 => {
+            let mut out = Vec::new();
+            for token in a {
+                let s = token.as_str()?;
+                if !is_token(s) { return None; }
+                out.push(s.to_string());
+            }
+            out
+        }
+        _ => return None,
+    };
+    Some(NewTask {
+        project: id_field(obj, "projectId")?, agent: id_field(obj, "agentId")?, title: title.to_string(), instruction: instruction.to_string(),
+        rules, start: obj.get("start")?.as_bool()?, model: optional_text(obj, "model")?, effort: optional_text(obj, "effort")?, attachments,
+    })
+}
+
+fn read_project(tx: &rusqlite::Transaction, id: &str) -> Result<Option<Value>, ()> {
+    match tx.query_row("SELECT doc FROM projects WHERE id = ?1", [id], |row| row.get::<_, String>(0)) {
+        Ok(raw) => Ok(Some(serde_json::from_str(&raw).map_err(|_| ())?)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn task_title(title: &str, instruction: &str) -> String {
+    let name = js_trim(title);
+    if !name.is_empty() { return name.to_string(); }
+    utf16_prefix(instruction.split('\n').next().unwrap_or(""), 80)
+}
+
+fn insert_created(parsed: &NewTask, instruction: &str) -> Result<Option<String>, ()> {
+    let id = uuid_v4()?;
+    let at = js_now();
+    let id_saved = id.clone();
+    with_immediate(|tx| {
+        let Some(project) = read_project(tx, &parsed.project)? else { return Ok(None) };
+        let project_id = field_str(&project, "id")?.to_string();
+        let branch = field_str(&project, "defaultBaseBranch")?.to_string();
+        let state = if parsed.start {
+            json!({"status": "queued", "since": at, "next": {"kind": "first"}, "notBefore": null})
+        } else {
+            json!({"status": "draft", "since": at})
+        };
+        let doc = json!({
+            "id": id, "projectId": project_id, "title": task_title(&parsed.title, instruction), "instruction": instruction,
+            "agentId": parsed.agent, "model": parsed.model, "effort": parsed.effort, "origin": {"kind": "user"},
+            "baseBranch": branch, "extraRuleSetIds": parsed.rules, "retryPolicy": {"maxAttempts": 1, "backoff": {"kind": "none"}, "retryOn": []},
+            "priority": "normal", "createdAt": at, "runIds": [], "revision": 1, "state": state,
+        });
+        let text = serde_json::to_string(&doc).map_err(|_| ())?;
+        let status = nested_str(&doc, "state", "status")?;
+        saved_bool(tx.execute("INSERT INTO tasks (id, revision, doc, project_id, status) VALUES (?1, 1, ?2, ?3, ?4)", (&id, text, &project_id, status)))?;
+        append_outbox(tx, "task.created", &json!({"type": "task.created", "taskId": id, "projectId": project_id}))?;
+        Ok(Some(id_saved))
+    })
+}
+
+fn task_create(request: &Value) -> (Value, Option<Value>) {
+    let Some(parsed) = parse_create(request) else { return (invalid_request(), None); };
+    let instruction = js_trim(&parsed.instruction).to_string();
+    if instruction.is_empty() { return (kind_result("empty"), None); }
+    // shortcut: Claude Code and Cursor only, add an agent here when one is registered.
+    if parsed.agent != "claude-code" && parsed.agent != "cursor-cli" { return (kind_result("agent-not-found"), None); }
+    match insert_created(&parsed, &instruction) {
+        Ok(Some(id)) => (ok_value(json!({"ok": true, "value": id})), Some(json!({"taskId": id, "attachments": parsed.attachments, "kick": true}))),
+        Ok(None) => (kind_result("project-not-found"), None),
+        Err(()) => (internal_error(), None),
+    }
+}
+
+fn task_transition_cmd(request: &Value, event_type: &str) -> (Value, Option<Value>) {
+    let Some(id) = exact_obj(request, 1).and_then(|obj| id_field(obj, "taskId")) else { return (invalid_request(), None); };
+    match apply_task_event(&id, &json!({"type": event_type})) {
+        Ok(true) => (ok_value(json!(true)), Some(json!({"kick": true}))),
+        Ok(false) => (ok_value(json!(false)), None),
+        Err(()) => (internal_error(), None),
+    }
+}
+
 /// `None` only when `LABEO_RUST_READS=0` (or a channel this does not own). A bad body is `invalid-request`, never `None`.
-fn try_rust_task(channel: &str, request: &Value) -> Option<(Value, bool)> {
+fn try_rust_task(channel: &str, request: &Value) -> Option<(Value, Option<Value>)> {
     if std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0") { return None; }
     Some(match channel {
         "tasks:rename" => task_rename(request),
         "tasks:set-effort" => task_set_effort(request),
         "tasks:set-agent-model" => task_set_agent_model(request),
+        "tasks:create" => task_create(request),
+        "tasks:start" => task_transition_cmd(request, "start-draft"),
+        "tasks:retry" => task_transition_cmd(request, "retry-manually"),
         _ => return None,
     })
 }
@@ -1497,7 +1804,7 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
         return Ok(json!({ "ok": false, "error": { "kind": "unknown-channel", "message": "unknown channel" } }));
     }
     if let Some(reply) = try_rust_read(&channel, &request) { return Ok(reply); }
-    if matches!(channel.as_str(), "projects:add" | "projects:chats" | "tasks:rename" | "tasks:set-effort" | "tasks:set-agent-model") {
+    if matches!(channel.as_str(), "projects:add" | "projects:chats" | "tasks:rename" | "tasks:set-effort" | "tasks:set-agent-model" | "tasks:create" | "tasks:start" | "tasks:retry") {
         let ch = channel.clone();
         let req = request.clone();
         let sidecar = Arc::clone(&*app.state::<Arc<Sidecar>>());
@@ -1506,8 +1813,8 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
                 if let Some(id) = added { notify_outbox(&sidecar, &json!({ "projectId": id })); }
                 return Some(reply);
             }
-            if let Some((reply, saved)) = try_rust_task(&ch, &req) {
-                if saved { notify_outbox(&sidecar, &json!({})); }
+            if let Some((reply, notify)) = try_rust_task(&ch, &req) {
+                if let Some(body) = notify { notify_outbox(&sidecar, &body); }
                 return Some(reply);
             }
             None
@@ -2020,7 +2327,7 @@ mod tests {
         let flag = std::env::var_os("LABEO_RUST_READS");
         std::env::set_var("LABEO_RUST_READS", "1");
         let (reply, saved) = super::try_rust_task("tasks:rename", &serde_json::json!({"taskId":"t1","title":"  New name  "})).unwrap();
-        assert!(saved);
+        assert!(saved.is_some());
         assert_eq!(reply, serde_json::json!({"ok": true, "value": true}));
         let (rev, raw): (i64, String) = conn.query_row("SELECT revision, doc FROM tasks WHERE id = 't1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         let stored: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -2032,13 +2339,72 @@ mod tests {
         assert_eq!(kind, "task.renamed");
         assert_eq!(serde_json::from_str::<serde_json::Value>(&event).unwrap(), serde_json::json!({"type":"task.renamed","taskId":"t1"}));
         let (missing, saved) = super::try_rust_task("tasks:rename", &serde_json::json!({"taskId":"gone","title":"Nope"})).unwrap();
-        assert!(!saved);
+        assert!(saved.is_none());
         assert_eq!(missing, serde_json::json!({"ok": true, "value": false}));
         assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM tasks WHERE id = 't1'", [], |r| r.get(0)).unwrap(), 5);
         assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 1);
         std::env::set_var("LABEO_RUST_READS", "0");
         assert!(super::try_rust_task("tasks:rename", &serde_json::json!({"taskId":"t1","title":"Again"})).is_none());
         assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM tasks WHERE id = 't1'", [], |r| r.get(0)).unwrap(), 5);
+        match flag { Some(v) => std::env::set_var("LABEO_RUST_READS", v), None => std::env::remove_var("LABEO_RUST_READS") }
+        drop(conn);
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn starts_a_draft_and_leaves_a_cancelled_task() {
+        let dir = std::env::temp_dir().join(format!("labeo-start-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("
+            CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL);
+            INSERT INTO projects (id, revision, repo_root_key, doc) VALUES ('p', 1, 'p', '{}');
+        ").unwrap();
+        let draft = serde_json::json!({"id":"t1","projectId":"p","title":"Draft","revision":4,"runIds":[],"state":{"status":"draft","since":"2020-01-01T00:00:00.000Z"}});
+        let cancelled = serde_json::json!({"id":"t2","projectId":"p","title":"Gone","revision":1,"runIds":[],"state":{"status":"cancelled","since":"2020-01-01T00:00:00.000Z","by":"user","reason":"cancelled-by-user"}});
+        conn.execute("INSERT INTO tasks (id, revision, project_id, status, doc) VALUES ('t1', 4, 'p', 'draft', ?1)", [draft.to_string()]).unwrap();
+        conn.execute("INSERT INTO tasks (id, revision, project_id, status, doc) VALUES ('t2', 1, 'p', 'cancelled', ?1)", [cancelled.to_string()]).unwrap();
+        let kept: String = conn.query_row("SELECT doc FROM tasks WHERE id = 't2'", [], |r| r.get(0)).unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        let flag = std::env::var_os("LABEO_RUST_READS");
+        std::env::set_var("LABEO_RUST_READS", "1");
+        assert!(matches!(super::parse_line(r#"{"id":1,"task":"cancel-idle","taskId":"t1"}"#), super::Line::Task(_)));
+        let (bad, notify) = super::try_rust_task("tasks:start", &serde_json::json!({})).unwrap();
+        assert!(notify.is_none());
+        assert_eq!(bad["error"]["kind"], "invalid-request");
+        let (reply, notify) = super::try_rust_task("tasks:start", &serde_json::json!({"taskId":"t1"})).unwrap();
+        assert!(notify.is_some());
+        assert_eq!(reply, serde_json::json!({"ok": true, "value": true}));
+        let (rev, status, raw): (i64, String, String) = conn.query_row("SELECT revision, status, doc FROM tasks WHERE id = 't1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(rev, 5);
+        assert_eq!(status, "queued");
+        assert_eq!(stored["revision"], 5);
+        assert_eq!(stored["state"]["status"], "queued");
+        assert_eq!(stored["state"]["next"], serde_json::json!({"kind": "first"}));
+        assert_eq!(stored["state"]["notBefore"], serde_json::Value::Null);
+        let (kind, event): (String, String) = conn.query_row("SELECT type, event FROM outbox", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let event: serde_json::Value = serde_json::from_str(&event).unwrap();
+        assert_eq!(kind, "task.transitioned");
+        assert_eq!(event["type"], "task.transitioned");
+        assert_eq!(event["taskId"], "t1");
+        assert_eq!(event["from"], "draft");
+        assert_eq!(event["to"], stored["state"]);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 1);
+        let (reply, notify) = super::try_rust_task("tasks:start", &serde_json::json!({"taskId":"t2"})).unwrap();
+        assert!(notify.is_none());
+        assert_eq!(reply, serde_json::json!({"ok": true, "value": false}));
+        assert_eq!(conn.query_row::<String, _, _>("SELECT doc FROM tasks WHERE id = 't2'", [], |r| r.get(0)).unwrap(), kept);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM tasks WHERE id = 't2'", [], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<String, _, _>("SELECT status FROM tasks WHERE id = 't2'", [], |r| r.get(0)).unwrap(), "cancelled");
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 1);
+        std::env::set_var("LABEO_RUST_READS", "0");
+        assert!(super::try_rust_task("tasks:start", &serde_json::json!({"taskId":"t1"})).is_none());
         match flag { Some(v) => std::env::set_var("LABEO_RUST_READS", v), None => std::env::remove_var("LABEO_RUST_READS") }
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;

@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentId } from '../core/types/primitives';
+import type { AgentId, TaskId } from '../core/types/primitives';
 import { createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
@@ -23,6 +23,7 @@ import { t } from '../shared/copy/catalogue';
 import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, UPDATE_STATUS_CHANNEL, type MenuCommand, type MenuContext } from '../shared/ipc/contract';
 import type { RecordedChange } from '../core/types/ports';
 import { createRustSaveClerk } from './rust-save-clerk';
+import { createRustTaskOps } from './rust-task-ops';
 import { createRustSecretStore, type SecretReply } from './rust-secret-store';
 import { createUpdater, type UpdateDialog } from './updater';
 
@@ -204,6 +205,7 @@ async function main(): Promise<void> {
   const choices = new Map<number, (choice: number) => void>();
   const secretWaits = new Map<number, (reply: SecretReply) => void>();
   const saveWaits = new Map<number, (saved: 'ok' | 'stale' | 'fail') => void>();
+  const taskWaits = new Map<number, (ok: boolean) => void>();
   const askSecret = (body: Record<string, unknown>) => new Promise<SecretReply>((resolve) => {
     const id = ++seq;
     secretWaits.set(id, resolve);
@@ -214,12 +216,17 @@ async function main(): Promise<void> {
     saveWaits.set(id, resolve);
     write({ id, changes });
   });
+  const askTask = (body: Record<string, unknown>) => new Promise<boolean>((resolve) => {
+    const id = ++seq;
+    taskWaits.set(id, resolve);
+    write({ id, ...body });
+  });
   const rustSaves = process.env.LABEO_RUST_READS !== '0';
   let publishTray = () => {};
   const services = composeHeadless({
     dataRoot: paths.root,
     secretStore: createRustSecretStore(askSecret),
-    ...(rustSaves ? { saveClerk: createRustSaveClerk(askSave) } : {}),
+    ...(rustSaves ? { saveClerk: createRustSaveClerk(askSave), rustTasks: createRustTaskOps(askTask) } : {}),
     onSaveError: (message, error) => {
       if (logger) logger.log('error', 'sidecar', message, { error });
       else console.error(message, error instanceof Error ? error.message : String(error));
@@ -308,6 +315,18 @@ async function main(): Promise<void> {
       if (o.channel === 'labeo:rust-project-added') {
         try {
           services.outbox.notify();
+          const req = o.request;
+          if (req && typeof req === 'object') {
+            const body = req as { taskId?: unknown; attachments?: unknown; kick?: unknown };
+            if (typeof body.taskId === 'string') {
+              if (Array.isArray(body.attachments)) {
+                const tokens = body.attachments.filter((t): t is string => typeof t === 'string');
+                if (tokens.length > 0) services.attachments.assign(body.taskId, tokens);
+              }
+              services.taskView.markSeen(body.taskId as TaskId);
+            }
+            if (body.kick === true) services.scheduler.kick();
+          }
           write({ id, reply: { ok: true, value: null } });
         } catch (e) {
           log.error(`ipc ${o.channel} failed`, { error: e });
@@ -372,6 +391,12 @@ async function main(): Promise<void> {
       done?.(o.paths.filter((p): p is string => typeof p === 'string'));
       return;
     }
+    if (typeof o.id === 'number' && o.task === true && typeof o.ok === 'boolean') {
+      const done = taskWaits.get(o.id);
+      taskWaits.delete(o.id);
+      done?.(o.ok);
+      return;
+    }
     if (typeof o.id === 'number' && typeof o.saved === 'boolean') {
       const done = saveWaits.get(o.id);
       saveWaits.delete(o.id);
@@ -393,6 +418,8 @@ async function main(): Promise<void> {
     secretWaits.clear();
     for (const done of saveWaits.values()) done('fail');
     saveWaits.clear();
+    for (const done of taskWaits.values()) done(false);
+    taskWaits.clear();
     try { services.close(); } catch (e) { log.error('close failed', { error: e }); }
     process.exit(0);
   });
