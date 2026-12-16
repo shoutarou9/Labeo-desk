@@ -3,6 +3,7 @@ import { Button } from '../../design-system/Button';
 // field, the same chips in a sent message, and a larger preview of an image. Files are held by main (staged under a
 // token); the renderer only ever sees names, sizes and image data URLs.
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { SavedAttachment } from '../../../core/types/attachment';
 import { checkAttachment, extForMime, formatSize, type AttachRejection, type AttachResult, type StagedAttachment } from '../../../shared/attachments';
 import { t } from '../../../shared/copy/catalogue';
@@ -115,7 +116,7 @@ export function useAttachments() {
 
 export function AttachButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <Button variant="ghost" size="icon" className="attach-btn" onClick={onClick} disabled={disabled} aria-label={t('attach.button')} title={t('attach.button')} data-testid="attach-btn">
+    <Button variant="ghost" size="icon" className="attach-btn" onMouseDown={(e) => e.preventDefault()} onClick={onClick} disabled={disabled} aria-label={t('attach.button')} title={t('attach.button')} data-testid="attach-btn">
       <LucideIcon name="paperclip" size={15} />
     </Button>
   );
@@ -176,7 +177,7 @@ export function ImagePreview({ src, name, onClose }: { src: string; name: string
     window.addEventListener('keydown', k, true);
     return () => window.removeEventListener('keydown', k, true);
   }, [onClose]);
-  return (
+  return createPortal(
     <div className="attach-preview-backdrop" onClick={onClose} data-testid="attach-preview">
       <div ref={ref} className="attach-preview" role="dialog" aria-modal="true" aria-label={t('attach.preview')} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <img src={src} alt={name} />
@@ -185,7 +186,8 @@ export function ImagePreview({ src, name, onClose }: { src: string; name: string
           <Button variant="ghost" size="icon" onClick={onClose} aria-label={t('common.close')} data-testid="attach-preview-close"><LucideIcon name="x" size={14} /></Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -29,6 +29,8 @@ export interface Project {
   readonly workspaceSetup: WorkspaceSetup;
   readonly preview: PreviewConfig;
   readonly createdAt: IsoTimestamp;
+  /** The data-folder `chats` project, used when no user folder is open. Absent on a normal project. */
+  readonly loose?: true;
 }
 
 /** Why a folder could not be added as a project. */

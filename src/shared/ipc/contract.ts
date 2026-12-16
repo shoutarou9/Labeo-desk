@@ -47,6 +47,8 @@ export const requestSchemas = {
   'app:info': empty,
   'projects:list': empty,
   'projects:add': z.object({ path: winPath }).strict(),
+  /** The data-folder chats project (no user folder open). Created once, then reused. */
+  'projects:chats': empty,
   'projects:pick-folder': empty,
   'projects:pick-parent': empty,
   /** Open existing files inside this project folder. Relative paths; empty when cancelled. */
@@ -190,6 +192,7 @@ export interface Responses {
   'app:info': { readonly version: string; readonly locale: string; readonly testAgents: boolean };
   'projects:list': readonly Project[];
   'projects:add': Result<Project, AddProjectError>;
+  'projects:chats': Project;
   'projects:pick-folder': string | null;
   'projects:pick-parent': string | null;
   'projects:pick-files': readonly string[];
@@ -340,6 +343,8 @@ export interface ChromeApi {
   toggleMaximize(): void;
   close(): void;
   setOverlay(theme: 'dark' | 'light'): void;
+  /** The page draws the caption buttons. Absent when the OS draws them (Electron's titleBarOverlay). */
+  readonly ownCaption?: true;
 }
 
 /** Named preload APIs for recent folders and closing a folder (stop agents). Never exposes ipcRenderer. */

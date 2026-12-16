@@ -23,7 +23,7 @@ export interface Catalogue {
     | 'updateRestart' | 'later' | 'ok' | 'errorTitle' | 'errFolderMissing' | 'errLatestMissing' | 'errLatestInvalid' | 'errInstallerMissing' | 'errHashMismatch' | 'errLaunch'
     | 'section' | 'version' | 'folder' | 'folderHint' | 'change' | 'reset' | 'checkNow' | 'badge' | 'badgeTitle' | 'checking' | 'upToDate' | 'pickFolder'>;
   readonly nav: Entries<'home' | 'tasks' | 'projects' | 'settings' | 'skip' | 'overview'>;
-  readonly common: Entries<'loading' | 'error' | 'tryAgain' | 'cancel' | 'close' | 'back' | 'save' | 'remove' | 'readOnly' | 'readWrite'>;
+  readonly common: Entries<'loading' | 'error' | 'tryAgain' | 'cancel' | 'close' | 'back' | 'save' | 'remove' | 'readOnly' | 'readWrite' | 'minimize' | 'maximize' | 'restore'>;
   readonly crash: Entries<'title' | 'reload' | 'copy' | 'copied' | 'copyFailed'>;
   readonly group: Entries<TaskGroup | 'all'>;
   readonly status: Entries<TaskStatus>;
@@ -58,7 +58,7 @@ export interface Catalogue {
     | 'composerHint' | 'defaultModel' | 'model' | 'thinking' | 'effort' | 'noEffort' | 'effortUnavailable' | 'agentModels' | 'defaultEffort' | 'autoModel' | 'showMoreModels' | 'showFewerModels' | 'otherAgentHint' | 'modelLocked' | 'ranWith' | 'agentDefaultModel' | 'modeAsks' | 'modeFixed' | 'modeNoCommands' | 'options' | 'you' | 'changes' | 'appearance' | 'theme' | 'themeDark' | 'themeLight'
     | 'themeSystem' | 'shortcuts' | 'kNew' | 'kNewHere' | 'kComposer' | 'kNext' | 'kSearch' | 'kSidebar' | 'kHome' | 'kInbox' | 'kSettings' | 'kEscape'
     | 'nothingNeedsYou' | 'titleOptional' | 'closeFolderTitle' | 'closeFolderBody' | 'closeFolderConfirm' | 'closeFolderKeep' | 'rowTitle'
-    | 'openFolder' | 'openFolderFailed' | 'folders' | 'folderName' | 'folderClose' | 'folderRemove' | 'folderRemoveHint' | 'folderHint'>;
+    | 'openFolder' | 'openFolderFailed' | 'folders' | 'folderName' | 'folderClose' | 'folderRemove' | 'folderRemoveHint' | 'folderHint' | 'noFolder'>;
 }
 
 export const en: Catalogue = {
@@ -121,7 +121,7 @@ export const en: Catalogue = {
     pickFolder: 'Choose the update folder',
   },
   nav: { home: 'Home', tasks: 'Chats', projects: 'Projects', settings: 'Settings', skip: 'Skip to content', overview: 'Overview' },
-  common: { loading: 'Loading…', error: 'Something went wrong. Try again.', tryAgain: 'Try again', cancel: 'Cancel', close: 'Close', back: 'Back', save: 'Save', remove: 'Remove', readOnly: 'Read only', readWrite: 'Read and write' },
+  common: { loading: 'Loading…', error: 'Something went wrong. Try again.', tryAgain: 'Try again', cancel: 'Cancel', close: 'Close', back: 'Back', save: 'Save', remove: 'Remove', readOnly: 'Read only', readWrite: 'Read and write', minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore' },
   crash: { title: 'Something went wrong.', reload: 'Reload', copy: 'Copy details', copied: 'Copied', copyFailed: 'Could not copy' },
   group: { all: 'All', draft: 'Draft', running: 'Running', 'needs-decision': 'Needs you', waiting: 'Waiting', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' },
   status: {
@@ -324,6 +324,7 @@ export const en: Catalogue = {
     openFolder: 'Open folder', openFolderFailed: 'Couldn’t open the folder picker.', folders: 'Folders', folderName: 'Folder', folderClose: 'Close folder',
     folderRemove: 'Remove folder', folderRemoveHint: 'The folder and its files stay on disk.',
     folderHint: 'The chat changes files inside these folders.',
+    noFolder: 'No folder',
   },
   attach: {
     button: 'Attach files', remove: 'Remove {name}', tooLarge: '{name} is larger than 20 MB.', unsupported: '{name} can’t be attached. Use an image or a text file.',
@@ -425,6 +426,7 @@ export const ja: Overlay = {
     openFolder: 'フォルダーを開く', openFolderFailed: 'フォルダーを開く画面を表示できませんでした。', folders: 'フォルダー', folderName: 'フォルダー', folderClose: 'フォルダーを閉じる',
     folderRemove: 'フォルダーを外す', folderRemoveHint: 'フォルダーと中のファイルはそのまま残ります。',
     folderHint: 'チャットがこれらのフォルダーの中を変更します。',
+    noFolder: 'フォルダなし',
   },
   attach: {
     button: 'ファイルを添付', remove: '{name} を削除', tooLarge: '{name} は 20 MB を超えています。', unsupported: '{name} は添付できません。画像かテキストファイルを選んでください。',

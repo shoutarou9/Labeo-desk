@@ -37,6 +37,16 @@ function existsDir(p: string): boolean {
   }
 }
 
+/** Drops the no-folder chats project from File → Open recent. */
+export function recentWithoutLoose(projects: readonly { readonly loose?: true; readonly repoRoot: string }[], recent: readonly RecentFolder[]): readonly RecentFolder[] {
+  const skip = new Set(projects.filter((p) => p.loose).map((p) => norm(p.repoRoot)));
+  return skip.size === 0 ? recent : recent.filter((f) => !skip.has(norm(f.path)));
+}
+
+export function isLooseRoot(projects: readonly { readonly loose?: true; readonly repoRoot: string }[], folder: string): boolean {
+  return projects.some((p) => p.loose && norm(p.repoRoot) === norm(folder));
+}
+
 export function createRecentFoldersStore(db: Db): RecentFoldersStore {
   const write = db.prepare(upsert);
   return {

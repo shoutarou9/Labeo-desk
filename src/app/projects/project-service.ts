@@ -35,7 +35,7 @@ export class ProjectService {
     return this.deps.uow.transaction((tx) => tx.projects.list());
   }
 
-  async add(path: string): Promise<Result<Project, AddProjectError>> {
+  async add(path: string, loose = false): Promise<Result<Project, AddProjectError>> {
     const folder = this.deps.folders.resolveDir(path);
     if (!folder) return { ok: false, error: { kind: 'not-found' } };
 
@@ -46,7 +46,10 @@ export class ProjectService {
 
     return this.deps.uow.transaction((tx) => {
       const existing = tx.projects.list().find((p) => sameRoot(p.repoRoot, projectRoot));
-      if (existing) return { ok: false, error: { kind: 'already-added', projectId: existing.id } };
+      if (existing) {
+        if (loose && existing.loose !== true) tx.projects.put({ ...existing, loose: true }, tx.projects.revisionOf(existing.id));
+        return { ok: false, error: { kind: 'already-added', projectId: existing.id } };
+      }
       const project: Project = {
         id: this.deps.ids.next<ProjectId>(),
         name: baseName(projectRoot),
@@ -57,6 +60,7 @@ export class ProjectService {
         workspaceSetup: { copyIgnoredFiles: [], setupCommand: null },
         preview: { kind: 'none' },
         createdAt: this.deps.clock.now(),
+        ...(loose ? { loose: true as const } : {}),
       };
       const put = tx.projects.put(project, null);
       if (!put.ok) return { ok: false, error: { kind: 'already-added', projectId: project.id } };

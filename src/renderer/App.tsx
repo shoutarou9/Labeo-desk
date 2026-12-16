@@ -1,7 +1,7 @@
 import { Button } from './design-system/Button';
 // Agent workspace: the left rail lists each folder the user has opened, with that folder's chats.
 // Opening a folder adds that project (any folder on this PC). Ctrl+B hides the chat.
-// Settings, onboarding and new-project pages take the whole window.
+// Settings and new-project take the whole window. No open folder still shows a chat.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, AddProjectError } from '../core/types/project';
 import type { AgentView, TaskSummary } from '../core/types/task-view';
@@ -16,6 +16,7 @@ import { useDeleteChat } from './features/tasks/use-delete-chat';
 import { Settings } from './features/settings/Settings';
 import { useTaskList } from './features/tasks/hooks';
 import { useNotificationCounts } from './features/inbox/hooks';
+import { CaptionButtons } from './features/chrome/CaptionButtons';
 import { useTitlebarOverlay } from './features/chrome/WindowChrome';
 import { nextNeedingYou } from './features/chat-nav/model';
 import { buildTree, chatOfThread, type TreeChat } from './features/chat-nav/tree';
@@ -71,7 +72,7 @@ export function App() {
   const [notice, setNotice] = useState<Notice>(null);
   const [route, setRoute] = useState<Route>({ name: 'home' });
   const [now, setNow] = useState(() => Date.now());
-  const [prefs, setPrefs] = useUiPrefs();
+  const [prefs, setPrefs, prefsReady] = useUiPrefs();
   /** Agent a new direct chat is aimed at (null = Auto). The left rail sets it. */
   const [draftAgentId, setDraftAgentId] = useState<string | null>(null);
   /** Agent the Labeo chat sends the next message to (null = Auto). */
@@ -95,7 +96,8 @@ export function App() {
   }, [refreshProjects, refreshAgents]);
 
   const list = tasks.list.state === 'ready' ? tasks.list.value : [];
-  const knownProjectIds = useMemo(() => new Set(projects?.map((p) => p.id) ?? []), [projects]);
+  const loose = projects?.find((p) => p.loose) ?? null;
+  const knownProjectIds = useMemo(() => new Set(projects?.filter((p) => !p.loose).map((p) => p.id) ?? []), [projects]);
   /** Folders in the sidebar. A missing saved list is the last project, so the first launch still shows it. */
   const openIds = useMemo(
     () => (projects ? listedProjectIds(prefs.openProjectIds, prefs.lastProjectId, knownProjectIds) : []),
@@ -120,6 +122,7 @@ export function App() {
   const showChat = useCallback(() => { if (chatHidden) setPrefs({ chatHidden: false }); }, [chatHidden, setPrefs]);
 
   const rememberProject = useCallback((projectId: string | null) => {
+    if (projectId && projects?.some((p) => p.id === projectId && p.loose)) return;
     if (projectId === null) {
       if (prefs.lastProjectId !== null) setPrefs({ lastProjectId: null });
       return;
@@ -131,7 +134,7 @@ export function App() {
       && prefs.openProjectIds.every((id, i) => id === openProjectIds[i]);
     if (prefs.lastProjectId === projectId && sameIds) return;
     setPrefs({ lastProjectId: projectId, openProjectIds });
-  }, [prefs.lastProjectId, prefs.openProjectIds, setPrefs]);
+  }, [projects, prefs.lastProjectId, prefs.openProjectIds, setPrefs]);
 
   const recordRecent = useCallback(async (folderPath: string | undefined) => {
     if (!folderPath) return;
@@ -139,6 +142,7 @@ export function App() {
   }, []);
 
   const openFolder = useCallback((projectId: string, folderPath?: string) => {
+    if (projects?.some((p) => p.id === projectId && p.loose)) { setRoute({ name: 'home' }); return; }
     rememberProject(projectId);
     void recordRecent(folderPath ?? projects?.find((p) => p.id === projectId)?.repoRoot);
     setRoute({ name: 'home' });
@@ -150,18 +154,31 @@ export function App() {
     setRoute({ name: 'draft', projectId, nonce: Date.now() });
   }, [rememberProject]);
 
-  /** A new chat in the open project (Onboarding when none is open). */
+  /** A new chat in the open folder, or in the chats project when no folder is open. */
   const goHome = useCallback(() => {
-    if (!openProjectId) { setRoute({ name: 'home' }); return; }
-    openDraft(openProjectId);
-  }, [openProjectId, openDraft]);
+    const id = openProjectId ?? loose?.id;
+    if (!id) { setRoute({ name: 'home' }); return; }
+    openDraft(id);
+  }, [openProjectId, loose, openDraft]);
 
-  // With an open folder and nothing selected: show a new chat for that folder.
+  // Nothing selected: a new chat for the open folder, or for the chats project when no folder is open.
   useEffect(() => {
-    if (!projects) return;
+    if (!prefsReady || !projects) return;
     if (route.name !== 'home') return;
-    if (openProjectId) openDraft(openProjectId);
-  }, [projects, route.name, openProjectId, openDraft]);
+    const id = openProjectId ?? loose?.id;
+    if (id) openDraft(id);
+  }, [prefsReady, projects, route.name, openProjectId, loose, openDraft]);
+
+  // Register the chats project only once no user folder is open, and only if it is not already there.
+  const askedChats = useRef(false);
+  useEffect(() => {
+    if (!prefsReady || !projects || askedChats.current) return;
+    if (openIds.length > 0 || loose) return;
+    askedChats.current = true;
+    void call('projects:chats', {}).then((p) => {
+      setProjects((cur) => (cur && p && !cur.some((x) => x.id === p.id) ? [...cur, p] : cur));
+    }, () => { askedChats.current = false; });
+  }, [prefsReady, projects, openIds.length, loose]);
 
   useEffect(() => {
     if (route.name === 'draft') rememberProject(route.projectId);
@@ -208,7 +225,7 @@ export function App() {
   }, [rememberProject, showChat, openProjectId, route.name, allLabeo]);
   /** A chat of the dropdown: a Labeo chat, or a standalone agent chat. */
   const openTreeChat = useCallback((c: TreeChat) => (c.kind === 'labeo' ? openLabeo(c.id) : openThread(c.id)), [openLabeo, openThread]);
-  const tree = useMemo(() => buildTree(projects ?? [], list, allLabeo), [projects, list, allLabeo]);
+  const tree = useMemo(() => buildTree((projects ?? []).filter((p) => !p.loose), list, allLabeo), [projects, list, allLabeo]);
 
   /** What waits for the user (Alt+2, the tray, a notification without a chat): the most recent waiting chat, if any. */
   const openWaiting = useCallback(() => {
@@ -227,10 +244,11 @@ export function App() {
   }), [rememberProject, list, goHome, openWaiting]);
 
   const newChat = useCallback(() => {
-    if (!openProjectId) return;
+    const id = openProjectId ?? loose?.id;
+    if (!id) return;
     showChat();
-    openDraft(openProjectId);
-  }, [openProjectId, openDraft, showChat]);
+    openDraft(id);
+  }, [openProjectId, loose, openDraft, showChat]);
 
   /** Alt+1 and Esc from a chat: the project / chat dropdown. */
   const focusNav = useCallback(() => {
@@ -368,8 +386,8 @@ export function App() {
     void (c.kind === 'labeo' ? call('labeo:rename', { chatId: c.id, title }) : call('tasks:rename', { taskId: c.id, title })).then(done, done);
   }, [labeo, tasks]);
 
-  const draftProject = route.name === 'draft' ? openProject : null;
-  const showEmpty = !openProjectId;
+  const draftProject = route.name === 'draft' ? projects?.find((p) => p.id === route.projectId) ?? null : null;
+  const chatProject = openProject ?? loose;
   const folderProjects = openProject ? [openProject] : [];
 
   let content: React.ReactNode;
@@ -388,18 +406,7 @@ export function App() {
       />
     </div></div>
   );
-  else if (route.name === 'settings') content = <Settings key={route.nonce ?? 0} agents={agents} onChange={() => { void refreshAgents(false); void refreshProjects(); }} prefs={prefs} setPrefs={setPrefs} section={route.section ?? null} onOpenChat={(id) => setRoute({ name: 'task', id })} {...(openProjectId ? { onClose: goHome } : {})} />;
-  else if (showEmpty) content = (
-    <div className="page"><div className="page-body">
-      <Onboarding
-        onAdded={async (p) => {
-          await refreshProjects();
-          const full = (await call('projects:list', {})).find((x) => x.id === p.id);
-          openFolder(p.id, p.path ?? full?.repoRoot);
-        }}
-      />
-    </div></div>
-  );
+  else if (route.name === 'settings') content = <Settings key={route.nonce ?? 0} agents={agents} onChange={() => { void refreshAgents(false); void refreshProjects(); }} prefs={prefs} setPrefs={setPrefs} section={route.section ?? null} onOpenChat={(id) => setRoute({ name: 'task', id })} {...(chatProject ? { onClose: goHome } : {})} />;
   else if (route.name === 'draft' && draftProject) content = (
     <ChatDraftView
       key={`${route.projectId}-${route.nonce}`}
@@ -414,10 +421,10 @@ export function App() {
       onEffortPicked={rememberEffort}
     />
   );
-  else if (route.name === 'labeo' && openProject) content = (
+  else if (route.name === 'labeo' && chatProject) content = (
     <LabeoChatView
       key={`${route.id ?? 'new'}-${route.id ? '' : route.nonce}`}
-      chatId={route.id} project={openProject} agents={agents ?? []}
+      chatId={route.id} project={chatProject} agents={agents ?? []}
       onCreated={(id) => { labeo.reload(); tasks.reload(); setRoute({ name: 'labeo', id, nonce: Date.now() }); }}
       onOpenSettings={() => openSettings('agents')}
       lastModelByAgent={prefs.lastModelByAgent} lastEffortByAgent={prefs.lastEffortByAgent} implementationAgentId={prefs.implementationAgent ?? null}
@@ -434,17 +441,18 @@ export function App() {
   // The chat sidebar's dropdown: the open project and chat; a thread opened from a Labeo chat shows that chat.
   const current = route.name === 'labeo' ? route.id : route.name === 'task' ? chatOfThread(tree, route.id)?.chat.id ?? route.id : null;
   const currentChat = current ? tree.flatMap((p) => p.chats).find((c) => c.id === current) ?? null : null;
-  const nav = openProject ? (
+  const nav = chatProject ? (
     <ChatSwitcher
       tree={tree} unreadByTask={counts.unreadByTask} now={now} currentId={current}
-      projectName={openProject.name} title={currentChat?.title ?? t('ws.newChat')}
+      projectName={(draftProject ?? chatProject).loose ? t('ws.noFolder') : (draftProject ?? openProject)?.name ?? t('ws.noFolder')} title={currentChat?.title ?? t('ws.newChat')}
       onOpen={openTreeChat} onNew={newLabeo} onAddProject={() => void pickOpenFolder()} onRename={renameChat} onDelete={deleteTreeChat}
     />
   ) : null;
-  // Settings, onboarding (no project yet) and a new project take the whole window; otherwise the rail and the chat.
-  const fullPage = projects === null || showEmpty || route.name === 'settings' || route.name === 'new-project';
+  // Settings and a new project take the whole window; otherwise the rail and the chat (the chats project when no folder is open).
+  const fullPage = projects === null || !chatProject || route.name === 'settings' || route.name === 'new-project';
   return (
     <div className="app-frame">
+    {window.labeo.chrome.ownCaption ? <CaptionButtons /> : null}
     <a className="skip" href="#main">{t('nav.skip')}</a>
     {fullPage ? (
       <main className="app-main app-page" id="main" ref={main} tabIndex={-1}>{content}</main>
@@ -453,7 +461,7 @@ export function App() {
         <AiRail
           folders={railFolders}
           tree={tree}
-          activeFolderId={openProjectId}
+          activeFolderId={openProjectId ?? loose?.id ?? null}
           currentChatId={current}
           now={now}
           onOpenFolder={() => void pickOpenFolder()}

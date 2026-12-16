@@ -20,6 +20,7 @@ import { parseRendererError } from './renderer-error';
 import { buildHandlers } from './ipc-handlers';
 import { createIntegrations } from './integrations';
 import { ATTACH_EXTENSIONS } from '../shared/attachments';
+import { recentWithoutLoose } from '../infra/db/recent-folders-store';
 import { relativeInside } from '../infra/fs/relative-inside';
 import { t } from '../shared/copy/catalogue';
 
@@ -194,7 +195,7 @@ async function main(): Promise<void> {
   updater.registerIpc(ownWindow);
   const menuDeps: AppMenuDeps = {
     getContext: () => menuCtx,
-    getRecent: () => s.recentFolders.list(),
+    getRecent: () => recentWithoutLoose(s.projects.list(), s.recentFolders.list()),
     clearRecent: () => {
       s.recentFolders.clear();
       installMenu();

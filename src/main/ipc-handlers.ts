@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AgentView } from '../core/types/task-view';
 // IPC handlers (M6). Electron-free: the window, dialogs and the shell come in through `ui`, so the handlers can be
 // tested headless. Every request was already validated by `dispatch`; every task command is checked again against the
@@ -6,6 +8,7 @@ import type { Handlers } from '../shared/ipc/contract';
 import type { AgentId, DecisionId, IsoTimestamp, NotificationId, ProjectId, RuleSetId, TaskId } from '../core/types/primitives';
 import type { composeHeadless } from './headless';
 import type { Integrations } from './integrations';
+import { isLooseRoot, recentWithoutLoose } from '../infra/db/recent-folders-store';
 import { usagePageFor } from '../shared/usage-links';
 import { summarizeUsage } from '../core/usage/usage-stats';
 
@@ -52,6 +55,15 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'app:info': () => ({ version: ui.version, locale: ui.locale, testAgents: ui.testAgents }),
     'projects:list': () => s.projects.list(),
     'projects:add': (r) => s.projects.add(r.path),
+    'projects:chats': async () => {
+      const dir = path.join(s.dataRoot, 'chats');
+      fs.mkdirSync(dir, { recursive: true });
+      const added = await s.projects.add(dir, true);
+      const id = added.ok ? added.value.id : added.error.kind === 'already-added' ? added.error.projectId : null;
+      const project = id ? s.projects.list().find((p) => p.id === id) : undefined;
+      if (!project) throw new Error('chats project');
+      return project;
+    },
     'projects:pick-folder': () => ui.pickFolder(),
     'projects:pick-parent': () => ui.pickCreateParent(),
     'projects:pick-files': (r) => ui.pickProjectFiles(r.root),
@@ -119,7 +131,14 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'notifications:counts': () => s.notifications.counts(),
     'notifications:mark-read': (r) => { s.notifications.markRead(r.ids === null ? 'all' : (r.ids as NotificationId[])); return true; },
     'ui:prefs': () => s.uiPrefs.get(),
-    'ui:set-prefs': (r) => { s.uiPrefs.set(r); return true; },
+    'ui:set-prefs': (r) => {
+      const loose = new Set(s.projects.list().filter((p) => p.loose).map((p) => p.id as string));
+      if (loose.size === 0) { s.uiPrefs.set(r); return true; }
+      const lastProjectId = r.lastProjectId !== null && loose.has(r.lastProjectId) ? null : r.lastProjectId;
+      const openProjectIds = r.openProjectIds?.filter((id) => !loose.has(id));
+      s.uiPrefs.set({ ...r, lastProjectId, ...(r.openProjectIds !== undefined ? { openProjectIds } : {}) });
+      return true;
+    },
     'usage:summary': (r) => {
       const projectNames = new Map(s.projects.list().map((p) => [p.id as string, p.name]));
       return summarizeUsage(s.usageLog.list(), { range: r.range, agentId: r.agentId, ...(r.page !== undefined ? { page: r.page } : {}), ...(r.search !== undefined ? { search: r.search } : {}) }, {
@@ -133,9 +152,12 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
         },
       });
     },
-    'recent:list': () => s.recentFolders.list(),
+    'recent:list': () => recentWithoutLoose(s.projects.list(), s.recentFolders.list()),
     'recent:clear': () => { s.recentFolders.clear(); return true; },
-    'recent:record': (r) => { s.recentFolders.record(r.path); return true; },
+    'recent:record': (r) => {
+      if (!isLooseRoot(s.projects.list(), r.path)) s.recentFolders.record(r.path);
+      return true;
+    },
     'attachments:pick': async (r) => s.attachments.stageFiles(await ui.pickFiles(), r.already),
     'attachments:stage': (r) => s.attachments.stageBytes(r.name, r.mime, r.bytes, r.already),
     'attachments:discard': (r) => s.attachments.discard(r.token),

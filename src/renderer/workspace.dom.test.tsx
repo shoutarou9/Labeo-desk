@@ -284,6 +284,43 @@ describe('chat dropdown', () => {
     expect(screen.queryByTestId('chat-switch-menu')).toBeNull();
   });
 
+  it('opens a chat with no folder, and keeps that project out of the rail, the list, and prefs', async () => {
+    api.respond('projects:list', [] as never);
+    api.respond('agents:list', [] as never);
+    api.respond('tasks:list', []);
+    api.respond('tasks:activity', []);
+    api.respond('labeo:list', [] as never);
+    api.respond('ui:prefs', { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null });
+    api.respond('notifications:counts', { unread: 0, unreadByTask: {}, tasksNeedingYou: 0 });
+    api.respond('projects:chats', { id: 'loose', name: 'chats', repoRoot: 'C:\\Labeo\\chats', loose: true, folderGrants: [] } as never);
+    render(<App />);
+    expect(await screen.findByTestId('chat-draft')).toBeTruthy();
+    expect(screen.queryByTestId('board-empty')).toBeNull();
+    expect(screen.queryByTestId('ai-rail-folder')).toBeNull();
+    expect(screen.getByTestId('chat-switch').textContent).toContain('No folder');
+    expect(screen.getByTestId('draft-project-name').textContent).toBe('No folder');
+    fireEvent.click(screen.getByTestId('chat-switch'));
+    expect(screen.queryByTestId('switch-project')).toBeNull();
+    expect(api.calls.filter((c) => c.channel === 'ui:set-prefs').some((c) => JSON.stringify(c.req).includes('loose'))).toBe(false);
+  });
+
+  it('does not register the chats project when a folder is already open', async () => {
+    await boot();
+    expect(api.calls.some((c) => c.channel === 'projects:chats')).toBe(false);
+    expect(screen.queryByTestId('board-empty')).toBeNull();
+  });
+
+  it('closing the last folder returns to a chat, not the empty board', async () => {
+    await boot();
+    api.respond('projects:chats', { id: 'loose', name: 'chats', repoRoot: 'C:\\Labeo\\chats', loose: true, folderGrants: [] } as never);
+    fireEvent.click(screen.getByTestId('ai-rail-file-more'));
+    fireEvent.click(await screen.findByTestId('menu-folder-remove'));
+    await waitFor(() => expect(screen.getByTestId('draft-project-name').textContent).toBe('No folder'));
+    expect(screen.queryByTestId('board-empty')).toBeNull();
+    expect(screen.queryByTestId('ai-rail-folder')).toBeNull();
+    expect(screen.getByTestId('chat-switch').textContent).toContain('No folder');
+  });
+
   it('renames a chat in place', async () => {
     await boot({ labeo });
     fireEvent.click(screen.getByTestId('chat-switch'));

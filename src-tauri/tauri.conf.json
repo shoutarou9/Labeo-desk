@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Labeo Desk (Tauri)",
+  "version": "0.1.8",
+  "identifier": "com.labeo.desk.tauri",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../out/tauri-renderer",
+    "beforeDevCommand": {
+      "cwd": "..",
+      "script": "npm exec vite -- --config vite.tauri.config.ts"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Labeo Desk (Tauri)",
+        "width": 1280,
+        "height": 800,
+        "decorations": false,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../build/icon.ico"]
+  }
+}

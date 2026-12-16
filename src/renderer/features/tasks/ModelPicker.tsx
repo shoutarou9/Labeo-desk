@@ -309,7 +309,7 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
     const row = (m: ModelOption): SubRow => {
       const raw = m.id === null ? L('ws.defaultModel') : m.label;
       const shown = catalogName(raw, m.description);
-      return { key: m.id ?? 'default', id: m.id, label: shown.label, detail: shown.detail };
+      return { key: m.id === null ? '__default' : `model:${m.id}`, id: m.id, label: shown.label, detail: shown.detail };
     };
     if (more.length === 0) return all.map(row);
     return expanded.has(agentId)
@@ -318,7 +318,7 @@ export function ModelMenu({ agents, value, onChange, autoAgentId, autoModel = nu
   };
   const subRows: SubRow[] = !subFor ? [] : tab === 'model'
     ? modelRows(subFor)
-    : subEfforts.length === 0 ? [] : [{ key: 'default', id: null, label: L('ws.defaultEffort') }, ...subEfforts.map((e) => ({ key: e.id, id: e.id, label: e.label, hint: hintOf(e.id) }))];
+    : subEfforts.length === 0 ? [] : [{ key: '__default', id: null, label: L('ws.defaultEffort') }, ...subEfforts.map((e) => ({ key: `effort:${e.id}`, id: e.id, label: e.label, hint: hintOf(e.id) }))];
   const subSel = (r: SubRow) => (r.toggle ? false : tab === 'model' ? value.agentId === subFor && r.id === value.model : r.id === (subEffortSel?.id ?? null));
 
   const n = rows.length;

@@ -35,6 +35,15 @@ html[data-platform="win32"] .chrome { padding-right: 138px; padding-right: calc(
 .chrome-menu { border: 0; background: none; color: var(--text-secondary); font: inherit; padding: 0 8px; margin: 4px 1px; border-radius: var(--radius-sm); cursor: default; }
 .chrome-menu:hover, .chrome-menu.open, .chrome-menu:focus-visible { background: var(--bg-hover); color: var(--text-primary); }
 .chrome-drag { flex: 1; min-width: 12px; -webkit-app-region: drag; }
+html[data-own-caption] * { -webkit-app-region: no-drag !important; app-region: no-drag !important; }
+.caption-buttons { position: fixed; top: 0; right: 0; z-index: 110; display: flex; width: 138px; height: var(--topbar-h); pointer-events: auto; }
+.caption-btn { width: 46px; height: var(--topbar-h); border: 0; padding: 0; background: transparent; color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: default; -webkit-app-region: no-drag; }
+.caption-btn:hover { background: var(--caption-hover); color: var(--text-primary); }
+.caption-btn:active { background: var(--caption-active); color: var(--text-primary); }
+.caption-btn:focus { outline: none; }
+.caption-btn:focus-visible { outline: 2px solid var(--focus-ring, var(--accent-solid)); outline-offset: -2px; }
+.caption-btn.caption-close:hover { background: #e81123; color: #fff; }
+.caption-btn.caption-close:active { background: #c50f1f; color: #fff; }
 .chrome-update { -webkit-app-region: no-drag; align-self: center; margin-right: 8px; }
 .chrome-gear { -webkit-app-region: no-drag; display: inline-flex; align-items: center; justify-content: center; width: 36px; flex: none; border: 0; padding: 0; background: none; color: var(--text-secondary); cursor: pointer; }
 .chrome-gear:hover { background: var(--bg-hover); color: var(--text-primary); }
@@ -329,6 +338,8 @@ html[data-platform="darwin"] .ai-rail-brand { padding-left: 76px; padding-left: 
 .chat-sidebar .topbar { gap: var(--space-2); -webkit-app-region: drag; }
 .chat-sidebar .topbar button, .chat-sidebar .topbar a, .chat-sidebar .topbar input, .chat-sidebar .topbar select, .chat-sidebar .topbar label { -webkit-app-region: no-drag; }
 html[data-platform="win32"] .chat-sidebar .topbar { padding-right: 138px; padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))); }
+html[data-own-caption] .chat-sidebar .topbar,
+html[data-own-caption] .chrome { padding-right: 138px; }
 .chat-sidebar .topbar-meta { display: none; }
 /* The dropdown takes the free width (the header's spacer would split it in half). */
 .topbar:has(.chat-switch) > .grow { display: none; }
@@ -718,6 +729,7 @@ html[data-platform="win32"] .chat-sidebar .topbar { padding-right: 138px; paddin
 .composer textarea, .composer .composer-title { border: 0; background: none; padding: 0 2px; font: var(--type-body); color: #F4F4F5; width: 100%; }
 .composer textarea { min-height: 52px; }
 .composer.composer-line { flex-direction: column; align-items: stretch; border-radius: 999px; padding: 6px 8px 6px 10px; }
+.composer.composer-line:has(.attach-chips) { border-radius: 20px; padding-top: 10px; padding-bottom: 10px; }
 .composer.composer-line .composer-bar { width: 100%; min-height: 32px; }
 .composer.composer-line textarea { flex: 1 1 auto; width: auto; min-width: 0; min-height: 24px; max-height: 120px; height: 24px; field-sizing: content; resize: none; line-height: 24px; padding: 0 8px; overflow-y: auto; }
 .composer textarea::placeholder { color: #63636A; }
@@ -736,6 +748,8 @@ html[data-platform="win32"] .chat-sidebar .topbar { padding-right: 138px; paddin
 
 /* ---- attachments (composer chips, sent message chips, image preview) ------------------------------------------- */
 .attach-btn { width: 24px; height: 24px; }
+.attach-btn:focus { outline: none; box-shadow: none; }
+.attach-btn:focus-visible { outline: 2px solid var(--accent-solid); outline-offset: 1px; }
 .attach-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .attach-chip { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 240px; padding: 3px var(--space-1) 3px 3px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface); font: var(--type-caption); color: var(--text-primary); }
 .attach-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: var(--radius-sm); display: block; }

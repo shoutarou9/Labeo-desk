@@ -1,0 +1,19 @@
+[package]
+name = "labeo-tauri"
+version = "0.1.8"
+edition = "2021"
+description = "Labeo Desk window, Tauri shell."
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rfd = "0.15"
+serde = "1"
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

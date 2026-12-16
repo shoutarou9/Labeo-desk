@@ -106,8 +106,8 @@ export function ChatDraftView({
         <h1 className={nav ? 'sr-only' : 'topbar-title muted'}>{t('ws.newChat')}</h1>
         {nav}
         <span className="topbar-meta">
-          <ProjectTile name={project.name} size={14} />
-          <span data-testid="draft-project-name">{project.name}</span>
+          <ProjectTile name={project.loose ? t('ws.noFolder') : project.name} size={14} />
+          <span data-testid="draft-project-name">{project.loose ? t('ws.noFolder') : project.name}</span>
         </span>
       </header>
       <div className="chat-empty" data-testid="chat-empty">

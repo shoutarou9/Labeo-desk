@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from './database';
-import { createRecentFoldersStore } from './recent-folders-store';
+import { createRecentFoldersStore, isLooseRoot, recentWithoutLoose } from './recent-folders-store';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -46,5 +46,16 @@ describe('recent folders store', () => {
     store.clear();
     expect(store.list()).toEqual([]);
     db.close();
+  });
+
+  it('hides the chats project from the recent list', () => {
+    const chats = { loose: true as const, repoRoot: 'C:\\Labeo\\chats' };
+    const recent = [
+      { path: 'C:\\Labeo\\chats', label: 'chats', exists: true },
+      { path: 'C:\\shop', label: 'shop', exists: true },
+    ];
+    expect(recentWithoutLoose([chats], recent).map((f) => f.path)).toEqual(['C:\\shop']);
+    expect(isLooseRoot([chats], 'c:/labeo/chats')).toBe(true);
+    expect(isLooseRoot([chats], 'C:\\shop')).toBe(false);
   });
 });

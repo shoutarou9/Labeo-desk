@@ -286,7 +286,7 @@ export function composeHeadless(o: HeadlessOptions) {
   outbox.subscribe('notify', (env) => notifications.handle(env));
   const recovery = new Recovery({ uow, workspaces, adapters: { get: (id) => registry.get(id) ?? null }, clock, ids, autoResume: o.autoResume ?? false });
   return {
-    db, uow, outbox, secrets, workspaces, orchestrator, recovery, redactor,
+    db, uow, outbox, secrets, workspaces, orchestrator, recovery, redactor, dataRoot: o.dataRoot,
     projects: new ProjectService({
       uow, repos: gitRepoInspector, clock, ids, folders: { resolveDir },
       createFolder: {

@@ -4,6 +4,7 @@ dist/
 release/
 test-results/
 native/*/target/
+src-tauri/target/
 build/bin/
 playwright-report/
 *.log
