@@ -16,7 +16,7 @@ import { ProjectService } from '../app/projects/project-service';
 import { resolveDir } from '../infra/fs/resolve-dir';
 import { TaskService } from '../app/tasks/task-service';
 import { chatSummary } from '../app/routing/routing';
-import { RunOrchestrator, type RunHostFactory, type RunPoint, type RustRunStart } from '../app/orchestrator/run-orchestrator';
+import { RunOrchestrator, rustWrote, type RunHostFactory, type RunPoint, type RustRunStart } from '../app/orchestrator/run-orchestrator';
 import { Recovery } from '../app/recovery/recovery-service';
 import type { AgentAdapter } from '../core/types/adapter';
 import type { SaveClerk, SecretStore } from '../core/types/ports';
@@ -209,6 +209,7 @@ export function composeHeadless(o: HeadlessOptions) {
     ...(gateway ? { labeoMcp: { gateway, resolve: (callId, answer) => labeoMcpService.resolveDecision(callId, answer) } } : {}),
     ...(o.hooks ? { hooks: o.hooks } : {}),
     ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
+    ...(o.onSaveError ? { onSaveError: o.onSaveError } : {}),
   });
   const signIn = new AgentSignInService({
     adapters: { get: (id) => registry.get(id) ?? null }, auth, hosts, runs: orchestrator, clock, ids,
@@ -238,12 +239,16 @@ export function composeHeadless(o: HeadlessOptions) {
       const ws = uow.transaction((tx) => { const t = tx.tasks.get(taskId); const id = t?.runIds.at(-1) ? tx.runs.get(t.runIds.at(-1)!)?.workspaceId : null; return id ? tx.workspaces.get(id) : null; });
       if (!ws || ws.state.status === 'released') return;
       const r = await workspaces.release(ws, { keepBranch: false });
-      if (r.ok) await uow.write((tx) => { const cur = tx.workspaces.get(ws.id) ?? ws; tx.workspaces.put({ ...cur, state: { status: 'released', since: clock.now(), branchKept: false } }, tx.workspaces.revisionOf(ws.id)); });
+      if (r.ok) {
+        if (o.rustRunStart) rustWrote(await o.rustRunStart.releaseWorkspace(ws.id), o.onSaveError);
+        else await uow.write((tx) => { const cur = tx.workspaces.get(ws.id) ?? ws; tx.workspaces.put({ ...cur, state: { status: 'released', since: clock.now(), branchKept: false } }, tx.workspaces.revisionOf(ws.id)); });
+      }
     },
     kick: () => scheduleKick(),
     attachments,
     ...(o.rustTasks ? { rustTasks: o.rustTasks } : {}),
     ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
+    ...(o.onSaveError ? { onSaveError: o.onSaveError } : {}),
   });
   // Labeo chat: sends each message to the agent the user picked (Auto = the Implementation agent) and runs it in the chat's
   // agent session through the task view (same run/worker code). Not-yet-probed agents count as usable.
@@ -260,6 +265,8 @@ export function composeHeadless(o: HeadlessOptions) {
       return !a || a.status === 'ready' ? null : a.status === 'not-installed' ? 'not-installed' : 'not-ready';
     },
     taskView, activity,
+    ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
+    ...(o.onSaveError ? { onSaveError: o.onSaveError } : {}),
     answer: (decisionId, answer) => taskView.answer(decisionId, answer),
     implementationAgent: () => uiPrefs.get().implementationAgent ?? null,
     redact: (text) => redactor.redact(text),

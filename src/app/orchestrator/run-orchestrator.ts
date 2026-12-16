@@ -106,9 +106,27 @@ export interface OrchestratorDeps {
    * (Electron, and Tauri with `LABEO_RUST_READS=0`). A false result is a failed run; this process does not write it instead.
    */
   readonly rustRunStart?: RustRunStart;
+  readonly onSaveError?: (message: string, error: unknown) => void;
 }
 
-/** Saves Rust applies with the run and task rules. False: not saved; this process does not write it instead. */
+/** Saved, the rule refused it, or the database write failed. A failure is not written here instead. */
+export type RustSave = 'saved' | 'rejected' | 'failed';
+
+export function rustWrote(kind: RustSave, log?: (message: string, error: unknown) => void): void {
+  if (kind === 'saved') return;
+  const error = new Error('rust save failed');
+  if (kind === 'failed') (log ?? ((message, e) => console.error(message, e)))('rust save failed', error);
+  throw error;
+}
+
+/** A refused answer stays false. A database failure is logged and thrown, so the caller can tell it from a refusal. */
+export function rustAnswered(kind: RustSave, log?: (message: string, error: unknown) => void): boolean {
+  if (kind === 'rejected') return false;
+  rustWrote(kind, log);
+  return true;
+}
+
+/** Saves Rust applies with the run and task rules. A failure is not written here instead. */
 export interface RustRunStart {
   saveWorkspace(workspace: Workspace): Promise<boolean>;
   startBlocked(taskId: TaskId, failure: Failure): Promise<boolean>;
@@ -118,17 +136,19 @@ export interface RustRunStart {
   sessionRef(runId: RunId, sessionRef: string): Promise<boolean>;
   openDecision(decision: AnyDecisionRequest): Promise<boolean>;
   sessionEnded(runId: RunId): Promise<boolean>;
-  stopWaiting(runId: RunId): Promise<boolean>;
+  stopWaiting(runId: RunId): Promise<RustSave>;
   setAgent(runId: RunId, agentId: AgentId, model: string | null, failedOverFrom?: Run['failedOverFrom']): Promise<boolean>;
-  finished(runId: RunId, report: AgentRunReport): Promise<boolean>;
-  runFailed(taskId: TaskId, runId: RunId, attempt: number, failure: Failure): Promise<boolean>;
-  cancelTask(taskId: TaskId): Promise<boolean>;
-  collectFailed(runId: RunId, taskId: TaskId, runFailure: Failure, taskFailure: Failure): Promise<boolean>;
-  collected(input: { runId: RunId; taskId: TaskId; workspaceId: Workspace['id']; headSha: string; usage: Usage | null; result: RunResult; changeSet: ChangeSet | null }): Promise<boolean>;
-  answerLive(decisionId: DecisionId, answer: DecisionAnswer): Promise<boolean>;
-  answerTurnEnded(decisionId: DecisionId, answer: DecisionAnswer): Promise<boolean>;
-  answerRecovery(decisionId: DecisionId, answer: DecisionAnswer): Promise<boolean>;
+  finished(runId: RunId, report: AgentRunReport): Promise<RustSave>;
+  runFailed(taskId: TaskId, runId: RunId, attempt: number, failure: Failure): Promise<RustSave>;
+  cancelTask(taskId: TaskId): Promise<RustSave>;
+  collectFailed(runId: RunId, taskId: TaskId, runFailure: Failure, taskFailure: Failure): Promise<RustSave>;
+  collected(input: { runId: RunId; taskId: TaskId; workspaceId: Workspace['id']; headSha: string; usage: Usage | null; result: RunResult; changeSet: ChangeSet | null }): Promise<RustSave>;
+  answerLive(decisionId: DecisionId, answer: DecisionAnswer): Promise<RustSave>;
+  answerTurnEnded(decisionId: DecisionId, answer: DecisionAnswer): Promise<RustSave>;
+  answerRecovery(decisionId: DecisionId, answer: DecisionAnswer): Promise<RustSave>;
   mcpPending(decisionId: DecisionId, runId: RunId, taskId: TaskId): Promise<boolean>;
+  chatUpdated(chatId: string): Promise<RustSave>;
+  releaseWorkspace(workspaceId: Workspace['id']): Promise<RustSave>;
 }
 
 /** One agent prepared to run a session in this run: its adapter, host (with its own secrets), rules and auth. */
@@ -716,7 +736,7 @@ export class RunOrchestrator {
     say('status', END_LINE[finalReport.outcome.kind] + (finalReport.outcome.kind === 'agent-error' ? ` ${finalReport.outcome.message.slice(0, 200)}` : ''));
     let afterFinish: Run;
     if (this.d.rustRunStart) {
-      await this.wrote(await this.d.rustRunStart.finished(runId, finalReport));
+      this.commit(await this.d.rustRunStart.finished(runId, finalReport));
       const stored = uow.transaction((tx) => tx.runs.get(runId));
       if (!stored) throw new Error('rust save failed');
       afterFinish = stored;
@@ -728,10 +748,10 @@ export class RunOrchestrator {
       await this.collect(task, runId, ws, startSha, finalReport.finalMessage, finalReport.usage, finalReport.outcome.kind === 'asked-user' ? deferred?.id ?? null : null);
     } else if (afterFinish.state.status === 'failed') {
       const failure = afterFinish.state.failure;
-      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.runFailed(taskId, runId, run.sequence, failure));
+      if (this.d.rustRunStart) this.commit(await this.d.rustRunStart.runFailed(taskId, runId, run.sequence, failure));
       else await uow.write((tx) => applyTask(tx, taskId, { type: 'run-failed', runId, attempt: run.sequence, failure, retryAt: null }, clock.now()));
     } else if (afterFinish.state.status === 'cancelled') {
-      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.cancelTask(taskId));
+      if (this.d.rustRunStart) this.commit(await this.d.rustRunStart.cancelTask(taskId));
       else await uow.write((tx) => applyTask(tx, taskId, { type: 'cancel' }, clock.now()));
     }
     await this.d.hooks?.reached?.('finished', runId);
@@ -745,7 +765,7 @@ export class RunOrchestrator {
     if (!snap.ok) {
       const runFailure: Failure = { kind: 'workspace-error', stage: 'snapshot', message: JSON.stringify(snap.error) };
       const taskFailure: Failure = { kind: 'workspace-error', stage: 'snapshot', message: 'checkpoint failed' };
-      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.collectFailed(runId, task.id, runFailure, taskFailure));
+      if (this.d.rustRunStart) this.commit(await this.d.rustRunStart.collectFailed(runId, task.id, runFailure, taskFailure));
       else await uow.write((tx) => {
         applyRun(tx, runId, { type: 'collect-failed', failure: runFailure }, clock.now());
         applyTask(tx, task.id, { type: 'run-failed', runId, attempt: 1, failure: taskFailure, retryAt: null }, clock.now());
@@ -769,7 +789,7 @@ export class RunOrchestrator {
     const changeSet = !asked && first ? buildChangeSet(this.d.ids.next<ChangeSetId>(), task, runId, ws, startSha, snap.value.sha, [first, ...rest], finalMessage, clock.now()) : null;
     const result: RunResult = asked ?? (changeSet ? { kind: 'changes', changeSetId: changeSet.id } : { kind: 'no-changes' });
     if (this.d.rustRunStart) {
-      await this.wrote(await this.d.rustRunStart.collected({ runId, taskId: task.id, workspaceId: ws.id, headSha: snap.value.sha, usage, result, changeSet }));
+      this.commit(await this.d.rustRunStart.collected({ runId, taskId: task.id, workspaceId: ws.id, headSha: snap.value.sha, usage, result, changeSet }));
     } else await uow.write((tx) => {
       const prev = tx.workspaces.get(ws.id) ?? ws;
       tx.workspaces.put({ ...prev, state: { status: 'ready', since: clock.now(), headSha: snap.value.sha } }, tx.workspaces.revisionOf(ws.id));
@@ -831,6 +851,14 @@ export class RunOrchestrator {
     if (!ok) throw new Error('rust save failed');
   }
 
+  private commit(kind: RustSave): void {
+    rustWrote(kind, this.d.onSaveError);
+  }
+
+  private answered(kind: RustSave): boolean {
+    return rustAnswered(kind, this.d.onSaveError);
+  }
+
   /** Queued task cannot start. Rust applies the rule when it owns saves. A failed save is not written here instead. */
   private async blockStart(taskId: TaskId, failure: Failure): Promise<void> {
     if (this.d.rustRunStart) {
@@ -873,7 +901,7 @@ export class RunOrchestrator {
       if (answer.kind !== 'question' && answer.kind !== 'choice') return false;
       const origin = decision.origin;
       if (!this.d.labeoMcp?.resolve(origin.callId, answer)) return false; // the call already returned `pending` or the run ended
-      if (this.d.rustRunStart) return this.d.rustRunStart.answerLive(decisionId, answer);
+      if (this.d.rustRunStart) return this.answered(await this.d.rustRunStart.answerLive(decisionId, answer));
       await uow.write((tx) => {
         tx.decisions.put({ ...decision, status: { state: 'answered', answer, answeredAt: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(decisionId));
         tx.appendEvent({ type: 'decision.closed', decisionId, taskId: decision.taskId });
@@ -885,7 +913,7 @@ export class RunOrchestrator {
     if (decision.origin.kind === 'agent-turn-ended') {
       if (answer.kind !== 'question' && answer.kind !== 'choice') return false;
       const origin = decision.origin;
-      if (this.d.rustRunStart) return this.d.rustRunStart.answerTurnEnded(decisionId, answer);
+      if (this.d.rustRunStart) return this.answered(await this.d.rustRunStart.answerTurnEnded(decisionId, answer));
       return await uow.write((tx) => {
         const task = tx.tasks.get(decision.taskId);
         const run = tx.runs.get(origin.runId);
@@ -927,7 +955,7 @@ export class RunOrchestrator {
       && p.kind === 'permission' && (p.tool === 'Bash' || p.tool === 'PowerShell') && typeof p.detail === 'string') {
       try { this.d.approvals?.allowCommand(decision.taskId, p.detail); } catch { /* the answer still counts for this run */ }
     }
-    if (this.d.rustRunStart) return this.d.rustRunStart.answerLive(decisionId, delivered);
+    if (this.d.rustRunStart) return this.answered(await this.d.rustRunStart.answerLive(decisionId, delivered));
     await uow.write((tx) => {
       tx.decisions.put({ ...decision, status: { state: 'answered', answer: delivered, answeredAt: clock.now() } } as AnyDecisionRequest, tx.decisions.revisionOf(decisionId));
       tx.appendEvent({ type: 'decision.closed', decisionId, taskId: decision.taskId });
@@ -957,7 +985,7 @@ export class RunOrchestrator {
     if (!live) return false;
     const { uow, clock } = this.d;
     this.stopping.add(runId);
-    if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.stopWaiting(runId));
+    if (this.d.rustRunStart) this.commit(await this.d.rustRunStart.stopWaiting(runId));
     else await uow.write((tx) => {
       const run = tx.runs.get(runId);
       if (run?.state.status !== 'awaiting-input') return;

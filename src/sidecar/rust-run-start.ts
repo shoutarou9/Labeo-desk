@@ -1,17 +1,18 @@
-import type { RustRunStart } from '../app/orchestrator/run-orchestrator';
+import type { RustRunStart, RustSave } from '../app/orchestrator/run-orchestrator';
 
-export function createRustRunStart(ask: (body: Record<string, unknown>) => Promise<boolean>): RustRunStart {
+export function createRustRunStart(ask: (body: Record<string, unknown>) => Promise<RustSave>): RustRunStart {
+  const bit = async (body: Record<string, unknown>) => (await ask(body)) === 'saved';
   return {
-    saveWorkspace: (workspace) => ask({ run: 'save-workspace', workspace }),
-    startBlocked: (taskId, failure) => ask({ run: 'start-blocked', taskId, failure }),
-    begin: (record) => ask({ run: 'begin', record }),
-    prepareFailed: (taskId, runId, failure) => ask({ run: 'prepare-failed', taskId, runId, failure }),
-    spawned: (runId) => ask({ run: 'spawned', runId }),
-    sessionRef: (runId, sessionRef) => ask({ run: 'session-ref', runId, sessionRef }),
-    openDecision: (decision) => ask({ run: 'open-decision', decision }),
-    sessionEnded: (runId) => ask({ run: 'session-ended', runId }),
+    saveWorkspace: (workspace) => bit({ run: 'save-workspace', workspace }),
+    startBlocked: (taskId, failure) => bit({ run: 'start-blocked', taskId, failure }),
+    begin: (record) => bit({ run: 'begin', record }),
+    prepareFailed: (taskId, runId, failure) => bit({ run: 'prepare-failed', taskId, runId, failure }),
+    spawned: (runId) => bit({ run: 'spawned', runId }),
+    sessionRef: (runId, sessionRef) => bit({ run: 'session-ref', runId, sessionRef }),
+    openDecision: (decision) => bit({ run: 'open-decision', decision }),
+    sessionEnded: (runId) => bit({ run: 'session-ended', runId }),
     stopWaiting: (runId) => ask({ run: 'stop-waiting', runId }),
-    setAgent: (runId, agentId, model, failedOverFrom) => ask({ run: 'set-agent', runId, agentId, model, ...(failedOverFrom ? { failedOverFrom } : {}) }),
+    setAgent: (runId, agentId, model, failedOverFrom) => bit({ run: 'set-agent', runId, agentId, model, ...(failedOverFrom ? { failedOverFrom } : {}) }),
     finished: (runId, report) => ask({ run: 'finished', runId, report }),
     runFailed: (taskId, runId, attempt, failure) => ask({ run: 'run-failed', taskId, runId, attempt, failure }),
     cancelTask: (taskId) => ask({ run: 'cancel-task', taskId }),
@@ -20,6 +21,8 @@ export function createRustRunStart(ask: (body: Record<string, unknown>) => Promi
     answerLive: (decisionId, answer) => ask({ run: 'answer-live', decisionId, answer }),
     answerTurnEnded: (decisionId, answer) => ask({ run: 'answer-turn-ended', decisionId, answer }),
     answerRecovery: (decisionId, answer) => ask({ run: 'answer-recovery', decisionId, answer }),
-    mcpPending: (decisionId, runId, taskId) => ask({ run: 'mcp-pending', decisionId, runId, taskId }),
+    mcpPending: (decisionId, runId, taskId) => bit({ run: 'mcp-pending', decisionId, runId, taskId }),
+    chatUpdated: (chatId) => ask({ run: 'chat-updated', chatId }),
+    releaseWorkspace: (workspaceId) => ask({ run: 'release-workspace', workspaceId }),
   };
 }

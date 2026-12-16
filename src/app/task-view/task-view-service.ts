@@ -20,8 +20,11 @@ export interface RustTaskOps {
   transition(taskId: TaskId, event: TaskEvent): Promise<boolean>;
   cancelIdle(taskId: TaskId): Promise<boolean>;
   remove(taskId: TaskId): Promise<boolean>;
+  create(req: NewTaskRequest): Promise<{ kind: 'saved'; id: string } | { kind: 'rejected'; error: 'project-not-found' | 'agent-not-found' | 'empty' } | { kind: 'failed' }>;
+  setModel(taskId: TaskId, model: string | null): Promise<RustSave>;
+  setEffort(taskId: TaskId, effort: string | null): Promise<RustSave>;
 }
-import { applyTask, type RustRunStart, type Uow } from '../orchestrator/run-orchestrator';
+import { applyTask, rustAnswered, rustWrote, type RustRunStart, type RustSave, type Uow } from '../orchestrator/run-orchestrator';
 import type { ReviewService } from '../review/review-service';
 import { DEFAULT_RETRY } from '../tasks/task-service';
 
@@ -55,6 +58,7 @@ export class TaskViewService {
     readonly rustTasks?: RustTaskOps;
     /** Tauri: Rust saves a recovery answer. Absent: this process does. */
     readonly rustRunStart?: RustRunStart;
+    readonly onSaveError?: (message: string, error: unknown) => void;
     /** Chat attachments: staged files handed to the task's next run. */
     readonly attachments?: { assign(taskId: TaskId, tokens: readonly string[]): number };
     /** A new chat was created (before the scheduler is kicked): main pins its edit mode to the Settings default. */
@@ -237,6 +241,7 @@ export class TaskViewService {
 
   /** The chat's model; the next turn uses it (a running turn keeps the one it started with). */
   async setModel(taskId: TaskId, model: string | null): Promise<boolean> {
+    if (this.d.rustTasks) return this.saved(await this.d.rustTasks.setModel(taskId, model));
     return this.d.uow.write((tx) => {
       const t = tx.tasks.get(taskId);
       if (!t) return false;
@@ -273,6 +278,7 @@ export class TaskViewService {
 
   /** The chat's reasoning effort for its model; the next turn uses it. */
   async setEffort(taskId: TaskId, effort: string | null): Promise<boolean> {
+    if (this.d.rustTasks) return this.saved(await this.d.rustTasks.setEffort(taskId, effort));
     return this.d.uow.write((tx) => {
       const t = tx.tasks.get(taskId);
       if (!t) return false;
@@ -336,6 +342,7 @@ export class TaskViewService {
   }
 
   async create(req: NewTaskRequest): Promise<Result<TaskId, { readonly kind: 'project-not-found' | 'agent-not-found' | 'empty' }>> {
+    if (this.d.rustTasks) return this.createInRust(req);
     if (!req.instruction.trim()) return { ok: false, error: { kind: 'empty' } };
     if (!this.d.adapters.get(req.agentId)) return { ok: false, error: { kind: 'agent-not-found' } };
     // No Labeo folder grants: each agent's own permission checks decide what it may touch outside the project folder.
@@ -360,6 +367,24 @@ export class TaskViewService {
       this.d.seen.markSeen(id, at); this.d.kick();
     }
     return r;
+  }
+
+  private saved(kind: RustSave): boolean {
+    if (kind === 'rejected') return false;
+    rustWrote(kind, this.d.onSaveError);
+    return true;
+  }
+
+  private async createInRust(req: NewTaskRequest): Promise<Result<TaskId, { readonly kind: 'project-not-found' | 'agent-not-found' | 'empty' }>> {
+    const r = await this.d.rustTasks!.create(req);
+    if (r.kind === 'rejected') return { ok: false, error: { kind: r.error } };
+    if (r.kind === 'failed') { rustWrote('failed', this.d.onSaveError); throw new Error('rust save failed'); }
+    const id = r.id as TaskId;
+    if (req.attachments?.length) this.d.attachments?.assign(id, req.attachments);
+    this.d.onCreated?.(id);
+    this.d.seen.markSeen(id, this.d.clock.now());
+    this.d.kick();
+    return { ok: true, value: id };
   }
 
   private require(taskId: TaskId, control: ControlName): TaskDetail | null {
@@ -448,7 +473,7 @@ export class TaskViewService {
 
   private async answerRecovery(decision: AnyDecisionRequest, answer: DecisionAnswer): Promise<boolean> {
     if (decision.prompt.kind !== 'recovery' || answer.kind !== 'recovery') return false;
-    if (this.d.rustRunStart) return this.d.rustRunStart.answerRecovery(decision.id, answer);
+    if (this.d.rustRunStart) return rustAnswered(await this.d.rustRunStart.answerRecovery(decision.id, answer), this.d.onSaveError);
     const prompt = decision.prompt;
     const { uow, clock } = this.d;
     return uow.write((tx) => {

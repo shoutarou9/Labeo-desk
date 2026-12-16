@@ -24,6 +24,8 @@ import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIG
 import type { RecordedChange } from '../core/types/ports';
 import { createRustSaveClerk } from './rust-save-clerk';
 import { createRustRunStart } from './rust-run-start';
+import type { RustSave } from '../app/orchestrator/run-orchestrator';
+import type { TaskReply } from './rust-task-ops';
 import { createRustTaskOps } from './rust-task-ops';
 import { createRustSecretStore, type SecretReply } from './rust-secret-store';
 import { createUpdater, type UpdateDialog } from './updater';
@@ -206,8 +208,8 @@ async function main(): Promise<void> {
   const choices = new Map<number, (choice: number) => void>();
   const secretWaits = new Map<number, (reply: SecretReply) => void>();
   const saveWaits = new Map<number, (saved: 'ok' | 'stale' | 'fail') => void>();
-  const taskWaits = new Map<number, (ok: boolean) => void>();
-  const runWaits = new Map<number, (ok: boolean) => void>();
+  const taskWaits = new Map<number, (reply: TaskReply) => void>();
+  const runWaits = new Map<number, (kind: RustSave) => void>();
   const askSecret = (body: Record<string, unknown>) => new Promise<SecretReply>((resolve) => {
     const id = ++seq;
     secretWaits.set(id, resolve);
@@ -218,12 +220,12 @@ async function main(): Promise<void> {
     saveWaits.set(id, resolve);
     write({ id, changes });
   });
-  const askTask = (body: Record<string, unknown>) => new Promise<boolean>((resolve) => {
+  const askTask = (body: Record<string, unknown>) => new Promise<TaskReply>((resolve) => {
     const id = ++seq;
     taskWaits.set(id, resolve);
     write({ id, ...body });
   });
-  const askRun = (body: Record<string, unknown>) => new Promise<boolean>((resolve) => {
+  const askRun = (body: Record<string, unknown>) => new Promise<RustSave>((resolve) => {
     const id = ++seq;
     runWaits.set(id, resolve);
     write({ id, ...body });
@@ -443,13 +445,13 @@ async function main(): Promise<void> {
     if (typeof o.id === 'number' && o.task === true && typeof o.ok === 'boolean') {
       const done = taskWaits.get(o.id);
       taskWaits.delete(o.id);
-      done?.(o.ok);
+      done?.({ ok: o.ok, failed: o.failed === true, ...(typeof o.value === 'string' ? { value: o.value } : {}), ...(typeof o.error === 'string' ? { error: o.error } : {}) });
       return;
     }
     if (typeof o.id === 'number' && o.run === true && typeof o.ok === 'boolean') {
       const done = runWaits.get(o.id);
       runWaits.delete(o.id);
-      done?.(o.ok);
+      done?.(o.ok ? 'saved' : o.failed === true ? 'failed' : 'rejected');
       return;
     }
     if (typeof o.id === 'number' && typeof o.saved === 'boolean') {
@@ -473,9 +475,9 @@ async function main(): Promise<void> {
     secretWaits.clear();
     for (const done of saveWaits.values()) done('fail');
     saveWaits.clear();
-    for (const done of taskWaits.values()) done(false);
+    for (const done of taskWaits.values()) done({ ok: false, failed: true });
     taskWaits.clear();
-    for (const done of runWaits.values()) done(false);
+    for (const done of runWaits.values()) done('failed');
     runWaits.clear();
     try { services.close(); } catch (e) { log.error('close failed', { error: e }); }
     process.exit(0);

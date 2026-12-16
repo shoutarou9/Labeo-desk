@@ -51,6 +51,9 @@ enum TaskAsk {
     Transition { id: u64, task_id: String, event: Value },
     CancelIdle { id: u64, task_id: String },
     Delete { id: u64, task_id: String },
+    Create { id: u64, request: Value },
+    SetModel { id: u64, task_id: String, model: Option<String> },
+    SetEffort { id: u64, task_id: String, effort: Option<String> },
     Bad { id: u64 },
 }
 
@@ -74,6 +77,8 @@ enum RunAsk {
     AnswerTurn { id: u64, decision_id: String, answer: Value },
     AnswerRecovery { id: u64, decision_id: String, answer: Value },
     McpPending { id: u64, decision_id: String, run_id: String, task_id: String },
+    ChatUpdated { id: u64, chat_id: String },
+    ReleaseWorkspace { id: u64, workspace_id: String },
     Bad { id: u64 },
 }
 
@@ -205,6 +210,23 @@ fn parse_line(line: &str) -> Line {
 
 fn parse_task_ask(id: u64, kind: &str, v: &Value) -> Line {
     let task_id = v.get("taskId").and_then(|t| t.as_str()).filter(|s| is_id(s)).map(str::to_string);
+    if kind == "create" {
+        let ask = match v.get("request").filter(|r| r.is_object()) {
+            Some(request) => TaskAsk::Create { id, request: request.clone() },
+            None => TaskAsk::Bad { id },
+        };
+        return Line::Task(ask);
+    }
+    if kind == "set-model" || kind == "set-effort" {
+        let ask = match (task_id, v.get(if kind == "set-model" { "model" } else { "effort" })) {
+            (Some(task_id), Some(Value::Null)) => if kind == "set-model" { TaskAsk::SetModel { id, task_id, model: None } } else { TaskAsk::SetEffort { id, task_id, effort: None } },
+            (Some(task_id), Some(Value::String(text))) if is_text(text, if kind == "set-model" { 200 } else { 100 }) && (kind != "set-model" || !text.is_empty()) => {
+                if kind == "set-model" { TaskAsk::SetModel { id, task_id, model: Some(text.clone()) } } else { TaskAsk::SetEffort { id, task_id, effort: Some(text.clone()) } }
+            }
+            _ => TaskAsk::Bad { id },
+        };
+        return Line::Task(ask);
+    }
     let ask = match (kind, task_id) {
         ("transition", Some(task_id)) => match v.get("event").filter(|e| e.is_object()) {
             Some(event) => TaskAsk::Transition { id, task_id, event: event.clone() },
@@ -220,7 +242,8 @@ fn parse_task_ask(id: u64, kind: &str, v: &Value) -> Line {
 
 fn task_ask_id(ask: &TaskAsk) -> u64 {
     match ask {
-        TaskAsk::Transition { id, .. } | TaskAsk::CancelIdle { id, .. } | TaskAsk::Delete { id, .. } | TaskAsk::Bad { id } => *id,
+        TaskAsk::Transition { id, .. } | TaskAsk::CancelIdle { id, .. } | TaskAsk::Delete { id, .. }
+        | TaskAsk::Create { id, .. } | TaskAsk::SetModel { id, .. } | TaskAsk::SetEffort { id, .. } | TaskAsk::Bad { id } => *id,
     }
 }
 
@@ -314,6 +337,14 @@ fn parse_run_ask(id: u64, kind: &str, v: &Value) -> Line {
             (Some(decision_id), Some(run_id), Some(task_id)) => RunAsk::McpPending { id, decision_id, run_id, task_id },
             _ => RunAsk::Bad { id },
         },
+        "chat-updated" => match ask_id(v, "chatId") {
+            Some(chat_id) => RunAsk::ChatUpdated { id, chat_id },
+            None => RunAsk::Bad { id },
+        },
+        "release-workspace" => match ask_id(v, "workspaceId") {
+            Some(workspace_id) => RunAsk::ReleaseWorkspace { id, workspace_id },
+            None => RunAsk::Bad { id },
+        },
         _ => RunAsk::Bad { id },
     };
     Line::Run(ask)
@@ -325,7 +356,8 @@ fn run_ask_id(ask: &RunAsk) -> u64 {
         | RunAsk::Spawned { id, .. } | RunAsk::SessionRef { id, .. } | RunAsk::OpenDecision { id, .. } | RunAsk::SessionEnded { id, .. }
         | RunAsk::StopWaiting { id, .. } | RunAsk::SetAgent { id, .. } | RunAsk::Finished { id, .. } | RunAsk::RunFailed { id, .. }
         | RunAsk::CancelTask { id, .. } | RunAsk::CollectFailed { id, .. } | RunAsk::Collected { id, .. } | RunAsk::AnswerLive { id, .. }
-        | RunAsk::AnswerTurn { id, .. } | RunAsk::AnswerRecovery { id, .. } | RunAsk::McpPending { id, .. } | RunAsk::Bad { id } => *id,
+        | RunAsk::AnswerTurn { id, .. } | RunAsk::AnswerRecovery { id, .. } | RunAsk::McpPending { id, .. }
+        | RunAsk::ChatUpdated { id, .. } | RunAsk::ReleaseWorkspace { id, .. } | RunAsk::Bad { id } => *id,
     }
 }
 
@@ -564,17 +596,20 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
             Line::Task(ask) => {
                 let sidecar = Arc::clone(&sidecar);
                 std::thread::spawn(move || {
-                    let (ok, notify) = run_task_ask(&ask);
+                    let (ok, failed, value, error, notify) = run_task_ask(&ask);
                     if let Some(body) = notify { notify_outbox(&sidecar, &body); }
-                    let _ = sidecar.write_line(&json!({ "id": task_ask_id(&ask), "task": true, "ok": ok }));
+                    let mut line = json!({ "id": task_ask_id(&ask), "task": true, "ok": ok, "failed": failed });
+                    if let Some(value) = value { line["value"] = json!(value); }
+                    if let Some(error) = error { line["error"] = json!(error); }
+                    let _ = sidecar.write_line(&line);
                 });
             }
             Line::Run(ask) => {
                 let sidecar = Arc::clone(&sidecar);
                 std::thread::spawn(move || {
-                    let (ok, notify) = run_run_ask(&ask);
+                    let (ok, failed, notify) = run_run_ask(&ask);
                     if let Some(body) = notify { notify_outbox(&sidecar, &body); }
-                    let _ = sidecar.write_line(&json!({ "id": run_ask_id(&ask), "run": true, "ok": ok }));
+                    let _ = sidecar.write_line(&json!({ "id": run_ask_id(&ask), "run": true, "ok": ok, "failed": failed }));
                 });
             }
             Line::SchedReady => {
@@ -2015,23 +2050,74 @@ fn delete_task_records(task_id: &str) -> Result<bool, ()> {
     })
 }
 
-fn run_task_ask(ask: &TaskAsk) -> (bool, Option<Value>) {
-    let saved = json!({});
-    let result = match ask {
-        TaskAsk::Bad { .. } => return (false, None),
-        TaskAsk::Transition { task_id, event, .. } => apply_task_event(task_id, event).map(|ok| (ok, ok)),
-        TaskAsk::CancelIdle { task_id, .. } => cancel_idle(task_id).map(|c| match c {
-            IdleCancel::Missing => (false, false),
-            IdleCancel::Already => (true, false),
-            IdleCancel::Saved => (true, true),
-        }),
-        TaskAsk::Delete { task_id, .. } => delete_task_records(task_id).map(|ok| (ok, ok)),
+/// `(ok, failed, value, error kind, notify body)`. `failed` is a database error, not a refused condition.
+fn run_task_ask(ask: &TaskAsk) -> (bool, bool, Option<String>, Option<String>, Option<Value>) {
+    let saved = || json!({});
+    let edit = |result: Result<bool, ()>| match result {
+        Ok(true) => (true, false, None, None, Some(saved())),
+        Ok(false) => (false, false, None, None, None),
+        Err(()) => { eprintln!("task: save failed"); (false, true, None, None, None) }
     };
-    match result {
-        Ok((true, true)) => (true, Some(saved)),
-        Ok((ok, _)) => (ok, None),
-        Err(()) => { eprintln!("task: save failed"); (false, None) }
+    match ask {
+        TaskAsk::Bad { .. } => (false, false, None, None, None),
+        TaskAsk::Transition { task_id, event, .. } => match apply_task_event(task_id, event) {
+            Ok(true) => (true, false, None, None, Some(saved())),
+            Ok(false) => (false, false, None, None, None),
+            Err(()) => { eprintln!("task: save failed"); (false, true, None, None, None) }
+        },
+        TaskAsk::CancelIdle { task_id, .. } => match cancel_idle(task_id) {
+            Ok(IdleCancel::Missing) => (false, false, None, None, None),
+            Ok(IdleCancel::Already) => (true, false, None, None, None),
+            Ok(IdleCancel::Saved) => (true, false, None, None, Some(saved())),
+            Err(()) => { eprintln!("task: save failed"); (false, true, None, None, None) }
+        },
+        TaskAsk::Delete { task_id, .. } => match delete_task_records(task_id) {
+            Ok(true) => (true, false, None, None, Some(saved())),
+            Ok(false) => (false, false, None, None, None),
+            Err(()) => { eprintln!("task: save failed"); (false, true, None, None, None) }
+        },
+        TaskAsk::Create { request, .. } => create_line(request),
+        TaskAsk::SetModel { task_id, model, .. } => edit(commit_set_model(task_id, model.as_deref())),
+        TaskAsk::SetEffort { task_id, effort, .. } => edit(commit_set_effort(task_id, effort.as_deref())),
     }
+}
+
+fn create_line(request: &Value) -> (bool, bool, Option<String>, Option<String>, Option<Value>) {
+    let (reply, _kept) = task_create(request);
+    if reply.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        if reply.get("error").and_then(|e| e.get("kind")).and_then(|k| k.as_str()) == Some("internal") { eprintln!("task: save failed"); }
+        return (false, true, None, None, None);
+    }
+    let inner = &reply["value"];
+    if inner.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+        let Some(id) = inner.get("value").and_then(|v| v.as_str()).map(str::to_string) else {
+            eprintln!("task: save failed");
+            return (false, true, None, None, None);
+        };
+        return (true, false, Some(id), None, Some(json!({})));
+    }
+    match inner.get("error").and_then(|e| e.get("kind")).and_then(|k| k.as_str()) {
+        Some(kind @ ("empty" | "agent-not-found" | "project-not-found")) => (false, false, None, Some(kind.to_string()), None),
+        _ => { eprintln!("task: save failed"); (false, true, None, None, None) }
+    }
+}
+
+fn commit_set_model(task_id: &str, model: Option<&str>) -> Result<bool, ()> {
+    rewrite_task(task_id, |_tx, doc| {
+        let same = same_model(doc, model);
+        let effort = if same { kept_effort(doc) } else { Value::Null };
+        let obj = doc.as_object_mut().ok_or(())?;
+        obj.insert("model".into(), match model { Some(m) => json!(m), None => Value::Null });
+        obj.insert("effort".into(), effort);
+        Ok(true)
+    })
+}
+
+fn commit_set_effort(task_id: &str, effort: Option<&str>) -> Result<bool, ()> {
+    rewrite_task(task_id, |_tx, doc| {
+        doc.as_object_mut().ok_or(())?.insert("effort".into(), match effort { Some(s) => json!(s), None => Value::Null });
+        Ok(true)
+    })
 }
 
 fn commit_workspace(ws: &Value) -> Result<bool, ()> {
@@ -2380,29 +2466,48 @@ fn commit_mcp_pending(decision_id: &str, run_id: &str, task_id: &str) -> Result<
     })
 }
 
-fn run_run_ask(ask: &RunAsk) -> (bool, Option<Value>) {
-    let saved = json!({});
+fn commit_chat_updated(chat_id: &str) -> Result<bool, ()> {
+    with_immediate(|tx| {
+        append_outbox(tx, "labeo-chat.updated", &json!({"type": "labeo-chat.updated", "chatId": chat_id}))?;
+        Ok(true)
+    })
+}
+
+fn commit_release_workspace(workspace_id: &str) -> Result<bool, ()> {
+    let at = js_now();
+    with_immediate(|tx| {
+        let Some((rev, mut doc)) = read_row(tx, "workspaces", workspace_id)? else { return Ok(false) };
+        doc.as_object_mut().ok_or(())?.insert("state".into(), json!({"status": "released", "since": at, "branchKept": false}));
+        write_workspace(tx, workspace_id, rev, &doc)?;
+        Ok(true)
+    })
+}
+
+/// `(ok, failed, notify)`. `failed` is a database error. A refused condition is `ok: false` without `failed`.
+fn run_run_ask(ask: &RunAsk) -> (bool, bool, Option<Value>) {
+    let saved = || json!({});
+    let boom = || { eprintln!("run: save failed"); (false, true, None) };
     let done = match ask {
-        RunAsk::Bad { .. } => return (false, None),
+        RunAsk::Bad { .. } => return (false, false, None),
         RunAsk::SaveWorkspace { workspace, .. } => return match commit_workspace(workspace) {
-            Ok(true) => (true, Some(saved)),
-            Ok(false) => (false, None),
-            Err(()) => { eprintln!("run: save failed"); (false, None) }
+            Ok(true) => (true, false, Some(saved())),
+            Ok(false) => (false, false, None),
+            Err(()) => boom(),
         },
         RunAsk::StartBlocked { task_id, failure, .. } => return match apply_task_event(task_id, &json!({"type": "start-blocked", "failure": failure})) {
-            Ok(true) => (true, Some(saved)),
-            Ok(false) => (false, None),
-            Err(()) => { eprintln!("run: save failed"); (false, None) }
+            Ok(true) => (true, false, Some(saved())),
+            Ok(false) => (false, false, None),
+            Err(()) => boom(),
         },
         RunAsk::Begin { run, .. } => return match commit_run_begin(run) {
-            Ok(true) => (true, Some(saved)),
-            Ok(false) => (false, None),
-            Err(()) => { eprintln!("run: save failed"); (false, None) }
+            Ok(true) => (true, false, Some(saved())),
+            Ok(false) => (false, false, None),
+            Err(()) => boom(),
         },
         RunAsk::PrepareFailed { task_id, run_id, failure, .. } => return match commit_prepare_failed(task_id, run_id, failure) {
-            Ok(true) => (true, Some(saved)),
-            Ok(false) => (false, None),
-            Err(()) => { eprintln!("run: save failed"); (false, None) }
+            Ok(true) => (true, false, Some(saved())),
+            Ok(false) => (false, false, None),
+            Err(()) => boom(),
         },
         RunAsk::Spawned { run_id, .. } => commit_spawned(run_id),
         RunAsk::SessionRef { run_id, session_ref, .. } => commit_session_ref(run_id, session_ref),
@@ -2419,12 +2524,14 @@ fn run_run_ask(ask: &RunAsk) -> (bool, Option<Value>) {
         RunAsk::AnswerTurn { decision_id, answer, .. } => commit_answer_turn(decision_id, answer),
         RunAsk::AnswerRecovery { decision_id, answer, .. } => commit_answer_recovery(decision_id, answer),
         RunAsk::McpPending { decision_id, run_id, task_id, .. } => commit_mcp_pending(decision_id, run_id, task_id),
+        RunAsk::ChatUpdated { chat_id, .. } => commit_chat_updated(chat_id).map(|ok| if ok { SaveDone::Wrote } else { SaveDone::Rejected }),
+        RunAsk::ReleaseWorkspace { workspace_id, .. } => commit_release_workspace(workspace_id).map(|ok| if ok { SaveDone::Wrote } else { SaveDone::Rejected }),
     };
     match done {
-        Ok(SaveDone::Wrote) => (true, Some(saved)),
-        Ok(SaveDone::Skip) => (true, None),
-        Ok(SaveDone::Rejected) => (false, None),
-        Err(()) => { eprintln!("run: save failed"); (false, None) }
+        Ok(SaveDone::Wrote) => (true, false, Some(saved())),
+        Ok(SaveDone::Skip) => (true, false, None),
+        Ok(SaveDone::Rejected) => (false, false, None),
+        Err(()) => boom(),
     }
 }
 
@@ -3446,6 +3553,56 @@ mod tests {
         let ws = doc_only(&conn, "w1");
         assert_eq!(ws["state"]["status"], "ready");
         assert_eq!(ws["state"]["headSha"], "sha2");
+        drop(conn);
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_a_chat_event_a_child_and_releases_a_workspace() {
+        let dir = std::env::temp_dir().join(format!("labeo-chat-save-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("
+            CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE workspaces (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL);
+            INSERT INTO projects (id, revision, repo_root_key, doc) VALUES ('p', 1, 'p', '{\"id\":\"p\",\"defaultBaseBranch\":\"main\"}');
+        ").unwrap();
+        let task = serde_json::json!({"id":"t1","projectId":"p","model":"composer-2","effort":"high","revision":1,"runIds":[],"state":{"status":"review","since":"2020-01-01T00:00:00.000Z","workspaceId":"w1"}});
+        let ws = serde_json::json!({"id":"w1","taskId":"t1","state":{"status":"in-use","since":"2020-01-01T00:00:00.000Z","headSha":"old"}});
+        conn.execute("INSERT INTO tasks (id, revision, project_id, status, doc) VALUES ('t1', 1, 'p', 'review', ?1)", [task.to_string()]).unwrap();
+        conn.execute("INSERT INTO workspaces (id, revision, doc) VALUES ('w1', 1, ?1)", [ws.to_string()]).unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        assert!(matches!(super::commit_chat_updated("c1"), Ok(true)));
+        let (kind, event): (String, String) = conn.query_row("SELECT type, event FROM outbox WHERE type = 'labeo-chat.updated'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(kind, "labeo-chat.updated");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&event).unwrap(), serde_json::json!({"type":"labeo-chat.updated","chatId":"c1"}));
+        let request = serde_json::json!({"projectId":"p","agentId":"claude-code","title":"child","instruction":"do the thing","ruleSetIds":[],"start":true});
+        let (reply, _) = super::task_create(&request);
+        let id = reply["value"]["value"].as_str().unwrap();
+        let (status, raw): (String, String) = conn.query_row("SELECT status, doc FROM tasks WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let created: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(status, "queued");
+        assert_eq!(created["instruction"], "do the thing");
+        assert_eq!(created["agentId"], "claude-code");
+        assert_eq!(created["state"]["status"], "queued");
+        let (ckind, cevent): (String, String) = conn.query_row("SELECT type, event FROM outbox WHERE type = 'task.created'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(ckind, "task.created");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&cevent).unwrap()["taskId"], id);
+        assert!(matches!(super::commit_set_model("t1", Some("composer-3")), Ok(true)));
+        let stored: serde_json::Value = serde_json::from_str(&conn.query_row::<String, _, _>("SELECT doc FROM tasks WHERE id = 't1'", [], |r| r.get(0)).unwrap()).unwrap();
+        assert_eq!(stored["model"], "composer-3");
+        assert!(stored["effort"].is_null());
+        let renamed: String = conn.query_row("SELECT type FROM outbox WHERE type = 'task.renamed'", [], |r| r.get(0)).unwrap();
+        assert_eq!(renamed, "task.renamed");
+        assert!(matches!(super::commit_release_workspace("w1"), Ok(true)));
+        let released = doc_only(&conn, "w1");
+        assert_eq!(released["state"]["status"], "released");
+        assert_eq!(released["state"]["branchKept"], false);
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);

@@ -13,7 +13,7 @@ import type { Clock, IdFactory, LabeoChatStore } from '../../core/types/ports';
 import type { AgentId, DecisionId, ProjectId, Result, RunId, TaskId } from '../../core/types/primitives';
 import type { NewTaskRequest, TaskDetail } from '../../core/types/task-view';
 import type { Failure, Run, RunState, Task } from '../../core/types/task';
-import type { Uow } from '../orchestrator/run-orchestrator';
+import { rustWrote, type RustRunStart, type Uow } from '../orchestrator/run-orchestrator';
 import { withTargetFiles } from '../../shared/chat-files';
 import { buildHandoffNote, type HandoffNoteTurn } from './handoff-note';
 import { parseMention, route, type RouteAgent } from './router';
@@ -33,6 +33,9 @@ export interface LabeoChatDeps {
    * Absent = derived from `usable`.
    */
   readonly unavailable?: (agentId: AgentId) => Promise<FallbackReason | null>;
+  /** Tauri: Rust appends `labeo-chat.updated`. Absent: this process does, after the chat body is saved. */
+  readonly rustRunStart?: RustRunStart;
+  readonly onSaveError?: (message: string, error: unknown) => void;
   readonly taskView: {
     create(req: NewTaskRequest): Promise<Result<TaskId, unknown>>;
     followUp(taskId: TaskId, message: string, attachments?: readonly string[]): Promise<boolean>;
@@ -263,7 +266,7 @@ export class LabeoChatService {
       removed.push(id);
     }
     this.d.store.remove(chatId);
-    await this.d.uow.write((tx) => { tx.appendEvent({ type: 'labeo-chat.updated', chatId }); });
+    await this.chatEvent(chatId);
     return removed;
   }
 
@@ -499,7 +502,15 @@ export class LabeoChatService {
 
   private save(chat: LabeoChat): Promise<void> {
     this.d.store.put(chat);
-    return this.d.uow.write((tx) => { tx.appendEvent({ type: 'labeo-chat.updated', chatId: chat.id }); });
+    return this.chatEvent(chat.id);
+  }
+
+  private async chatEvent(chatId: string): Promise<void> {
+    if (this.d.rustRunStart) {
+      rustWrote(await this.d.rustRunStart.chatUpdated(chatId), this.d.onSaveError);
+      return;
+    }
+    await this.d.uow.write((tx) => { tx.appendEvent({ type: 'labeo-chat.updated', chatId }); });
   }
 
   private taskExists(id: TaskId): boolean { return this.d.uow.transaction((tx) => tx.tasks.get(id) !== null); }
