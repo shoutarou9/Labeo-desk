@@ -84,6 +84,8 @@ export interface HeadlessOptions {
   readonly pipeLockdown?: boolean;
   /** Start queued tasks automatically (the app; M6). Tests that drive the orchestrator directly leave it off. */
   readonly autoSchedule?: boolean;
+  /** When set, task-view and the outbox call this instead of the Node scheduler. The Node scheduler is not started unless `autoSchedule` is set. */
+  readonly scheduleKick?: () => void;
   /** Agent processes at once across all projects (settings `concurrency.maxRunsTotal`). Default 3. */
   readonly maxRunsTotal?: number;
   /** Notifications (M7): the shell's side (taskbar overlay, tray). Optional. */
@@ -210,6 +212,7 @@ export function composeHeadless(o: HeadlessOptions) {
   });
   const review = new ReviewService({ uow, clock, ids, live });
   const scheduler = new Scheduler({ uow, clock, run: (taskId) => orchestrator.run(taskId), maxRunsTotal: o.maxRunsTotal ?? 3 });
+  const scheduleKick = o.scheduleKick ?? (() => scheduler.kick());
   const probeAgent = async (id: AgentId) => {
     const a = registry.get(id);
     return a ? a.probe(await hosts.create({ runId: 'probe' as RunId, secrets: [] })) : null;
@@ -232,7 +235,7 @@ export function composeHeadless(o: HeadlessOptions) {
       const r = await workspaces.release(ws, { keepBranch: false });
       if (r.ok) await uow.write((tx) => { const cur = tx.workspaces.get(ws.id) ?? ws; tx.workspaces.put({ ...cur, state: { status: 'released', since: clock.now(), branchKept: false } }, tx.workspaces.revisionOf(ws.id)); });
     },
-    kick: () => scheduler.kick(),
+    kick: () => scheduleKick(),
     attachments,
     ...(o.rustTasks ? { rustTasks: o.rustTasks } : {}),
   });
@@ -294,9 +297,9 @@ export function composeHeadless(o: HeadlessOptions) {
   outbox.subscribe('skill-review', async (env) => {
     if (env.event.type === 'run.transitioned' && env.event.to.status === 'succeeded') skillReview.enqueue(env.event.runId, env.event.taskId);
   });
-  if (o.autoSchedule) {
-    scheduler.start();
-    outbox.subscribe('scheduler', async (env) => { if (env.event.type === 'task.transitioned' && env.event.to.status === 'queued') scheduler.kick(); });
+  if (o.autoSchedule) scheduler.start();
+  if (o.autoSchedule || o.scheduleKick) {
+    outbox.subscribe('scheduler', async (env) => { if (env.event.type === 'task.transitioned' && env.event.to.status === 'queued') scheduleKick(); });
   }
   // Notifications (M7): an outbox consumer. Created before recovery runs, so what recovery finds is notified live; a
   // database that never had the consumer starts at the end of the outbox (no notifications about old history).

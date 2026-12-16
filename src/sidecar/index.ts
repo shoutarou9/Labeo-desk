@@ -239,7 +239,8 @@ async function main(): Promise<void> {
       createCursorAdapter({ workerModule: path.join(repo, 'out', 'sidecar', 'cursor-worker.js') }),
     ],
     allowPendingAuthModes,
-    autoSchedule: true,
+    autoSchedule: !rustSaves,
+    ...(rustSaves ? { scheduleKick: () => write({ scheduler: 'check' }) } : {}),
     onSignInState: (agentId, state) => { write({ channel: SIGN_IN_CHANNEL, payload: { agentId, state } }); },
     onSignInWarning: (message, data) => { logger?.log('warn', 'sign-in', message, data); },
     notify: { onChange: (counts) => { write({ channel: NOTIFICATIONS_CHANNEL, payload: counts }); publishTray(); } },
@@ -312,12 +313,27 @@ async function main(): Promise<void> {
     const o = msg as Record<string, unknown>;
     if (typeof o.id === 'number' && typeof o.channel === 'string' && 'request' in o) {
       const id = o.id;
+      if (o.channel === 'labeo:rust-run') {
+        const taskId = o.request && typeof o.request === 'object' ? (o.request as { taskId?: unknown }).taskId : undefined;
+        if (typeof taskId !== 'string' || taskId.length === 0) {
+          write({ id, reply: { ok: false, error: { kind: 'invalid-request', message: 'invalid request' } } });
+          return;
+        }
+        void services.orchestrator.run(taskId as TaskId).then(
+          () => write({ id, reply: { ok: true, value: null } }),
+          (e) => {
+            log.error('scheduler run failed', { taskId, error: e });
+            write({ id, reply: { ok: true, value: null } });
+          },
+        );
+        return;
+      }
       if (o.channel === 'labeo:rust-project-added') {
         try {
           services.outbox.notify();
           const req = o.request;
           if (req && typeof req === 'object') {
-            const body = req as { taskId?: unknown; attachments?: unknown; kick?: unknown };
+            const body = req as { taskId?: unknown; attachments?: unknown };
             if (typeof body.taskId === 'string') {
               if (Array.isArray(body.attachments)) {
                 const tokens = body.attachments.filter((t): t is string => typeof t === 'string');
@@ -325,7 +341,6 @@ async function main(): Promise<void> {
               }
               services.taskView.markSeen(body.taskId as TaskId);
             }
-            if (body.kick === true) services.scheduler.kick();
           }
           write({ id, reply: { ok: true, value: null } });
         } catch (e) {
@@ -433,7 +448,8 @@ async function main(): Promise<void> {
   void services.orchestrator.warmUp('claude-code' as AgentId).catch(() => {});
   void services.agentPanel.refresh();
   void services.agentPanel.refreshAccounts().catch(() => {});
-  services.scheduler.kick();
+  if (rustSaves) write({ scheduler: 'ready' });
+  else services.scheduler.kick();
   updater.scheduleStartupCheck();
 }
 

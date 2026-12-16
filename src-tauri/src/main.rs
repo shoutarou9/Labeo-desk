@@ -1,16 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+mod schedule;
 mod task_life;
 
 struct Waiters {
@@ -39,6 +40,8 @@ enum Line {
     Secret(SecretCall),
     Save { id: u64, changes: Value },
     Task(TaskAsk),
+    SchedReady,
+    SchedCheck,
     Unknown,
 }
 
@@ -57,6 +60,9 @@ enum SecretCall {
 }
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
+static SCHED_READY: AtomicBool = AtomicBool::new(false);
+static SCHED_RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+const SCHED_LIMIT: usize = 3;
 static DATA_ROOT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 static WRITE_GATE: Mutex<()> = Mutex::new(());
 static RUNNING: AtomicU32 = AtomicU32::new(0);
@@ -98,6 +104,12 @@ fn parse_secret(id: u64, v: &Value) -> Option<Line> {
 
 fn parse_line(line: &str) -> Line {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return Line::Unknown };
+    match v.get("scheduler").and_then(|s| s.as_str()) {
+        Some("ready") => return Line::SchedReady,
+        Some("check") => return Line::SchedCheck,
+        Some(_) => return Line::Unknown,
+        None => {}
+    }
     if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
         if let Some(kind) = v.get("task").and_then(|t| t.as_str()) {
             return parse_task_ask(id, kind, &v);
@@ -321,6 +333,8 @@ impl Sidecar {
         }
     }
 
+    fn is_dead(&self) -> bool { self.waiters.lock().expect("waiters").dead }
+
     fn fail_all(&self) {
         let pending = {
             let mut w = self.waiters.lock().expect("waiters");
@@ -420,6 +434,8 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                     let _ = sidecar.write_line(&json!({ "id": task_ask_id(&ask), "task": true, "ok": ok }));
                 });
             }
+            Line::SchedReady => { if rust_schedules() { arm_scheduler(Arc::clone(&sidecar)); } }
+            Line::SchedCheck => { if rust_schedules() { queue_check(&sidecar); } }
             Line::Unknown => eprintln!("sidecar: unknown line"),
         }
     }
@@ -1334,6 +1350,64 @@ fn notify_outbox(sidecar: &Sidecar, request: &Value) {
     }
 }
 
+fn rust_schedules() -> bool {
+    !std::env::var_os("LABEO_RUST_READS").is_some_and(|v| v == "0")
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn sched_running() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    SCHED_RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn load_queued_docs() -> Vec<Value> {
+    let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { return Vec::new() };
+    let Ok(conn) = open_secret_db(&root, true) else { eprintln!("scheduler: queue read failed"); return Vec::new() };
+    let Ok(mut stmt) = conn.prepare("SELECT doc FROM tasks WHERE status = 'queued'") else { eprintln!("scheduler: queue read failed"); return Vec::new() };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else { eprintln!("scheduler: queue read failed"); return Vec::new() };
+    rows.filter_map(|row| row.ok()).filter_map(|raw| serde_json::from_str(&raw).ok()).collect()
+}
+
+fn arm_scheduler(sidecar: Arc<Sidecar>) {
+    let first = !SCHED_READY.swap(true, Ordering::SeqCst);
+    if first {
+        let timer = Arc::clone(&sidecar);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                if timer.is_dead() { break; }
+                queue_check(&timer);
+            }
+        });
+    }
+    queue_check(&sidecar);
+}
+
+fn queue_check(sidecar: &Arc<Sidecar>) {
+    if !SCHED_READY.load(Ordering::SeqCst) { return; }
+    if sidecar.is_dead() { sched_running().clear(); return; }
+    let ids = {
+        let mut running = sched_running();
+        let ids = schedule::pick_queued(&load_queued_docs(), &running, now_ms(), SCHED_LIMIT);
+        for id in &ids { running.insert(id.clone()); }
+        ids
+    };
+    for id in ids {
+        let sidecar = Arc::clone(sidecar);
+        std::thread::spawn(move || {
+            let Some(rx) = sidecar.begin("labeo:rust-run", &json!({ "taskId": id })) else {
+                sched_running().remove(&id);
+                return;
+            };
+            let _ = rx.recv();
+            sched_running().remove(&id);
+            queue_check(&sidecar);
+        });
+    }
+}
+
 /// JS `String.prototype.trim`: Unicode whitespace, except NEL, plus BOM.
 fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{0085}'))
@@ -1742,7 +1816,7 @@ fn task_create(request: &Value) -> (Value, Option<Value>) {
     // shortcut: Claude Code and Cursor only, add an agent here when one is registered.
     if parsed.agent != "claude-code" && parsed.agent != "cursor-cli" { return (kind_result("agent-not-found"), None); }
     match insert_created(&parsed, &instruction) {
-        Ok(Some(id)) => (ok_value(json!({"ok": true, "value": id})), Some(json!({"taskId": id, "attachments": parsed.attachments, "kick": true}))),
+        Ok(Some(id)) => (ok_value(json!({"ok": true, "value": id})), Some(json!({"taskId": id, "attachments": parsed.attachments}))),
         Ok(None) => (kind_result("project-not-found"), None),
         Err(()) => (internal_error(), None),
     }
@@ -1751,7 +1825,7 @@ fn task_create(request: &Value) -> (Value, Option<Value>) {
 fn task_transition_cmd(request: &Value, event_type: &str) -> (Value, Option<Value>) {
     let Some(id) = exact_obj(request, 1).and_then(|obj| id_field(obj, "taskId")) else { return (invalid_request(), None); };
     match apply_task_event(&id, &json!({"type": event_type})) {
-        Ok(true) => (ok_value(json!(true)), Some(json!({"kick": true}))),
+        Ok(true) => (ok_value(json!(true)), Some(json!({}))),
         Ok(false) => (ok_value(json!(false)), None),
         Err(()) => (internal_error(), None),
     }
@@ -1814,7 +1888,10 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
                 return Some(reply);
             }
             if let Some((reply, notify)) = try_rust_task(&ch, &req) {
-                if let Some(body) = notify { notify_outbox(&sidecar, &body); }
+                if let Some(body) = notify {
+                    notify_outbox(&sidecar, &body);
+                    if matches!(ch.as_str(), "tasks:create" | "tasks:start" | "tasks:retry") { queue_check(&sidecar); }
+                }
                 return Some(reply);
             }
             None
@@ -2409,5 +2486,31 @@ mod tests {
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn picks_three_oldest_queued_tasks() {
+        use std::collections::HashSet;
+        assert_eq!(super::schedule::parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(super::schedule::parse_iso_ms("2020-01-01T00:00:00.000Z"), Some(1_577_836_800_000));
+        let now = super::schedule::parse_iso_ms("2020-06-01T00:00:00.000Z").unwrap();
+        let task = |id: &str, since: &str, not_before: serde_json::Value| serde_json::json!({
+            "id": id, "state": { "status": "queued", "since": since, "notBefore": not_before }
+        });
+        let docs = vec![
+            task("future", "2018-01-01T00:00:00.000Z", serde_json::json!("2099-01-01T00:00:00.000Z")),
+            task("due", "2019-01-01T00:00:00.000Z", serde_json::json!("2020-06-01T00:00:00.000Z")),
+            task("a", "2020-01-01T00:00:00.000Z", serde_json::Value::Null),
+            task("b", "2020-01-02T00:00:00.000Z", serde_json::Value::Null),
+            task("c", "2020-01-03T00:00:00.000Z", serde_json::Value::Null),
+            task("d", "2020-01-04T00:00:00.000Z", serde_json::Value::Null),
+        ];
+        let none = HashSet::new();
+        assert_eq!(super::schedule::pick_queued(&docs, &none, now, 3), vec!["due", "a", "b"]);
+        let mut running = HashSet::new();
+        running.insert("due".to_string());
+        let picked = super::schedule::pick_queued(&docs, &running, now, 3);
+        assert_eq!(picked, vec!["a", "b"]);
+        assert!(!picked.iter().any(|id| id == "due" || id == "future" || id == "d"));
     }
 }
