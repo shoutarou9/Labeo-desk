@@ -35,6 +35,7 @@ enum Line {
     Tray { running: u32, status: String, open: String, quit: String },
     Message { id: u64, level: &'static str, title: String, message: String, detail: String, buttons: Vec<String> },
     Secret(SecretCall),
+    Save { id: u64, changes: Value },
     Unknown,
 }
 
@@ -87,6 +88,9 @@ fn parse_secret(id: u64, v: &Value) -> Option<Line> {
 fn parse_line(line: &str) -> Line {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return Line::Unknown };
     if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
+        if let Some(changes) = v.get("changes") {
+            return Line::Save { id, changes: changes.clone() };
+        }
         if v.get("secret").is_some() {
             if let Some(line) = parse_secret(id, &v) { return line; }
         }
@@ -362,6 +366,12 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                     let _ = sidecar.write_line(&secret_reply(&call));
                 });
             }
+            Line::Save { id, changes } => {
+                let sidecar = Arc::clone(&sidecar);
+                std::thread::spawn(move || {
+                    let _ = sidecar.write_line(&json!({ "id": id, "saved": apply_changes(&changes) }));
+                });
+            }
             Line::Unknown => eprintln!("sidecar: unknown line"),
         }
     }
@@ -624,6 +634,104 @@ fn remove_secret(secret_ref: &str) -> bool {
     } else {
         true
     }
+}
+
+fn saved_bool(n: Result<usize, rusqlite::Error>) -> Result<(), ()> {
+    n.map_err(|_| ()).and_then(|n| if n == 1 { Ok(()) } else { Err(()) })
+}
+
+fn field_str<'a>(v: &'a Value, key: &str) -> Result<&'a str, ()> {
+    v.get(key).and_then(|x| x.as_str()).ok_or(())
+}
+
+fn nested_str<'a>(v: &'a Value, a: &str, b: &str) -> Result<&'a str, ()> {
+    v.get(a).and_then(|x| x.get(b)).and_then(|x| x.as_str()).ok_or(())
+}
+
+fn expected_revision(v: &Value) -> Result<Option<i64>, ()> {
+    match v.get("expectedRevision") {
+        Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n.as_i64().map(Some).ok_or(()),
+        _ => Err(()),
+    }
+}
+
+fn put_change(tx: &rusqlite::Transaction, change: &Value) -> Result<(), ()> {
+    let table = field_str(change, "table")?;
+    let id = field_str(change, "id")?;
+    let entity = change.get("entity").filter(|v| v.is_object()).ok_or(())?;
+    let doc = serde_json::to_string(entity).map_err(|_| ())?;
+    let expected = expected_revision(change)?;
+    fn run(tx: &rusqlite::Transaction, sql: &str, params: impl rusqlite::Params) -> Result<(), ()> {
+        saved_bool(tx.execute(sql, params))
+    }
+    match (table, expected) {
+        ("tasks", None) => run(tx, "INSERT INTO tasks (id, revision, doc, project_id, status) VALUES (?1, 1, ?2, ?3, ?4)", (id, &doc, field_str(entity, "projectId")?, nested_str(entity, "state", "status")?)),
+        ("tasks", Some(rev)) => run(tx, "UPDATE tasks SET revision = revision + 1, doc = ?1, project_id = ?2, status = ?3 WHERE id = ?4 AND revision = ?5", (&doc, field_str(entity, "projectId")?, nested_str(entity, "state", "status")?, id, rev)),
+        ("runs", None) => run(tx, "INSERT INTO runs (id, revision, doc, task_id, status) VALUES (?1, 1, ?2, ?3, ?4)", (id, &doc, field_str(entity, "taskId")?, nested_str(entity, "state", "status")?)),
+        ("runs", Some(rev)) => run(tx, "UPDATE runs SET revision = revision + 1, doc = ?1, task_id = ?2, status = ?3 WHERE id = ?4 AND revision = ?5", (&doc, field_str(entity, "taskId")?, nested_str(entity, "state", "status")?, id, rev)),
+        ("decisions", None) => run(tx, "INSERT INTO decisions (id, revision, doc, state) VALUES (?1, 1, ?2, ?3)", (id, &doc, nested_str(entity, "status", "state")?)),
+        ("decisions", Some(rev)) => run(tx, "UPDATE decisions SET revision = revision + 1, doc = ?1, state = ?2 WHERE id = ?3 AND revision = ?4", (&doc, nested_str(entity, "status", "state")?, id, rev)),
+        ("explanations", None) => run(tx, "INSERT INTO explanations (id, revision, doc, task_id) VALUES (?1, 1, ?2, ?3)", (id, &doc, field_str(entity, "taskId")?)),
+        ("explanations", Some(rev)) => run(tx, "UPDATE explanations SET revision = revision + 1, doc = ?1, task_id = ?2 WHERE id = ?3 AND revision = ?4", (&doc, field_str(entity, "taskId")?, id, rev)),
+        ("workspaces" | "change_sets", None) => run(tx, &format!("INSERT INTO {table} (id, revision, doc) VALUES (?1, 1, ?2)"), (id, &doc)),
+        ("workspaces" | "change_sets", Some(rev)) => run(tx, &format!("UPDATE {table} SET revision = revision + 1, doc = ?1 WHERE id = ?2 AND revision = ?3"), (&doc, id, rev)),
+        _ => Err(()),
+    }
+}
+
+fn remove_change(tx: &rusqlite::Transaction, change: &Value) -> Result<(), ()> {
+    let table = field_str(change, "table")?;
+    let id = field_str(change, "id")?;
+    let sql = match table {
+        "tasks" => "DELETE FROM tasks WHERE id = ?1",
+        "runs" => "DELETE FROM runs WHERE id = ?1",
+        "workspaces" => "DELETE FROM workspaces WHERE id = ?1",
+        "change_sets" => "DELETE FROM change_sets WHERE id = ?1",
+        "decisions" => "DELETE FROM decisions WHERE id = ?1",
+        "explanations" => "DELETE FROM explanations WHERE id = ?1",
+        _ => return Err(()),
+    };
+    tx.execute(sql, [id]).map_err(|_| ()).map(|_| ())
+}
+
+fn event_change(tx: &rusqlite::Transaction, change: &Value) -> Result<(), ()> {
+    let id = field_str(change, "id")?;
+    let at = field_str(change, "at")?;
+    let event = change.get("event").filter(|v| v.is_object()).ok_or(())?;
+    let kind = field_str(event, "type")?;
+    let text = serde_json::to_string(event).map_err(|_| ())?;
+    saved_bool(tx.execute("INSERT INTO outbox (id, at, type, event) VALUES (?1, ?2, ?3, ?4)", (id, at, kind, text)))
+}
+
+fn apply_change(tx: &rusqlite::Transaction, change: &Value) -> Result<(), ()> {
+    match change.get("kind").and_then(|k| k.as_str()) {
+        Some("put") => put_change(tx, change),
+        Some("remove") => remove_change(tx, change),
+        Some("event") => event_change(tx, change),
+        _ => Err(()),
+    }
+}
+
+/// One `BEGIN IMMEDIATE` transaction, in list order. Any failure rolls the whole list back.
+fn apply_changes(changes: &Value) -> bool {
+    let fail = || { eprintln!("save: failed"); false };
+    let Some(list) = changes.as_array() else { return fail(); };
+    let Some(root) = DATA_ROOT.lock().ok().and_then(|g| g.clone()) else { return fail(); };
+    let Ok(mut conn) = open_secret_db(&root, false) else { return fail(); };
+    if conn.execute_batch("PRAGMA foreign_keys = ON").is_err() { return fail(); }
+    let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) else { return fail(); };
+    for change in list {
+        if apply_change(&tx, change).is_err() { return fail(); }
+    }
+    tx.commit().is_ok() || fail()
+}
+
+fn append_project_added(tx: &rusqlite::Transaction, project_id: &str) -> Result<(), ()> {
+    let id = uuid_v4()?;
+    let at = js_now();
+    let event = format!("{{\"type\":\"project.added\",\"projectId\":{}}}", serde_json::to_string(project_id).map_err(|_| ())?);
+    saved_bool(tx.execute("INSERT INTO outbox (id, at, type, event) VALUES (?1, ?2, 'project.added', ?3)", (id, at, event)))
 }
 
 fn secret_reply(call: &SecretCall) -> Value {
@@ -1088,6 +1196,9 @@ fn save_project(path: &str, loose: bool) -> Result<Saved, ()> {
     } else {
         insert_project(&tx, &folder, has_git, &branch, loose)?
     };
+    if let Saved::Fresh(doc) = &saved {
+        append_project_added(&tx, doc.get("id").and_then(|v| v.as_str()).ok_or(())?)?;
+    }
     tx.commit().map_err(|_| ())?;
     Ok(saved)
 }
@@ -1156,14 +1267,14 @@ fn try_rust_read(channel: &str, request: &Value) -> Option<Value> {
         "notifications:list" if empty_obj(request) => read_forward(channel, with_settings(false, notification_list)),
         "notifications:counts" if empty_obj(request) => read_forward(channel, with_settings(false, notification_counts)),
         "recent:clear" if empty_obj(request) => write_result(with_settings(true, clear_recent).map(|()| json!(true))),
-        "ui:set-prefs" => {
-            let Some(prefs) = validate_prefs(request) else { return None };
-            write_result(with_settings(true, |conn| save_prefs(conn, prefs)).map(|()| json!(true)))
-        }
+        "ui:set-prefs" => match validate_prefs(request) {
+            Some(prefs) => write_result(with_settings(true, |conn| save_prefs(conn, prefs)).map(|()| json!(true))),
+            None => Some(invalid_request()),
+        },
         "recent:record" => {
-            let obj = request.as_object()?;
-            if obj.len() != 1 { return None; }
-            let path = obj.get("path").and_then(|p| p.as_str()).filter(|p| is_win_path(p))?;
+            let Some(path) = request.as_object().filter(|obj| obj.len() == 1).and_then(|obj| obj.get("path")).and_then(|p| p.as_str()).filter(|p| is_win_path(p)) else {
+                return Some(invalid_request());
+            };
             let path = path.to_string();
             write_result(with_settings(true, |conn| record_recent(conn, &path)).map(|()| json!(true)))
         }
@@ -1282,6 +1393,7 @@ mod tests {
         assert!(matches!(parse_line("not json"), Line::Unknown));
         assert!(matches!(parse_line(r#"{"id":9,"secret":"reveal","ref":"ss:x"}"#), Line::Secret(_)));
         assert!(matches!(parse_line(r#"{"id":9,"secret":"nope"}"#), Line::Unknown));
+        assert!(matches!(parse_line(r#"{"id":8,"changes":[]}"#), Line::Save { id: 8, .. }));
         assert_eq!(choice_index(&rfd::MessageDialogResult::Ok, &["OK".into()]), 0);
         assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Update and Restart".into()), &["Update and Restart".into(), "Later".into()]), 0);
         assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Later".into()), &["Update and Restart".into(), "Later".into()]), 1);
@@ -1421,8 +1533,13 @@ mod tests {
         assert_eq!(overlaid["value"]["chatWidth"], 380);
         assert_eq!(overlaid["value"]["lastModelByAgent"], serde_json::json!({"a":null}));
         assert!(overlaid["value"].get("old").is_none());
+        let invalid = |v: Option<serde_json::Value>| {
+            let v = v.expect("invalid-request");
+            assert_eq!(v["ok"], false);
+            assert_eq!(v["error"]["kind"], "invalid-request");
+        };
         let bad = serde_json::json!({"theme":"blue","chatWidth":380,"chatHidden":false,"lastProjectId":null});
-        assert!(super::try_rust_read("ui:set-prefs", &bad).is_none());
+        invalid(super::try_rust_read("ui:set-prefs", &bad));
         let set = serde_json::json!({"theme":"system","chatWidth":400,"chatHidden":true,"lastProjectId":"loose","openProjectIds":["loose","kept"]});
         assert_eq!(super::try_rust_read("ui:set-prefs", &set).unwrap()["value"], true);
         let saved: String = conn.query_row("SELECT doc FROM settings WHERE key = 'ui-prefs'", [], |r| r.get(0)).unwrap();
@@ -1453,19 +1570,24 @@ mod tests {
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let two = "\u{1F600}\u{1F600}";
-        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": two})).is_none());
-        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": "ab"})).is_none());
-        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": "abc", "x": 1})).is_none());
+        invalid(super::try_rust_read("recent:record", &serde_json::json!({"path": two})));
+        invalid(super::try_rust_read("recent:record", &serde_json::json!({"path": "ab"})));
+        invalid(super::try_rust_read("recent:record", &serde_json::json!({"path": "abc", "x": 1})));
         assert!(super::is_win_path("\u{1F600}ab"));
         let mut prefs = serde_json::json!({"theme":"dark","chatWidth":320.5,"chatHidden":false,"lastProjectId":null});
-        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
+        invalid(super::try_rust_read("ui:set-prefs", &prefs));
         prefs["chatWidth"] = serde_json::json!(319);
-        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
+        invalid(super::try_rust_read("ui:set-prefs", &prefs));
         prefs["chatWidth"] = serde_json::json!(4001);
-        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
+        invalid(super::try_rust_read("ui:set-prefs", &prefs));
         prefs["chatWidth"] = serde_json::json!(320);
         prefs["lastProjectId"] = serde_json::json!("a\0b");
-        assert!(super::try_rust_read("ui:set-prefs", &prefs).is_none());
+        invalid(super::try_rust_read("ui:set-prefs", &prefs));
+        let flag = std::env::var_os("LABEO_RUST_READS");
+        std::env::set_var("LABEO_RUST_READS", "0");
+        assert!(super::try_rust_read("ui:set-prefs", &set).is_none());
+        assert!(super::try_rust_read("recent:record", &serde_json::json!({"path": "C:\\ok"})).is_none());
+        match flag { Some(v) => std::env::set_var("LABEO_RUST_READS", v), None => std::env::remove_var("LABEO_RUST_READS") }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1528,7 +1650,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::create_dir_all(&shop).unwrap();
         let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
-        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL UNIQUE, doc TEXT NOT NULL);").unwrap();
+        conn.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL UNIQUE, doc TEXT NOT NULL); CREATE TABLE outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL);").unwrap();
         let prev = super::DATA_ROOT.lock().unwrap().clone();
         *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
         let real = super::resolve_dir(&shop.display().to_string()).unwrap();
@@ -1557,10 +1679,16 @@ mod tests {
         assert!(at.ends_with('Z'));
         assert!(doc.get("loose").is_none());
         assert_eq!(reply["value"]["value"], doc);
+        let (at, raw): (String, String) = conn.query_row("SELECT at, event FROM outbox WHERE type = 'project.added'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let ev: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(ev, serde_json::json!({"type": "project.added", "projectId": id}));
+        assert_eq!(at.len(), 24);
+        assert!(at.ends_with('Z'));
         let (again, added) = super::try_rust_project("projects:add", &serde_json::json!({"path": weird.replace('\\', "/")})).unwrap();
         assert!(added.is_none());
         assert_eq!(again["value"], serde_json::json!({"ok": false, "error": {"kind": "already-added", "projectId": id}}));
         assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM projects WHERE id = ?1", [&id], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 1);
         let chats = dir.join("chats");
         std::fs::create_dir_all(&chats).unwrap();
         let (first, added) = super::try_rust_project("projects:add", &serde_json::json!({"path": chats.display().to_string()})).unwrap();
@@ -1576,6 +1704,7 @@ mod tests {
         assert_eq!(rev, 2);
         assert_eq!(stored["loose"], true);
         assert_eq!(chat["value"], stored);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 2);
         let before: i64 = conn.query_row("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap();
         for (ch, req) in [
             ("projects:add", serde_json::json!({})),
@@ -1605,6 +1734,56 @@ mod tests {
         assert!(super::try_rust_project("projects:add", &serde_json::json!({"path": real})).is_none());
         assert!(super::try_rust_project("projects:chats", &serde_json::json!({})).is_none());
         assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap(), before);
+        drop(conn);
+        *super::DATA_ROOT.lock().unwrap() = prev;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_a_change_list_in_one_transaction() {
+        let dir = std::env::temp_dir().join(format!("labeo-save-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let conn = rusqlite::Connection::open(dir.join("data").join("labeo.db")).unwrap();
+        conn.execute_batch("
+            CREATE TABLE projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, repo_root_key TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id), status TEXT NOT NULL, doc TEXT NOT NULL);
+            CREATE TABLE outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at TEXT NOT NULL, type TEXT NOT NULL, event TEXT NOT NULL);
+            INSERT INTO projects (id, revision, repo_root_key, doc) VALUES ('p', 1, 'p', '{}');
+        ").unwrap();
+        let prev = super::DATA_ROOT.lock().unwrap().clone();
+        *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
+        let task = serde_json::json!({"id":"t1","projectId":"p","title":"a","state":{"status":"queued"}});
+        let updated = serde_json::json!({"id":"t1","projectId":"p","title":"b","state":{"status":"running"}});
+        let at = "2020-01-01T00:00:00.000Z";
+        assert!(super::apply_changes(&serde_json::json!([
+            {"kind":"put","table":"tasks","id":"t1","entity":task,"expectedRevision":null},
+            {"kind":"put","table":"tasks","id":"t1","entity":updated,"expectedRevision":1},
+            {"kind":"event","id":"e1","at":at,"event":{"type":"task.created","taskId":"t1","projectId":"p"}}
+        ])));
+        let (rev, project_id, status, raw): (i64, String, String, String) = conn.query_row("SELECT revision, project_id, status, doc FROM tasks WHERE id = 't1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(rev, 2);
+        assert_eq!(project_id, "p");
+        assert_eq!(status, "running");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&raw).unwrap()["title"], "b");
+        let (id, stored_at, kind, event): (String, String, String, String) = conn.query_row("SELECT id, at, type, event FROM outbox", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(id, "e1");
+        assert_eq!(stored_at, at);
+        assert_eq!(kind, "task.created");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&event).unwrap()["taskId"], "t1");
+        let fresh = serde_json::json!({"id":"t2","projectId":"p","state":{"status":"queued"}});
+        assert!(!super::apply_changes(&serde_json::json!([
+            {"kind":"put","table":"tasks","id":"t2","entity":fresh,"expectedRevision":null},
+            {"kind":"put","table":"tasks","id":"t1","entity":updated,"expectedRevision":1},
+            {"kind":"event","id":"e2","at":at,"event":{"type":"task.created","taskId":"t2"}}
+        ])));
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM tasks", [], |r| r.get(0)).unwrap(), 1);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT revision FROM tasks WHERE id = 't1'", [], |r| r.get(0)).unwrap(), 2);
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM outbox", [], |r| r.get(0)).unwrap(), 1);
+        assert!(!super::apply_changes(&serde_json::json!([
+            {"kind":"put","table":"projects","id":"x","entity":{"id":"x"},"expectedRevision":null}
+        ])));
+        assert_eq!(conn.query_row::<i64, _, _>("SELECT count(*) FROM projects", [], |r| r.get(0)).unwrap(), 1);
         drop(conn);
         *super::DATA_ROOT.lock().unwrap() = prev;
         let _ = std::fs::remove_dir_all(&dir);

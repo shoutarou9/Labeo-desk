@@ -59,6 +59,8 @@ export interface HeadlessOptions {
   readonly secretStore?: SecretStore;
   /** Persists task, run, workspace, change set, decision, explanation and outbox writes. Absent: Node commits them. */
   readonly saveClerk?: SaveClerk;
+  /** A startup save failed (chat import, same-file warning). The process keeps starting. */
+  readonly onSaveError?: (message: string, error: unknown) => void;
   /** The agents of this composition. A function gets what adapters need from infra (protected locations). */
   readonly adapters: readonly AgentAdapter[] | ((ctx: AdapterContext) => readonly AgentAdapter[]);
   /** Build flag: allow auth modes that are `pending-legal-review` (Claude subscription login). Default off. */
@@ -141,8 +143,13 @@ export function composeHeadless(o: HeadlessOptions) {
   const attachments = createAttachmentStore({ stagingDir: path.join(o.dataRoot, 'attachments-staging'), runsDir: paths.runs });
   attachments.clearStaging();
   // Files a run edits also feed the Labeo chat's same-file warning (chats running in parallel in one folder).
-  let onFiles: ((e: ActivityInput) => void) | null = null;
-  const live = { publish: (e: ActivityInput) => { activity.append(e); if (e.kind === 'files' && e.paths.length > 0) onFiles?.(e); } };
+  let onFiles: ((e: ActivityInput) => Promise<void> | undefined) | null = null;
+  const live = { publish: (e: ActivityInput): void | Promise<void> => {
+    activity.append(e);
+    if (e.kind !== 'files' || e.paths.length === 0) return;
+    const pending = onFiles?.(e);
+    if (pending) return pending;
+  } };
   const transcriptLine = (runId: RunId, line: string) => {
     const f = path.join(paths.runs, runId, 'transcript.jsonl');
     try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, JSON.stringify({ t: clock.now(), stream: 'labeo-mcp', line: redactor.redact(line) }) + '\n'); } catch { /* best effort */ }
@@ -247,9 +254,17 @@ export function composeHeadless(o: HeadlessOptions) {
   });
   // Turns the user once wrote directly in a routed child chat move into the Labeo chat (idempotent, nothing deleted).
   // A failure leaves the data as it was; the next start tries again.
-  onFiles = (e) => { void labeoChat.filesTouched(e.taskId, e.runId, e.paths).catch(() => {}); };
-  // shortcut: not awaited here, await inside compose once a save clerk is passed.
-  void labeoChat.foldSessions().catch(() => {});
+  const report = (message: string, error: unknown) => {
+    if (o.onSaveError) o.onSaveError(message, error);
+    else console.error(message, error instanceof Error ? error.message : String(error));
+  };
+  onFiles = (e) => {
+    const job = labeoChat.filesTouched(e.taskId, e.runId, e.paths);
+    if (!o.saveClerk) { void job.catch(() => {}); return; }
+    return job.catch((error) => { report('same-file warning failed', error); });
+  };
+  const importing = labeoChat.foldSessions();
+  const startup = o.saveClerk ? importing.then(() => undefined) : (void importing.catch(() => {}), Promise.resolve());
   // Usage-limit / not-signed-in failures of a child run: Auto routes around that agent and retries the turn elsewhere.
   outbox.startAtEndIfNew('labeo-chat');
   outbox.subscribe('labeo-chat', async (env) => {
@@ -291,7 +306,7 @@ export function composeHeadless(o: HeadlessOptions) {
   outbox.subscribe('notify', (env) => notifications.handle(env));
   const recovery = new Recovery({ uow, workspaces, adapters: { get: (id) => registry.get(id) ?? null }, clock, ids, autoResume: o.autoResume ?? false });
   return {
-    db, uow, outbox, secrets, workspaces, orchestrator, recovery, redactor, dataRoot: o.dataRoot,
+    db, uow, outbox, secrets, workspaces, orchestrator, recovery, redactor, dataRoot: o.dataRoot, startup,
     projects: new ProjectService({
       uow, repos: gitRepoInspector, clock, ids, folders: { resolveDir },
     }),

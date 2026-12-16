@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentId, ProjectId } from '../core/types/primitives';
+import type { AgentId } from '../core/types/primitives';
 import { createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
@@ -21,6 +21,8 @@ import { ATTACH_EXTENSIONS } from '../shared/attachments';
 import type { MenuDesc, MenuItemDesc } from '../shared/chrome';
 import { t } from '../shared/copy/catalogue';
 import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, UPDATE_STATUS_CHANNEL, type MenuCommand, type MenuContext } from '../shared/ipc/contract';
+import type { RecordedChange } from '../core/types/ports';
+import { createRustSaveClerk } from './rust-save-clerk';
 import { createRustSecretStore, type SecretReply } from './rust-secret-store';
 import { createUpdater, type UpdateDialog } from './updater';
 
@@ -201,15 +203,27 @@ async function main(): Promise<void> {
   const waiters = new Map<number, (paths: readonly string[]) => void>();
   const choices = new Map<number, (choice: number) => void>();
   const secretWaits = new Map<number, (reply: SecretReply) => void>();
+  const saveWaits = new Map<number, (saved: boolean) => void>();
   const askSecret = (body: Record<string, unknown>) => new Promise<SecretReply>((resolve) => {
     const id = ++seq;
     secretWaits.set(id, resolve);
     write({ id, ...body });
   });
+  const askSave = (changes: readonly RecordedChange[]) => new Promise<boolean>((resolve) => {
+    const id = ++seq;
+    saveWaits.set(id, resolve);
+    write({ id, changes });
+  });
+  const rustSaves = process.env.LABEO_RUST_READS !== '0';
   let publishTray = () => {};
   const services = composeHeadless({
     dataRoot: paths.root,
     secretStore: createRustSecretStore(askSecret),
+    ...(rustSaves ? { saveClerk: createRustSaveClerk(askSave) } : {}),
+    onSaveError: (message, error) => {
+      if (logger) logger.log('error', 'sidecar', message, { error });
+      else console.error(message, error instanceof Error ? error.message : String(error));
+    },
     supervisorExe: path.join(repo, 'build', 'bin', 'labeo-supervisor.exe'),
     scriptRunner: { exe: process.execPath, args: [], env: {} },
     encryptor,
@@ -230,11 +244,6 @@ async function main(): Promise<void> {
   };
   logger = createFileLogger({ dir: paths.logs, redactor: services.redactor });
   const log = logger.child('sidecar');
-
-  try {
-    const rec = await services.recovery.recover();
-    if (rec.interrupted.length > 0) log.info('recovered', { interrupted: rec.interrupted.length, orphans: rec.orphans.length });
-  } catch (e) { log.error('recovery failed', { error: e }); }
 
   const integrations = createIntegrations({ dataRoot: paths.root, encryptor, log: (m, d) => log.warn(m, d) });
   const openExternal = (url: string) => /^https:\/\//i.test(url) ? openInBrowser(url) : Promise.resolve(false);
@@ -298,15 +307,7 @@ async function main(): Promise<void> {
       const id = o.id;
       if (o.channel === 'labeo:rust-project-added') {
         try {
-          const req = o.request;
-          const rec = req && typeof req === 'object' && !Array.isArray(req) ? req as Record<string, unknown> : null;
-          const projectId = rec && Object.keys(rec).length === 1 && typeof rec.projectId === 'string' ? rec.projectId : '';
-          if (projectId.length < 1 || projectId.length > 100 || projectId.includes('\0')) throw new Error('shape');
-          await services.uow.write((tx) => {
-            const found = tx.projects.get(projectId as ProjectId);
-            if (!found) throw new Error('missing');
-            tx.appendEvent({ type: 'project.added', projectId: found.id });
-          });
+          services.outbox.notify();
           write({ id, reply: { ok: true, value: null } });
         } catch (e) {
           log.error(`ipc ${o.channel} failed`, { error: e });
@@ -371,6 +372,12 @@ async function main(): Promise<void> {
       done?.(o.paths.filter((p): p is string => typeof p === 'string'));
       return;
     }
+    if (typeof o.id === 'number' && typeof o.saved === 'boolean') {
+      const done = saveWaits.get(o.id);
+      saveWaits.delete(o.id);
+      done?.(o.saved);
+      return;
+    }
     if (typeof o.id === 'number' && typeof o.ok === 'boolean' && 'value' in o) {
       const done = secretWaits.get(o.id);
       secretWaits.delete(o.id);
@@ -384,9 +391,17 @@ async function main(): Promise<void> {
     choices.clear();
     for (const done of secretWaits.values()) done({ ok: false, value: null });
     secretWaits.clear();
+    for (const done of saveWaits.values()) done(false);
+    saveWaits.clear();
     try { services.close(); } catch (e) { log.error('close failed', { error: e }); }
     process.exit(0);
   });
+
+  try { await services.startup; } catch (e) { log.error('chat import failed', { error: e }); }
+  try {
+    const rec = await services.recovery.recover();
+    if (rec.interrupted.length > 0) log.info('recovered', { interrupted: rec.interrupted.length, orphans: rec.orphans.length });
+  } catch (e) { log.error('recovery failed', { error: e }); }
 
   void services.orchestrator.warmUp('claude-code' as AgentId).catch(() => {});
   void services.agentPanel.refresh();

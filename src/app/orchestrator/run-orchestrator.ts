@@ -76,7 +76,7 @@ export interface OrchestratorDeps {
    */
   readonly labeoMcp?: { readonly gateway: LabeoMcpGateway; resolve(callId: McpCallId, answer: Extract<DecisionAnswer, { kind: 'question' | 'choice' }>): boolean };
   /** The live view (M6): one line per agent message, tool call, file change, progress report, decision and status. */
-  readonly live?: { publish(e: ActivityInput): void };
+  readonly live?: { publish(e: ActivityInput): void | Promise<void> };
   /** Per-turn file checkpoints (safety net replacing git snapshots). */
   readonly checkpoints?: CheckpointStore;
   /** Active turn id per task (shared with the workspace manager's snapshot). */
@@ -551,7 +551,7 @@ export class RunOrchestrator {
             await this.d.hooks?.reached?.('awaiting-input', runId);
           } else if (e.kind === 'activity') {
             if (e.lines) { const prev = lines as { add: number; del: number } | null; lines = { add: (prev?.add ?? 0) + e.lines.add, del: (prev?.del ?? 0) + e.lines.del }; }
-            if (e.touchedPaths.length > 0) this.d.live?.publish({ runId, taskId, kind: 'files', source: 'agent-stream', text: e.label, paths: e.touchedPaths, step: null, ...(e.lines ? { lines: e.lines } : {}) });
+            if (e.touchedPaths.length > 0) await this.d.live?.publish({ runId, taskId, kind: 'files', source: 'agent-stream', text: e.label, paths: e.touchedPaths, step: null, ...(e.lines ? { lines: e.lines } : {}) });
             else say('tool', e.label, e.touchedPaths, 'agent-stream');
           } else if (e.kind === 'assistant-text') {
             say('message', e.text, [], 'agent-stream');
@@ -700,6 +700,7 @@ export class RunOrchestrator {
       ? this.d.checkpoints.getTurn(task.id, String(snap.value.sha).slice(5))
       : null;
     const skipped = turnMeta?.files.filter((f) => f.kind === 'not-checkpointed') ?? [];
+    let filesNotice: { text: string; paths: string[] } | undefined;
     await uow.write((tx) => {
       const prev = tx.workspaces.get(ws.id) ?? ws;
       tx.workspaces.put({ ...prev, state: { status: 'ready', since: clock.now(), headSha: snap.value.sha } }, tx.workspaces.revisionOf(ws.id));
@@ -716,19 +717,10 @@ export class RunOrchestrator {
         return;
       }
       const warn = skipped.length > 0 ? ` (${skipped.length} not checkpointed)` : '';
-      this.d.live?.publish({
-        runId, taskId: task.id, kind: 'files', source: 'labeo',
+      filesNotice = {
         text: `Changed ${files.length} file${files.length === 1 ? '' : 's'}${warn}.`,
         paths: files.map((f) => (f.kind === 'renamed' ? f.to : f.path)),
-        step: null,
-      });
-      if (skipped.length > 0) {
-        this.d.live?.publish({
-          runId, taskId: task.id, kind: 'status', source: 'labeo',
-          text: `Some files were not checkpointed (ignored, too large, or changed outside write tools): ${skipped.map((f) => f.path).slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`,
-          paths: skipped.map((f) => f.path), step: null,
-        });
-      }
+      };
       const changeSetId = this.d.ids.next<ChangeSetId>();
       const changeSet = buildChangeSet(changeSetId, task, runId, ws, startSha, snap.value.sha, [first, ...rest], finalMessage, clock.now());
       tx.changeSets.put(changeSet, null);
@@ -737,6 +729,16 @@ export class RunOrchestrator {
       applyRun(tx, runId, { type: 'collected', result, usage }, clock.now());
       applyTask(tx, task.id, { type: 'run-finished', runId, result }, clock.now());
     });
+    if (filesNotice) {
+      await this.d.live?.publish({ runId, taskId: task.id, kind: 'files', source: 'labeo', text: filesNotice.text, paths: filesNotice.paths, step: null });
+      if (skipped.length > 0) {
+        this.d.live?.publish({
+          runId, taskId: task.id, kind: 'status', source: 'labeo',
+          text: `Some files were not checkpointed (ignored, too large, or changed outside write tools): ${skipped.map((f) => f.path).slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`,
+          paths: skipped.map((f) => f.path), step: null,
+        });
+      }
+    }
   }
 
   /** Picks the run's auth mode from the user's choice, the adapter's offers and the build's legal gate (docs/07). */
