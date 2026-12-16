@@ -203,13 +203,13 @@ async function main(): Promise<void> {
   const waiters = new Map<number, (paths: readonly string[]) => void>();
   const choices = new Map<number, (choice: number) => void>();
   const secretWaits = new Map<number, (reply: SecretReply) => void>();
-  const saveWaits = new Map<number, (saved: boolean) => void>();
+  const saveWaits = new Map<number, (saved: 'ok' | 'stale' | 'fail') => void>();
   const askSecret = (body: Record<string, unknown>) => new Promise<SecretReply>((resolve) => {
     const id = ++seq;
     secretWaits.set(id, resolve);
     write({ id, ...body });
   });
-  const askSave = (changes: readonly RecordedChange[]) => new Promise<boolean>((resolve) => {
+  const askSave = (changes: readonly RecordedChange[]) => new Promise<'ok' | 'stale' | 'fail'>((resolve) => {
     const id = ++seq;
     saveWaits.set(id, resolve);
     write({ id, changes });
@@ -375,7 +375,7 @@ async function main(): Promise<void> {
     if (typeof o.id === 'number' && typeof o.saved === 'boolean') {
       const done = saveWaits.get(o.id);
       saveWaits.delete(o.id);
-      done?.(o.saved);
+      done?.(o.saved ? 'ok' : o.stale === true ? 'stale' : 'fail');
       return;
     }
     if (typeof o.id === 'number' && typeof o.ok === 'boolean' && 'value' in o) {
@@ -391,7 +391,7 @@ async function main(): Promise<void> {
     choices.clear();
     for (const done of secretWaits.values()) done({ ok: false, value: null });
     secretWaits.clear();
-    for (const done of saveWaits.values()) done(false);
+    for (const done of saveWaits.values()) done('fail');
     saveWaits.clear();
     try { services.close(); } catch (e) { log.error('close failed', { error: e }); }
     process.exit(0);

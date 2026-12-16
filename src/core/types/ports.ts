@@ -54,6 +54,11 @@ export interface SaveClerk {
   save(changes: readonly RecordedChange[]): Promise<void>;
 }
 
+/** Rust wrote a row after this change list was built. `write` reads again and tries the save once more. */
+export class StaleSave extends Error {
+  constructor() { super('failed to save'); this.name = 'StaleSave'; }
+}
+
 export interface UnitOfWork {
   /** Runs `fn` in one SQLite transaction. Events appended inside it are committed atomically with the state. */
   transaction<T>(fn: (tx: Repositories & { appendEvent(e: DomainEvent): void }) => T): T;

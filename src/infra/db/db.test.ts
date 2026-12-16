@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
 import { openDatabase, migrate } from './database';
 import { createUnitOfWork, SqliteOutbox } from './unit-of-work';
-import type { RecordedChange, SaveClerk } from '../../core/types/ports';
+import { StaleSave, type RecordedChange, type SaveClerk } from '../../core/types/ports';
 import { ProjectService } from '../../app/projects/project-service';
 import { gitRepoInspector } from '../git/repo-inspector';
 import type { Project } from '../../core/types/project';
@@ -153,6 +153,35 @@ describe('write with a save clerk', () => {
     await expect(uow.write((tx) => { tx.projects.put(project('p'), null); })).rejects.toThrow(/projects are not saved through write/);
     await expect(uow.write((tx) => { tx.projects.remove('p' as ProjectId); })).rejects.toThrow(/projects are not saved through write/);
     expect(calls).toEqual(['start', 'end', 'start', 'end']);
+  });
+
+  it('reads the write again once when the save is stale, then fails if that save fails too', async () => {
+    const db = openDatabase(':memory:');
+    db.prepare('INSERT INTO workspaces (id, revision, doc) VALUES (?, 1, ?)').run('w', JSON.stringify(ws('w')));
+    const saved: number[] = [];
+    let tries = 0;
+    let notified = 0;
+    const uow = createUnitOfWork(db, clock, () => { notified++; }, clerkOf(async (changes) => {
+      saved.push((changes[0] as { expectedRevision: number | null }).expectedRevision ?? -1);
+      tries++;
+      if (tries === 1) {
+        db.prepare('UPDATE workspaces SET revision = 2, doc = ? WHERE id = ?').run('{"id":"w"}', 'w');
+        throw new StaleSave();
+      }
+    }));
+    const put = (tx: { workspaces: { revisionOf(id: string): number | null; get(id: string): { id: string } | null; put(entity: object, expected: number | null): { ok: boolean } } }) => {
+      const rev = tx.workspaces.revisionOf('w');
+      const row = tx.workspaces.get('w');
+      return tx.workspaces.put({ ...row, revision: (rev ?? 0) + 1 }, rev).ok;
+    };
+    expect(await uow.write(put as never)).toBe(true);
+    expect(saved).toEqual([1, 2]);
+    expect(notified).toBe(0);
+    tries = 0;
+    const again = createUnitOfWork(db, clock, () => { notified++; }, clerkOf(async () => { tries++; throw new StaleSave(); }));
+    await expect(again.write(put as never)).rejects.toThrow(StaleSave);
+    expect(tries).toBe(2);
+    expect(notified).toBe(0);
   });
 });
 

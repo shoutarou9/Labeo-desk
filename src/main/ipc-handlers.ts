@@ -5,7 +5,7 @@ import type { AgentView } from '../core/types/task-view';
 // tested headless. Every request was already validated by `dispatch`; every task command is checked again against the
 // task's controls in app/task-view.
 import type { Handlers } from '../shared/ipc/contract';
-import type { AgentId, DecisionId, IsoTimestamp, NotificationId, ProjectId, RuleSetId, TaskId } from '../core/types/primitives';
+import type { AgentId, DecisionId, NotificationId, ProjectId, RuleSetId, TaskId } from '../core/types/primitives';
 import type { composeHeadless } from './headless';
 import type { Integrations } from './integrations';
 import { isLooseRoot, recentWithoutLoose } from '../infra/db/recent-folders-store';
@@ -97,12 +97,7 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'tasks:follow-up': async (r) => await s.taskView.followUp(task(r.taskId), r.message, r.attachments ?? []),
     'tasks:open-folder': async (r) => { const p = s.taskView.folderOf(task(r.taskId)); return p ? ui.openPath(p) : false; },
     'tasks:mark-seen': (r) => { s.taskView.markSeen(task(r.taskId)); s.notifications.markTaskRead(task(r.taskId)); return true; },
-    'tasks:pin': (r) => s.taskView.pin(task(r.taskId), r.pinned),
-    'tasks:snooze': (r) => s.taskView.snooze(task(r.taskId), r.until === null ? null : (new Date(r.until).toISOString() as IsoTimestamp)),
-    'tasks:settle': (r) => s.taskView.settle(task(r.taskId), r.settled),
-    'tasks:mark-unread': (r) => s.taskView.markUnread(task(r.taskId)),
     'tasks:rename': async (r) => await s.taskView.rename(task(r.taskId), r.title),
-    'tasks:set-model': async (r) => await s.taskView.setModel(task(r.taskId), r.model),
     'tasks:set-effort': async (r) => await s.taskView.setEffort(task(r.taskId), r.effort),
     'tasks:set-agent-model': async (r) => await s.taskView.setAgentModel(task(r.taskId), agent(r.agentId), r.model),
     'agents:models': (r) => s.orchestrator.listModels(agent(r.agentId)),

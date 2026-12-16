@@ -1,6 +1,6 @@
-// Rev 16 in main, zero cost: the sidebar's organisation commands and the workspace preferences, through the real IPC
-// handlers (zod-checked) over SQLite. They never change a task's state and survive a restart. Delete removes the chat
-// from Labeo (a queued one is cancelled first) and never touches the project folder.
+// Rev 16 in main, zero cost: rename, delete and the workspace preferences, through the real IPC handlers (zod-checked)
+// over SQLite. Rename never changes a task's state and survives a restart. Delete removes the chat from Labeo (a
+// queued one is cancelled first) and never touches the project folder.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,7 +30,7 @@ function open(dataRoot: string) {
 }
 
 describe('Rev 16: sidebar organisation and workspace preferences', () => {
-  it('pin, snooze, settle, mark unread, rename and delete; state untouched; persisted; delete removes the chat from Labeo, never the project', async () => {
+  it('rename and delete; state untouched; persisted; delete removes the chat from Labeo, never the project', async () => {
     const data = path.join(tmp, 'data');
     const r = path.join(tmp, 'repo');
     fs.mkdirSync(r);
@@ -44,15 +44,6 @@ describe('Rev 16: sidebar organisation and workspace preferences', () => {
     const row = (id: TaskId) => a.taskView.list().find((x) => x.id === id)!;
     expect(row(draft)).toMatchObject({ agentMark: 'generic', pinned: false, snoozedUntil: null, settledAt: null, unread: false });
 
-    expect(await ipc('tasks:pin', { taskId: draft, pinned: true })).toMatchObject({ ok: true, value: true });
-    const until = new Date(Date.now() + 3_600_000).toISOString();
-    expect(await ipc('tasks:snooze', { taskId: queued, until })).toMatchObject({ ok: true, value: true });
-    expect(row(queued).snoozedUntil).toBe(until);
-    expect(await ipc('tasks:settle', { taskId: queued, settled: true })).toMatchObject({ ok: true, value: true });
-    expect(row(queued)).toMatchObject({ snoozedUntil: null }); // settling ends a snooze
-    expect(row(queued).settledAt).not.toBeNull();
-    expect(await ipc('tasks:mark-unread', { taskId: draft })).toMatchObject({ ok: true, value: true });
-    expect(row(draft).unread).toBe(true);
     expect(await ipc('tasks:rename', { taskId: draft, title: '  Checkout page  ' })).toMatchObject({ ok: true, value: true });
     expect(row(draft).title).toBe('Checkout page');
     // The rename is an outbox event, so every open view refreshes; nothing else in the list is one.
@@ -61,20 +52,20 @@ describe('Rev 16: sidebar organisation and workspace preferences', () => {
     expect(types.filter((x) => x === 'task.transitioned')).toHaveLength(0);
     // Invalid input never reaches a handler.
     expect(await ipc('tasks:rename', { taskId: draft, title: '   ' })).toMatchObject({ ok: false, error: { kind: 'invalid-request' } });
-    expect(await ipc('tasks:snooze', { taskId: draft, until: 'tomorrow' as never })).toMatchObject({ ok: false, error: { kind: 'invalid-request' } });
-    expect(await ipc('tasks:pin', { taskId: 'nope', pinned: true })).toMatchObject({ ok: true, value: false });
     // None of it changed a task's state.
     expect([row(draft).status, row(queued).status]).toEqual(['draft', 'queued']);
 
     // Opening the task clears "mark as unread".
+    a.db.prepare('INSERT INTO settings (key, doc) VALUES (?, ?)').run(`task-sidebar:${draft}`, JSON.stringify({ markedUnread: true }));
+    expect(row(draft).unread).toBe(true);
     expect(await ipc('tasks:mark-seen', { taskId: draft })).toMatchObject({ ok: true });
     expect(row(draft).unread).toBe(false);
 
-    // Restart: everything is still there.
+    // Restart: the renamed title is still there.
     a.close();
     ({ a, ipc } = open(data));
-    expect(row(draft)).toMatchObject({ title: 'Checkout page', pinned: true });
-    expect(row(queued).settledAt).not.toBeNull();
+    expect(row(draft)).toMatchObject({ title: 'Checkout page', pinned: false });
+    expect(row(queued).settledAt).toBeNull();
 
     // Delete: any chat (a queued one is cancelled first); the record is gone; the project folder is untouched.
     fs.writeFileSync(path.join(r, 'keep.txt'), 'mine');

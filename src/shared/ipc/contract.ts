@@ -82,13 +82,6 @@ export const requestSchemas = {
   'tasks:follow-up': z.object({ taskId: id, message: text(20_000).pipe(z.string().min(1)), attachments: tokens.optional() }).strict(),
   'tasks:open-folder': taskReq,
   'tasks:mark-seen': taskReq,
-  // Rev 16: sidebar organisation. Never changes the task's state.
-  'tasks:pin': z.object({ taskId: id, pinned: z.boolean() }).strict(),
-  /** `until: null` = back to Active now. */
-  'tasks:snooze': z.object({ taskId: id, until: z.iso.datetime({ offset: true }).nullable() }).strict(),
-  'tasks:settle': z.object({ taskId: id, settled: z.boolean() }).strict(),
-  'tasks:mark-unread': taskReq,
-  'tasks:set-model': z.object({ taskId: id, model: text(100).nullable() }).strict(),
   'tasks:set-effort': z.object({ taskId: id, effort: text(100).nullable() }).strict(),
   /** The composer's model menu (every agent's models): `model` null = Auto. Refused while a turn runs. */
   'tasks:set-agent-model': z.object({ taskId: id, agentId: id, model: text(100).nullable() }).strict(),
@@ -210,12 +203,7 @@ export interface Responses {
   'tasks:follow-up': boolean;
   'tasks:open-folder': boolean;
   'tasks:mark-seen': boolean;
-  'tasks:pin': boolean;
-  'tasks:snooze': boolean;
-  'tasks:settle': boolean;
-  'tasks:mark-unread': boolean;
   'tasks:rename': boolean;
-  'tasks:set-model': boolean;
   'tasks:set-effort': boolean;
   'tasks:set-agent-model': boolean;
   'tasks:delete': boolean;

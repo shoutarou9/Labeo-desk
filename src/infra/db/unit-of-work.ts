@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Db } from './database';
 import { createRepositories, type SqliteRepositories } from './repositories';
 import type { DomainEvent, DomainEventEnvelope } from '../../core/types/events';
-import type { Clock, EventOutbox, RecordedChange, SaveClerk, UnitOfWork } from '../../core/types/ports';
+import { StaleSave, type Clock, type EventOutbox, type RecordedChange, type SaveClerk, type UnitOfWork } from '../../core/types/ports';
 import type { EventId, IsoTimestamp } from '../../core/types/primitives';
 
 /** Events that are live-only and never written to the outbox (docs/02: `run.activity`). */
@@ -136,11 +136,20 @@ export function createUnitOfWork(db: Db, clock: Clock, onCommit: () => void = ()
       }
       const save = clerk.save.bind(clerk);
       return enqueue(async () => {
-        const changes: RecordedChange[] = [];
-        const out = rolledBack(fn, changes);
-        await save(changes);
-        if (out.events > 0) onCommit();
-        return out.result;
+        const run = () => {
+          const changes: RecordedChange[] = [];
+          return { changes, out: rolledBack(fn, changes) };
+        };
+        let pass = run();
+        try {
+          await save(pass.changes);
+        } catch (e) {
+          if (!(e instanceof StaleSave)) throw e;
+          pass = run();
+          await save(pass.changes);
+        }
+        if (pass.out.events > 0) onCommit();
+        return pass.out.result;
       });
     },
   };

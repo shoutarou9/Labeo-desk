@@ -36,7 +36,7 @@ export class TaskViewService {
     readonly activity: { read(runId: RunId, afterSeq?: number): ActivityEntry[]; lastAt(runId: RunId): IsoTimestamp | null; removeRun(runId: RunId): void };
     readonly checkpoints: CheckpointStore;
     readonly seen: TaskSeenStore;
-    /** Sidebar organisation (Rev 16): pin, snooze, settle, mark unread, delete from the list. */
+    /** Sidebar organisation (Rev 16): the unread flag, and hiding a deleted chat. */
     readonly org: TaskOrganizationStore;
     /** Capabilities of each agent from its last probe (main caches them). */
     readonly capabilitiesOf: (agentId: AgentId) => AgentCapabilities | null;
@@ -225,25 +225,6 @@ export class TaskViewService {
     if (this.d.org.get(taskId).markedUnread) this.d.org.update(taskId, { markedUnread: false });
   }
 
-  // ---- sidebar organisation (Rev 16): never changes the task's state, runs or decisions ---------------------------
-
-  private exists(taskId: TaskId): boolean { return this.d.uow.transaction((tx) => tx.tasks.get(taskId) !== null); }
-  pin(taskId: TaskId, pinned: boolean): boolean { if (!this.exists(taskId)) return false; this.d.org.update(taskId, { pinned }); return true; }
-  /** Out of Active until `until` (null: back now). */
-  snooze(taskId: TaskId, until: IsoTimestamp | null): boolean {
-    if (!this.exists(taskId)) return false;
-    this.d.org.update(taskId, until === null ? { snoozedUntil: null } : { snoozedUntil: until, settledAt: null });
-    return true;
-  }
-  /** Settled until new activity comes in after now. */
-  settle(taskId: TaskId, settled: boolean): boolean {
-    if (!this.exists(taskId)) return false;
-    this.d.org.update(taskId, settled ? { settledAt: this.d.clock.now(), snoozedUntil: null } : { settledAt: null });
-    return true;
-  }
-  markUnread(taskId: TaskId): boolean { if (!this.exists(taskId)) return false; this.d.org.update(taskId, { markedUnread: true }); return true; }
-
-  /** The task's title, as New task sets it (1–200 characters). */
   /** The chat's model; the next turn uses it (a running turn keeps the one it started with). */
   async setModel(taskId: TaskId, model: string | null): Promise<boolean> {
     return this.d.uow.write((tx) => {
