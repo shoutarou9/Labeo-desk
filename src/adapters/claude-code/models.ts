@@ -44,7 +44,7 @@ function versionFromResolved(id: string | undefined): string | undefined {
  * ("Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok"). The row's name is that catalog name.
  * Default keeps the word Default; the current model ("currently Opus 5.5") becomes its description.
  */
-export function claudeShownModel(displayName: string, description: string | undefined, resolvedModel?: string): { label: string; description?: string } {
+export function claudeShownModel(displayName: string, description: string | undefined, resolvedModel?: string): { label: string; description?: string | undefined } {
   const name = displayName.trim();
   const desc = (description ?? '').trim();
   const parts = desc.split(/\s·\s/).map((p) => p.trim()).filter(Boolean);

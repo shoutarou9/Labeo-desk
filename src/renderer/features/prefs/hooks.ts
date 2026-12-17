@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UiPreferences } from '../../../core/types/task-view';
+import type { RequestOf } from '../../../shared/ipc/contract';
 import { call } from '../../api';
+
+/** The IPC schema wants writable arrays. Saved preferences keep them read-only. */
+function prefsBody(p: UiPreferences): RequestOf<'ui:set-prefs'> {
+  const { openFoldersByProject, openProjectIds, ...rest } = p;
+  return {
+    ...rest,
+    ...(openProjectIds !== undefined ? { openProjectIds: [...openProjectIds] } : {}),
+    ...(openFoldersByProject !== undefined ? {
+      openFoldersByProject: Object.fromEntries(
+        Object.entries(openFoldersByProject).map(([projectId, folder]) => [projectId, { paths: [...folder.paths], active: folder.active }]),
+      ),
+    } : {}),
+  };
+}
 
 /** Until main answers: dark, as the page starts (index.html sets data-theme="dark"). */
 export const FALLBACK_PREFS: UiPreferences = { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null };
@@ -33,7 +48,7 @@ export function useUiPrefs(): [UiPreferences, (p: Partial<UiPreferences>) => voi
       if (!timer.current) return;
       clearTimeout(timer.current);
       timer.current = null;
-      void call('ui:set-prefs', latest.current).catch(() => {});
+      void call('ui:set-prefs', prefsBody(latest.current)).catch(() => {});
     };
     window.addEventListener('beforeunload', flush);
     return () => { window.removeEventListener('beforeunload', flush); flush(); };
@@ -42,7 +57,7 @@ export function useUiPrefs(): [UiPreferences, (p: Partial<UiPreferences>) => voi
     latest.current = { ...latest.current, ...patch };
     setPrefs(latest.current);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => { timer.current = null; void call('ui:set-prefs', latest.current).catch(() => {}); }, 150);
+    timer.current = setTimeout(() => { timer.current = null; void call('ui:set-prefs', prefsBody(latest.current)).catch(() => {}); }, 150);
   }, []);
   return [prefs, update, ready];
 }
