@@ -20,7 +20,7 @@ export interface FakeApi extends LabeoApi {
 
 /** The reply's value, or null on an error reply (same as the preload's unwrap, without throwing). */
 const valueOf = <C extends Channel>(r: IpcReply<C>): Responses[C] | null => (r.ok ? r.value : null);
-const UPDATE_STATUS: UpdateStatus = { current: '0.0.0-test', folder: '', isDefaultFolder: true, available: null, checking: false };
+const UPDATE_STATUS: UpdateStatus = { current: '0.0.0-test', available: null, checking: false };
 
 export function installFakeApi(): FakeApi {
   const table = new Map<Channel, unknown>();
@@ -55,7 +55,6 @@ export function installFakeApi(): FakeApi {
     },
     updates: {
       status: async () => UPDATE_STATUS, onStatus: () => () => {}, check: async () => {},
-      pickFolder: async () => UPDATE_STATUS, resetFolder: async () => UPDATE_STATUS,
     },
     // Same calls as the preload: through `invoke`, so tests answer them with `respond` and see them in `calls`.
     attachments: {

@@ -206,6 +206,7 @@ async function main(): Promise<void> {
   let seq = 0;
   const waiters = new Map<number, (paths: readonly string[]) => void>();
   const choices = new Map<number, (choice: number) => void>();
+  const updateWaits = new Map<number, (reply: { ok: boolean; version: string | null; error: string }) => void>();
   const secretWaits = new Map<number, (reply: SecretReply) => void>();
   const saveWaits = new Map<number, (saved: 'ok' | 'stale' | 'fail') => void>();
   const taskWaits = new Map<number, (reply: TaskReply) => void>();
@@ -279,6 +280,11 @@ async function main(): Promise<void> {
     else if (act.kind === 'learn-more') void openExternal('https://design-layer.com');
     else write({ host: 'about' });
   };
+  const askUpdate = (kind: 'check' | 'install') => new Promise<{ ok: boolean; version: string | null; error: string }>((resolve) => {
+    const id = ++seq;
+    updateWaits.set(id, resolve);
+    write({ id, update: kind });
+  });
   const askChoice = (dialog: UpdateDialog) => new Promise<number>((resolve) => {
     const id = ++seq;
     choices.set(id, resolve);
@@ -309,10 +315,20 @@ async function main(): Promise<void> {
 
   const updater = createUpdater({
     version: process.env.LABEO_VERSION ?? '',
-    settingsFile: path.join(paths.root, 'update-settings.json'),
     log: logger.child('updater'),
     push: (status) => write({ channel: UPDATE_STATUS_CHANNEL, payload: status }),
     choose: (dialog) => askChoice(dialog),
+    packaged: process.env.LABEO_PACKAGED === '1',
+    check: async () => {
+      const reply = await askUpdate('check');
+      if (!reply.ok) throw new Error(reply.error || 'update check failed');
+      return reply.version;
+    },
+    install: async () => {
+      const reply = await askUpdate('install');
+      // A successful Windows install exits the app before it can answer, which closes this pipe.
+      if (!reply.ok && reply.error !== 'closed') throw new Error(reply.error || 'update install failed');
+    },
   });
 
   const rl = readline.createInterface({ input: process.stdin });
@@ -411,15 +427,11 @@ async function main(): Promise<void> {
         }
         return;
       }
-      if (o.channel === 'labeo:update-status-get' || o.channel === 'labeo:update-check' || o.channel === 'labeo:update-pick-folder' || o.channel === 'labeo:update-reset-folder') {
+      if (o.channel === 'labeo:update-status-get' || o.channel === 'labeo:update-check') {
         void (async () => {
           try {
             if (o.channel === 'labeo:update-status-get') write({ id, reply: { ok: true, value: updater.status() } });
-            else if (o.channel === 'labeo:update-check') { await updater.checkInteractive(); write({ id, reply: { ok: true, value: null } }); }
-            else if (o.channel === 'labeo:update-pick-folder') {
-              const picked = (await ask('pick-folder'))[0] ?? null;
-              write({ id, reply: { ok: true, value: updater.setFolder(picked) } });
-            } else write({ id, reply: { ok: true, value: updater.resetFolder() } });
+            else { await updater.checkInteractive(); write({ id, reply: { ok: true, value: null } }); }
           } catch (e) {
             log.error(`ipc ${o.channel} failed`, { error: e });
             write({ id, reply: { ok: false, error: { kind: 'internal', message: 'internal error' } } });
@@ -429,6 +441,12 @@ async function main(): Promise<void> {
       }
       void dispatch(handlers, o.channel, stageRequest(o.channel, o.request), (e) => log.error(`ipc ${o.channel} failed`, { error: e }))
         .then((reply) => write({ id, reply }));
+      return;
+    }
+    if (typeof o.id === 'number' && o.update === true && typeof o.ok === 'boolean') {
+      const done = updateWaits.get(o.id);
+      updateWaits.delete(o.id);
+      done?.({ ok: o.ok, version: typeof o.version === 'string' ? o.version : null, error: typeof o.error === 'string' ? o.error : '' });
       return;
     }
     if (typeof o.id === 'number' && typeof o.choice === 'number') {
@@ -472,6 +490,8 @@ async function main(): Promise<void> {
     waiters.clear();
     for (const done of choices.values()) done(1);
     choices.clear();
+    for (const done of updateWaits.values()) done({ ok: false, version: null, error: 'closed' });
+    updateWaits.clear();
     for (const done of secretWaits.values()) done({ ok: false, value: null });
     secretWaits.clear();
     for (const done of saveWaits.values()) done('fail');

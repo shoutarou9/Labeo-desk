@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_updater::UpdaterExt;
 
 mod run_life;
 mod schedule;
@@ -42,6 +43,7 @@ enum Line {
     Save { id: u64, changes: Value },
     Task(TaskAsk),
     Run(RunAsk),
+    Update { id: u64, install: bool },
     SchedReady,
     SchedCheck,
     Unknown,
@@ -157,6 +159,11 @@ fn parse_line(line: &str) -> Line {
         }
         if let Some(reply) = v.get("reply") {
             return Line::Reply { id, reply: reply.clone() };
+        }
+        if let Some(kind) = v.get("update").and_then(|x| x.as_str()) {
+            if matches!(kind, "check" | "install") {
+                return Line::Update { id, install: kind == "install" };
+            }
         }
         if let Some(kind) = v.get("dialog").and_then(|x| x.as_str()) {
             if matches!(kind, "pick-folder" | "pick-files") {
@@ -622,6 +629,17 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
                 }
             }
             Line::SchedCheck => queue_check(&sidecar),
+            Line::Update { id, install } => {
+                let app = app.clone();
+                let sidecar = Arc::clone(&sidecar);
+                tauri::async_runtime::spawn(async move {
+                    let reply = match run_update(&app, install).await {
+                        Ok(version) => json!({ "id": id, "update": true, "ok": true, "version": version }),
+                        Err(error) => json!({ "id": id, "update": true, "ok": false, "error": error }),
+                    };
+                    let _ = sidecar.write_line(&reply);
+                });
+            }
             Line::Unknown => eprintln!("sidecar: unknown line"),
         }
     }
@@ -1035,8 +1053,18 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
         }
     }
     *DATA_ROOT.lock().expect("data root") = root.clone();
-    // Dev shortcut: the repo root is this crate's parent, fixed when the binary is built.
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let sidecar = Arc::new(Sidecar {
+        stdin: Mutex::new(None),
+        child: Mutex::new(None),
+        waiters: Mutex::new(Waiters { dead: false, next: 0, pending: HashMap::new() }),
+    });
+    // Debug builds use the repo. Release builds use the bundled resources, which keep the repo layout
+    // (out/sidecar, build/bin, node_modules) so the sidecar's `../..` is that directory.
+    let Some(repo) = sidecar_home(&app) else {
+        eprintln!("sidecar: resource directory is missing");
+        sidecar.fail_all();
+        return sidecar;
+    };
     let script = repo.join("out").join("sidecar").join("index.js");
     let mut cmd = Command::new("node");
     cmd.arg(&script)
@@ -1050,13 +1078,20 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
     }
     if cfg!(debug_assertions) {
         cmd.env("LABEO_DEV_MENU", "1");
+    } else {
+        cmd.env("LABEO_PACKAGED", "1");
+        match std::env::current_exe() {
+            Ok(exe) => { cmd.env("LABEO_EXE", exe); }
+            Err(e) => eprintln!("sidecar: current exe: {e}"),
+        }
+        // node.exe is a console program; without this the installed app opens a black window.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
     }
     let spawned = cmd.spawn();
-    let sidecar = Arc::new(Sidecar {
-        stdin: Mutex::new(None),
-        child: Mutex::new(None),
-        waiters: Mutex::new(Waiters { dead: false, next: 0, pending: HashMap::new() }),
-    });
     let Ok(mut child) = spawned else {
         eprintln!("sidecar: failed to start");
         sidecar.fail_all();
@@ -2733,8 +2768,35 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
     }
 }
 
+async fn run_update(app: &AppHandle, install: bool) -> Result<Option<String>, String> {
+    if install && cfg!(debug_assertions) {
+        return Err("development build".into());
+    }
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let Some(update) = update else { return Ok(None) };
+    if !install { return Ok(Some(update.version.clone())); }
+    // On Windows a successful install exits this process. NSIS /S /R (quiet, from the updater config) relaunches the app.
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    Ok(None)
+}
+
+fn sidecar_home(app: &AppHandle) -> Option<std::path::PathBuf> {
+    if cfg!(debug_assertions) {
+        Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+    } else {
+        app.path().resource_dir().ok()
+    }
+}
+
 fn install_tray(app: &AppHandle) {
-    let icon_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../build/icon.ico");
+    let icon_path = if cfg!(debug_assertions) {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../build/icon.ico")
+    } else {
+        match app.path().resource_dir() {
+            Ok(dir) => dir.join("build").join("icon.ico"),
+            Err(e) => { eprintln!("tray: resource dir: {e}"); return; }
+        }
+    };
     let Ok(icon) = tauri::image::Image::from_path(&icon_path) else {
         eprintln!("tray: icon missing");
         return;
@@ -2763,6 +2825,8 @@ fn install_tray(app: &AppHandle) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| raise_main(app)))
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !QUITTING.load(Ordering::SeqCst) && RUNNING.load(Ordering::SeqCst) > 0 {
@@ -2807,6 +2871,9 @@ mod tests {
         assert!(matches!(parse_line(r#"{"host":"tray","running":2,"status":"2 running","open":"Open Labeo Desk","quit":"Quit Labeo Desk"}"#), Line::Tray { running: 2, .. }));
         assert!(matches!(parse_line(r#"{"host":"tray"}"#), Line::Unknown));
         assert!(matches!(parse_line(r#"{"channel":"labeo:update-status","payload":{}}"#), Line::Event { .. }));
+        assert!(matches!(parse_line(r#"{"id":6,"update":"check"}"#), Line::Update { id: 6, install: false }));
+        assert!(matches!(parse_line(r#"{"id":7,"update":"install"}"#), Line::Update { id: 7, install: true }));
+        assert!(matches!(parse_line(r#"{"id":8,"update":"nope"}"#), Line::Unknown));
         assert!(matches!(parse_line(r#"{"id":4,"dialog":"message","level":"info","message":"Up to date","buttons":["OK"]}"#), Line::Message { id: 4, .. }));
         assert!(matches!(parse_line(r#"{"id":5,"dialog":"message","level":"nope","message":"x","buttons":["OK"]}"#), Line::Unknown));
         assert!(matches!(parse_line("not json"), Line::Unknown));

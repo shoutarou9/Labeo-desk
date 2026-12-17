@@ -1,7 +1,7 @@
 {
   "name": "labeo",
   "productName": "Labeo Desk",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Runs AI coding agents on your machine and keeps the work yours.",
   "private": true,
   "type": "module",
@@ -13,9 +13,10 @@
   "scripts": {
     "dev": "npm run tauri:dev",
     "sidecar:build": "vite build --config vite.sidecar.config.ts",
-    "tauri:dev": "npm run sidecar:build && tauri dev",
+    "tauri:dev": "npm run sidecar:build && node scripts/ensure-bundle-resources.mjs && tauri dev",
     "icon": "node scripts/build-icon.mjs",
     "build": "npm run tokens && npm run icon && npm run build:supervisor && npm run sidecar:build && vite build --config vite.tauri.config.ts",
+    "bundle:stage": "node scripts/bundle-stage.mjs",
     "build:supervisor": "node scripts/build-supervisor.mjs",
     "tokens": "node scripts/build-tokens.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",

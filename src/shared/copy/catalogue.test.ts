@@ -7,7 +7,7 @@ describe('copy catalogue', () => {
     expect(t('board.title', {}, 'xx')).toBe('Board');
   });
   it('follows the copy mechanics (docs/10 §3)', () => {
-    const BUTTONS = new Set(['board.addProject', 'update.restart']);
+    const BUTTONS = new Set(['board.addProject', 'update.updateRestart']);
     const sentences = (s: string) => s.split(/(?<=[.?])\s+/).filter(Boolean).length;
     for (const [locale, cat] of Object.entries(catalogues)) {
       for (const [group, entries] of Object.entries(cat)) {

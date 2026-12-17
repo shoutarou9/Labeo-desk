@@ -18,9 +18,9 @@ export interface Catalogue {
   readonly project: Entries<'added' | 'notFound' | 'notARepo' | 'gitMissing' | 'alreadyAdded' | 'createGitFailed'>;
   readonly failure: Entries<Failure['kind']>;
   readonly signInFailure: Entries<SignInFailureReason>;
-  readonly update: Entries<'available' | 'downloading' | 'ready' | 'restart' | 'checkMenu' | 'aboutMenu' | 'availableMenu' | 'aboutBody' | 'latest' | 'availableBody'
-    | 'updateRestart' | 'later' | 'ok' | 'errorTitle' | 'errFolderMissing' | 'errLatestMissing' | 'errLatestInvalid' | 'errInstallerMissing' | 'errHashMismatch' | 'errLaunch'
-    | 'section' | 'version' | 'folder' | 'folderHint' | 'change' | 'reset' | 'checkNow' | 'badge' | 'badgeTitle' | 'checking' | 'upToDate' | 'pickFolder'>;
+  readonly update: Entries<'aboutMenu' | 'aboutBody' | 'latest' | 'availableBody'
+    | 'updateRestart' | 'later' | 'ok' | 'errorTitle' | 'errLaunch' | 'devBuild'
+    | 'section' | 'version' | 'checkNow' | 'badge' | 'badgeTitle' | 'checking'>;
   readonly nav: Entries<'home' | 'tasks' | 'projects' | 'settings' | 'skip' | 'overview'>;
   readonly common: Entries<'loading' | 'error' | 'tryAgain' | 'cancel' | 'close' | 'back' | 'save' | 'remove' | 'readOnly' | 'readWrite' | 'minimize' | 'maximize' | 'restore'>;
   readonly crash: Entries<'title' | 'reload' | 'copy' | 'copied' | 'copyFailed'>;
@@ -96,17 +96,13 @@ export const en: Catalogue = {
     unknown: 'Sign-in didn’t finish. Try again.',
   },
   update: {
-    available: 'An update is available.', downloading: 'Downloading the update…', ready: 'Update ready.', restart: 'Restart to update',
-    checkMenu: 'Check for Updates…', aboutMenu: 'About Labeo Desk', availableMenu: 'Update Available: v{version}…', aboutBody: 'Labeo Desk v{version}',
+    aboutMenu: 'About Labeo Desk', aboutBody: 'Labeo Desk v{version}',
     latest: 'You’re on the latest version (v{version}).', availableBody: 'Labeo Desk v{version} is available. Restart and update now?',
     updateRestart: 'Update and Restart', later: 'Later', ok: 'OK', errorTitle: 'Labeo Desk could not update.',
-    errFolderMissing: 'The update folder was not found: {path}', errLatestMissing: 'latest.yml was not found in the update folder: {path}',
-    errLatestInvalid: 'latest.yml could not be read: {path}', errInstallerMissing: 'The installer named in latest.yml was not found: {path}',
-    errHashMismatch: 'The installer does not match the checksum in latest.yml, so it was not run: {path}', errLaunch: 'The installer could not be started. Details are in the app log.',
-    section: 'About & Updates', version: 'Version', folder: 'Update folder',
-    folderHint: 'Labeo reads latest.yml and the installer from this folder. Nothing is downloaded.', change: 'Change…', reset: 'Use default',
-    checkNow: 'Check for Updates', badge: 'Update available', badgeTitle: 'Labeo Desk v{version} is available', checking: 'Checking…', upToDate: 'Up to date',
-    pickFolder: 'Choose the update folder',
+    errLaunch: 'The update could not be completed. Details are in the app log.',
+    devBuild: 'This development build cannot update the installed app.',
+    section: 'About & Updates', version: 'Version',
+    checkNow: 'Check for Updates', badge: 'Update available', badgeTitle: 'Labeo Desk v{version} is available', checking: 'Checking…',
   },
   nav: { home: 'Home', tasks: 'Chats', projects: 'Projects', settings: 'Settings', skip: 'Skip to content', overview: 'Overview' },
   common: { loading: 'Loading…', error: 'Something went wrong. Try again.', tryAgain: 'Try again', cancel: 'Cancel', close: 'Close', back: 'Back', save: 'Save', remove: 'Remove', readOnly: 'Read only', readWrite: 'Read and write', minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore' },

@@ -46,6 +46,14 @@ npm run dev
 | `npm run ci` | Type check, boundary lint, contrast check, native and unit tests |
 | `npm run build` | Builds the supervisor, the Node sidecar, and the window |
 
+## Installed app
+
+Releases are published to [shoutarou9/labeo-desk](https://github.com/shoutarou9/labeo-desk/releases). Install the NSIS `.exe` from a release once. It installs for the current user, beside the older Electron app (`%LOCALAPPDATA%\Programs\labeo`). Chats stay in `%LOCALAPPDATA%\Labeo-Tauri`, the same folder `npm run dev` uses.
+
+Later updates are downloaded inside the installed app. It checks GitHub 10 seconds after startup, and from **Settings → About & Updates → Check for Updates**. **Update and Restart** downloads the latest release, checks its signature, installs with no installer window, and starts the app again. `npm run dev` cannot install an update.
+
+To publish, set the same version in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`, then push a tag such as `v0.1.9`. The release workflow builds the NSIS installer and publishes it, the signature, and `latest.json`. The updater public key is pasted into `src-tauri/tauri.conf.json` at `plugins.updater.pubkey` (it is empty until then). The matching private key is the `TAURI_SIGNING_PRIVATE_KEY` GitHub secret, with `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has one.
+
 ## Data location
 
 App data (chats, runs, logs, settings) lives under `%LOCALAPPDATA%\Labeo-Tauri`, outside the repository.

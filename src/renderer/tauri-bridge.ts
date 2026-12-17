@@ -96,8 +96,6 @@ const api: LabeoApi = {
     status: () => unwrap('labeo:update-status-get', {}),
     onStatus: on(UPDATE_STATUS_CHANNEL),
     check: async () => { await unwrap('labeo:update-check', {}); },
-    pickFolder: () => unwrap('labeo:update-pick-folder', {}),
-    resetFolder: () => unwrap('labeo:update-reset-folder', {}),
   },
   // A rejected promise here would re-enter the unhandled-rejection reporter.
   reportError: (report) => { void invoke('labeo_invoke', { channel: RENDERER_ERROR_CHANNEL, request: report }).catch(() => {}); },

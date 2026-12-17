@@ -327,7 +327,7 @@ export interface LabeoApi {
   readonly chrome: ChromeApi;
   /** Chat attachments (images and files on the composer). Never exposes ipcRenderer or a file path. */
   readonly attachments: AttachmentsApi;
-  /** Local-folder updates (Help → Check for Updates…). Folder picking and installing happen in main. */
+  /** GitHub Releases updates. Checking and installing happen in the app. */
   readonly updates: UpdatesApi;
   /** Fire-and-forget: a renderer crash, uncaught error or unhandled rejection, for the app log (main redacts it). */
   reportError(report: RendererErrorReport): void;
@@ -339,22 +339,17 @@ export const UPDATE_STATUS_CHANNEL = 'labeo:update-status';
 export interface UpdateStatus {
   /** The running app's version. */
   readonly current: string;
-  /** Folder that holds latest.yml and the installer. */
-  readonly folder: string;
-  readonly isDefaultFolder: boolean;
   /** Newer version found by the last check, or null. */
   readonly available: string | null;
   readonly checking: boolean;
 }
 
-/** Minimal update API. No paths in, no ipcRenderer out: the folder is picked in a main-process dialog. */
+/** Minimal update API. Download and install stay in the app. */
 export interface UpdatesApi {
   status(): Promise<UpdateStatus>;
   onStatus(listener: (s: UpdateStatus) => void): () => void;
-  /** Same as Help → Check for Updates…: shows the native dialogs. */
+  /** Shows the native dialogs, then downloads and installs when the user asks. */
   check(): Promise<void>;
-  pickFolder(): Promise<UpdateStatus>;
-  resetFolder(): Promise<UpdateStatus>;
 }
 
 export interface AttachmentsApi {

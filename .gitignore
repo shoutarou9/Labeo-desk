@@ -6,6 +6,7 @@ test-results/
 native/*/target/
 src-tauri/target/
 build/bin/
+build/sidecar-deps/
 playwright-report/
 *.log
 

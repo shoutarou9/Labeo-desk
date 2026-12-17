@@ -84,7 +84,7 @@ export function Settings({ agents, onChange, prefs = FALLBACK_PREFS, setPrefs = 
       if (s.id === 'general') return [t('ws.theme'), t('settings.themeDesc')].some((x) => x.toLowerCase().includes(q));
       if (s.id === 'agents') return (agents ?? []).some((a) => a.displayName.toLowerCase().includes(q) || 'api key status account labeo implementation agent'.includes(q));
       if (s.id === 'integrations') return integrationSearchText().some((x) => x.toLowerCase().includes(q));
-      if (s.id === 'about') return ['version', 'update', t('update.folder'), t('update.folderHint'), t('update.checkNow')].some((x) => x.toLowerCase().includes(q));
+      if (s.id === 'about') return ['version', 'update', t('update.checkNow')].some((x) => x.toLowerCase().includes(q));
       if (s.id === 'keyboard') return SHORTCUTS.some(([, label]) => t(label).toLowerCase().includes(q)) || t('ws.shortcuts').toLowerCase().includes(q);
       return false;
     });

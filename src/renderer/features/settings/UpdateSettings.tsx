@@ -4,7 +4,7 @@ import type { UpdateStatus } from '../../../shared/ipc/contract';
 import { t } from '../../../shared/copy/catalogue';
 import { SettingRow } from './SettingRow';
 
-/** Settings → About & Updates: the running version and the local folder updates come from. */
+/** Settings → About & Updates: the running version, and a check against GitHub Releases. */
 export function UpdateSettings({ query }: { query: string }) {
   const api = window.labeo.updates;
   const [st, setSt] = useState<UpdateStatus | null>(null);
@@ -29,19 +29,6 @@ export function UpdateSettings({ query }: { query: string }) {
             <Button variant="secondary" size="md" disabled={st.checking} onClick={() => { void api.check(); }} data-testid="update-check">
               {t('update.checkNow')}
             </Button>
-          )}
-        />
-        <SettingRow
-          hidden={!match(t('update.folder'), t('update.folderHint'), st.folder)}
-          title={t('update.folder')}
-          description={`${st.folder} · ${t('update.folderHint')}`}
-          control={(
-            <span className="row">
-              {!st.isDefaultFolder ? (
-                <Button variant="secondary" size="sm" onClick={() => { void api.resetFolder().then(setSt); }} data-testid="update-folder-reset">{t('update.reset')}</Button>
-              ) : null}
-              <Button variant="secondary" size="md" onClick={() => { void api.pickFolder().then((s) => { if (s) setSt(s); }); }} data-testid="update-folder-pick">{t('update.change')}</Button>
-            </span>
           )}
         />
       </div>

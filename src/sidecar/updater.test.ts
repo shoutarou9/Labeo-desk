@@ -1,8 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_UPDATE_FOLDER, UpdateError, type CheckResult } from '../main/local-update';
 import { countRunning, trayStatus } from './index';
 import { createUpdater, type UpdateDialog } from './updater';
 
@@ -17,57 +13,76 @@ describe('tray status', () => {
 });
 
 describe('Tauri updater', () => {
-  const log = { info() {}, warn() {}, error() {} };
-
-  function harness(check: () => Promise<CheckResult>) {
-    const dir = mkdtempSync(path.join(tmpdir(), 'labeo-upd-'));
+  function harness(check: () => Promise<string | null>, extra?: { packaged?: boolean; install?: () => Promise<void>; log?: { error(message: string): void; info(message: string): void; warn(message: string): void } }) {
     const dialogs: UpdateDialog[] = [];
-    const pushed: unknown[] = [];
+    const installed: string[] = [];
     const updater = createUpdater({
       version: '0.1.8',
-      settingsFile: path.join(dir, 'update-settings.json'),
-      log,
-      push: (s) => { pushed.push(s); },
-      choose: async (d) => { dialogs.push(d); return dialogs.length === 1 ? 0 : 0; },
-      checkFolder: async () => check(),
+      log: extra?.log ?? { info() {}, warn() {}, error() {} },
+      push: () => {},
+      choose: async (d) => { dialogs.push(d); return 0; },
+      packaged: extra?.packaged === true,
+      check,
+      install: extra?.install ?? (async () => { installed.push('install'); }),
     });
-    return { dir, dialogs, pushed, updater };
+    return { dialogs, installed, updater };
   }
 
-  it('keeps the folder in the Tauri data directory and does not install', async () => {
-    const none = harness(async () => ({ kind: 'none', current: '0.1.8', latest: '0.1.8' }));
-    expect(none.updater.status()).toMatchObject({ current: '0.1.8', folder: DEFAULT_UPDATE_FOLDER, isDefaultFolder: true, available: null, checking: false });
+  it('reports the current version and does not install a development build', async () => {
+    const none = harness(async () => null);
+    expect(none.updater.status()).toMatchObject({ current: '0.1.8', available: null, checking: false });
     await none.updater.checkInteractive();
     expect(none.dialogs.map((d) => d.level)).toEqual(['info']);
     expect(none.dialogs[0]?.message).toContain('0.1.8');
+    expect(none.installed).toEqual([]);
 
-    const next = harness(async () => ({ kind: 'available', current: '0.1.8', info: { version: '0.2.0', path: 'Labeo-Setup.exe', sha512: 'abc' } }));
+    const next = harness(async () => '0.2.0');
     await next.updater.checkInteractive();
     expect(next.dialogs.map((d) => d.buttons[0])).toEqual(['Update and Restart', 'OK']);
-    expect(next.dialogs[1]?.message).toContain('Tauri installer');
+    expect(next.dialogs[1]?.message).toContain('development build');
     expect(next.updater.status().available).toBe('0.2.0');
+    expect(next.installed).toEqual([]);
 
     const dialogs: UpdateDialog[] = [];
-    const updater = createUpdater({
+    const later = createUpdater({
       version: '0.1.8',
-      settingsFile: path.join(none.dir, 'later.json'),
-      log,
+      log: { info() {}, warn() {}, error() {} },
       push: () => {},
       choose: async (d) => { dialogs.push(d); return 1; },
-      checkFolder: async () => ({ kind: 'available', current: '0.1.8', info: { version: '9.0.0', path: 'x', sha512: 'y' } }),
+      check: async () => '9.0.0',
+      install: async () => { throw new Error('should not install'); },
     });
-    await updater.checkInteractive();
+    await later.checkInteractive();
     expect(dialogs).toHaveLength(1);
+  });
 
-    const bad = harness(async () => { throw new UpdateError('folder-missing', 'D:\\missing'); });
-    await bad.updater.checkInteractive();
-    expect(bad.dialogs.at(-1)).toMatchObject({ level: 'error', message: 'Labeo Desk could not update.' });
-    expect(bad.dialogs.at(-1)?.detail).toContain('D:\\missing');
+  it('installs from GitHub on a packaged build and shows a failure', async () => {
+    const ok = harness(async () => '0.2.0', { packaged: true });
+    await ok.updater.checkInteractive();
+    expect(ok.installed).toEqual(['install']);
+    expect(ok.dialogs.map((d) => d.level)).toEqual(['question']);
 
-    const picked = none.updater.setFolder('D:\\updates');
-    expect(picked).toMatchObject({ folder: 'D:\\updates', isDefaultFolder: false, available: null });
-    expect(JSON.parse(readFileSync(path.join(none.dir, 'update-settings.json'), 'utf8'))).toEqual({ folder: 'D:\\updates' });
-    expect(none.updater.resetFolder().isDefaultFolder).toBe(true);
-    expect(none.updater.setFolder(null).folder).toBe(DEFAULT_UPDATE_FOLDER);
+    const errors: string[] = [];
+    const broken = harness(async () => '0.2.0', {
+      packaged: true,
+      install: async () => { throw new Error('signature mismatch'); },
+      log: { info() {}, warn() {}, error(message) { errors.push(message); } },
+    });
+    await broken.updater.checkInteractive();
+    expect(broken.dialogs.at(-1)?.detail).toContain('app log');
+    expect(errors).toContain('updater: failed');
+
+    const logged: string[] = [];
+    const startup = createUpdater({
+      version: '0.1.8',
+      log: { info(message) { logged.push(message); }, warn() {}, error() {} },
+      push: () => {},
+      choose: async () => 0,
+      check: async () => { throw new Error('offline'); },
+      install: async () => {},
+    });
+    startup.scheduleStartupCheck();
+    await new Promise((r) => setTimeout(r, 10_050));
+    expect(logged.some((line) => line.includes('startup check skipped'))).toBe(true);
   });
 });

@@ -1,0 +1,35 @@
+# Publishes a Windows NSIS installer to GitHub Releases when a v* tag is pushed.
+name: release
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Check version
+        run: node scripts/bundle-stage.mjs --check ${{ github.ref_name }}
+      - run: npm run build
+      - run: npm run bundle:stage
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Labeo Desk ${{ github.ref_name }}
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis

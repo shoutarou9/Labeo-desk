@@ -89,8 +89,6 @@
   --danger-solid: #F97066;
   --text-on-danger: #1A0504;
   --bg-hover: rgba(255, 255, 255, 0.045);
-  --caption-hover: rgba(255, 255, 255, 0.15);
-  --caption-active: rgba(255, 255, 255, 0.1);
   --bg-selected: rgba(255, 255, 255, 0.085);
   --agent-terminal: #E08A64;
   --agent-pointer: #8AA8FF;
@@ -122,8 +120,6 @@
     --danger-solid: #B42318;
     --text-on-danger: #FFFFFF;
     --bg-hover: rgba(24, 24, 27, 0.045);
-    --caption-hover: rgba(0, 0, 0, 0.1);
-    --caption-active: rgba(0, 0, 0, 0.16);
     --bg-selected: rgba(24, 24, 27, 0.08);
     --agent-terminal: #B5532F;
     --agent-pointer: #3B5FC4;
@@ -155,8 +151,6 @@
   --danger-solid: #B42318;
   --text-on-danger: #FFFFFF;
   --bg-hover: rgba(24, 24, 27, 0.045);
-  --caption-hover: rgba(0, 0, 0, 0.1);
-  --caption-active: rgba(0, 0, 0, 0.16);
   --bg-selected: rgba(24, 24, 27, 0.08);
   --agent-terminal: #B5532F;
   --agent-pointer: #3B5FC4;
