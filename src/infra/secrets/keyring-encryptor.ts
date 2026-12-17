@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { credentialManager } from './credential-manager';
 import type { CredentialEntryFactory, Encryptor } from './secret-store';
 
-const SERVICE = 'Labeo-Tauri';
+const SERVICE = process.env.LABEO_KEYRING_SERVICE || 'Labeo-Tauri';
 const ACCOUNT = 'data-key';
 
 function loadKey(credentials: CredentialEntryFactory): Buffer | null {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './tokens-lib.mjs';
 
-const IDS = ['claude-code', 'codex-cli', 'cursor-cli'];
+const IDS = ['claude-code', 'codex-cli', 'cursor-cli', 'grok-api'];
 const literal = new RegExp(`['"\`](${IDS.join('|')})['"\`]`);
 const hits = [];
 const walk = (dir) => {
