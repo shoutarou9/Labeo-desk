@@ -127,6 +127,12 @@ export class AgentPanel {
     return a?.status === 'ready' ? a.capabilities : null;
   }
 
+  /** The agent's https usage page, or null. */
+  usagePage(id: AgentId): string | null {
+    const url = this.d.adapters().find((a) => a.id === id)?.usagePage;
+    return typeof url === 'string' && url.startsWith('https://') ? url : null;
+  }
+
   list(): AgentView[] {
     return this.d.adapters().map((a) => {
       const av = this.cache.get(a.id) ?? null;
@@ -136,7 +142,7 @@ export class AgentPanel {
       const allowed = this.subscriptionAllowed(a);
       const desc = this.d.auth.describe(a.id);
       return {
-        id: a.id, displayName: a.displayName, mark: a.mark, models: a.models ?? [{ id: null, label: 'Default' }], availability: av,
+        id: a.id, hasUsagePage: this.usagePage(a.id) !== null, displayName: a.displayName, mark: a.mark, models: a.models ?? [{ id: null, label: 'Default' }], availability: av,
         auth: {
           mode: desc.mode, hasPastedKey: desc.hasPastedKey, hasSignedInKey: desc.hasSignedInKey,
           offersSignIn: key?.mode === 'api-key' && key.signIn !== null, signIn: this.d.signInState(a.id),

@@ -108,6 +108,7 @@ export function createCursorAdapter(opts: CursorAdapterOptions): AgentAdapter {
     mark: 'cursor',
     // Labeo chat: the @mention that picks this agent.
     mentions: ['cursor'],
+    usagePage: 'https://cursor.com/dashboard?tab=usage',
     // Fallback only: the real list comes from `Cursor.models.list()` at runtime (`listModels`). Default lets the worker
     // pick the best available (composer-2 → composer-1 → auto).
     models: [{ id: null, label: 'Default', effortUnsupported: true }, { id: 'auto', label: 'Auto', effortUnsupported: true }],

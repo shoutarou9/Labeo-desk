@@ -11,7 +11,6 @@ import type { AgentView, CheckpointTurnView } from '../../../core/types/task-vie
 import type { LabeoItemView, LabeoModelPick, LabeoModelPicks } from '../../../core/types/labeo-chat';
 import { t, type CopyKey } from '../../../shared/copy/catalogue';
 import { call } from '../../api';
-import { usagePageFor } from '../../../shared/usage-links';
 import type { FallbackReason } from '../../../core/types/labeo-chat';
 import { AgentMark, Icon, LucideIcon } from '../../design-system/icons';
 import { DecisionCard } from '../tasks/DecisionCard';
@@ -232,7 +231,7 @@ function HandoffCard({ h, until, agents, fromName, onAnswered, onOpenSettings, o
         <p className="notice notice-error small row wrap" role="alert" data-testid="labeo-blocked" data-blocked={h.blocked}>
           <LucideIcon name="triangleAlert" size={12} />
           <span>{h.agentName}: {L(h.blocked === 'usage-limit' ? 'labeo.blockedUsageLimit' : 'labeo.blockedNotSignedIn')}</span>
-          {h.blocked === 'usage-limit' && usagePageFor(h.agentId) ? (
+          {h.blocked === 'usage-limit' && agents.some((a) => a.id === h.agentId && a.hasUsagePage) ? (
             <Button variant="secondary" size="sm" icon={ExternalLink} data-testid="labeo-blocked-usage" onClick={() => { void call('agents:open-usage', { agentId: h.agentId }); }}>{L('settings.viewUsage')}</Button>
           ) : null}
           {h.blocked === 'not-signed-in' ? (

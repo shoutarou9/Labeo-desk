@@ -87,6 +87,7 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
     listModels: (host, ctx) => listClaudeModels(host, ctx),
     // Labeo chat: the @mention that picks this agent.
     mentions: ['claude'],
+    usagePage: 'https://claude.ai/settings/usage',
     ask: (host, ctx, prompt) => askClaude(host, ctx, prompt),
     contractVersion: 2,
     authModes: CLAUDE_AUTH_MODES,

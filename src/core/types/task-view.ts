@@ -155,6 +155,8 @@ export interface NewTaskRequest {
 
 export interface AgentView {
   readonly id: AgentId;
+  /** True when this agent has an https usage page main can open. */
+  readonly hasUsagePage?: boolean;
   readonly displayName: string;
   readonly mark: AgentMark;
   /** The composer's model menu (first = the agent's default). */

@@ -9,7 +9,6 @@ import type { AgentId, DecisionId, NotificationId, ProjectId, RuleSetId, TaskId 
 import type { composeHeadless } from './headless';
 import type { Integrations } from './integrations';
 import { isLooseRoot, recentWithoutLoose } from '../infra/db/recent-folders-store';
-import { usagePageFor } from '../shared/usage-links';
 import { summarizeUsage } from '../core/usage/usage-stats';
 
 export interface UiPorts {
@@ -82,9 +81,9 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
       if (st.status !== 'waiting-for-browser' || !/^https:\/\//i.test(st.loginUrl)) return false; // https only, on a click
       return ui.openExternal(st.loginUrl);
     },
-    // Only the allowlisted vendor usage page for that agent (src/shared/usage-links.ts); the renderer never sends a URL.
+    // Only that agent's https usage page; the renderer never sends a URL.
     'agents:open-usage': async (r) => {
-      const url = usagePageFor(r.agentId);
+      const url = s.agentPanel.usagePage(agent(r.agentId));
       return url ? ui.openExternal(url) : false;
     },
     'tasks:list': () => s.taskView.list(),

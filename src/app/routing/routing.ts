@@ -11,9 +11,6 @@ import type { AgentId } from '../../core/types/primitives';
 import type { FailoverReason } from '../../core/types/task';
 import type { Tier } from './classifier';
 
-export const CLAUDE_ID = 'claude-code' as AgentId;
-export const CURSOR_ID = 'cursor-cli' as AgentId;
-
 type Family = 'haiku' | 'sonnet' | 'opus';
 const TIER_FAMILY: Record<Tier, Family> = { light: 'haiku', normal: 'sonnet', heavy: 'sonnet' };
 
@@ -36,10 +33,10 @@ export interface TurnPlan {
   readonly routed: boolean;
 }
 
-/** The models for one turn of `agentId` at `tier`. `explicit` = the model set on the chat (wins over routing). */
-export function planTurn(agentId: AgentId, tier: Tier, explicit: string | null, models: readonly ModelOption[] | null): TurnPlan {
+/** The models for one turn. `tiered` is the agent that picks haiku, sonnet, and opus. `explicit` wins over routing. */
+export function planTurn(tiered: boolean, tier: Tier, explicit: string | null, models: readonly ModelOption[] | null): TurnPlan {
   if (explicit) return { model: explicit, planModel: null, routed: false };
-  if (agentId !== CLAUDE_ID) return { model: null, planModel: null, routed: false };
+  if (!tiered) return { model: null, planModel: null, routed: false };
   return {
     model: resolveClaudeModel(TIER_FAMILY[tier], models),
     planModel: tier === 'heavy' ? resolveClaudeModel('opus', models) : null,
@@ -71,9 +68,9 @@ export function needsEscalation(report: AgentRunReport, testsFailed = false): bo
   return CANNOT_COMPLETE.test(msg) || reportsTestFailure(msg);
 }
 
-/** Escalate only on Claude (Cursor has one model for every tier), only once, only below heavy, never on an explicit model. */
-export function escalationTier(agentId: AgentId, tier: Tier, plan: TurnPlan, alreadyEscalated: boolean): Tier | null {
-  if (alreadyEscalated || !plan.routed || agentId !== CLAUDE_ID) return null;
+/** Escalate only when this turn's model was routed, only once, only below heavy. */
+export function escalationTier(tier: Tier, plan: TurnPlan, alreadyEscalated: boolean): Tier | null {
+  if (alreadyEscalated || !plan.routed) return null;
   return nextTier(tier);
 }
 
@@ -183,6 +180,6 @@ export function decideNext(s: TurnState, report: AgentRunReport, ctx: { readonly
     return { kind: 'implement', plan: text || null };
   }
   if (!needsEscalation(report) || !report.sessionRef) return { kind: 'stop' };
-  const up = escalationTier(s.agentId, s.tier, s.plan, s.escalated);
+  const up = escalationTier(s.tier, s.plan, s.escalated);
   return up ? { kind: 'escalate', tier: up } : { kind: 'stop' };
 }

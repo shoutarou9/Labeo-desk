@@ -5,7 +5,9 @@ import type { AgentAdapter, ModelOption } from '../../core/types/adapter';
 import type { AgentId, TaskId } from '../../core/types/primitives';
 import { CLAUDE_AUTH_MODES } from '../../adapters/claude-code/capabilities';
 import { RunOrchestrator } from '../orchestrator/run-orchestrator';
-import { CLAUDE_ID, planTurn } from './routing';
+import { planTurn } from './routing';
+
+const CLAUDE_ID = 'claude-code' as AgentId;
 
 const READY = { status: 'ready', version: '2.1.0', executable: 'C:\\bin\\claude.exe', auth: { kind: 'signed-in', method: 'subscription-login' }, capabilities: {} };
 const MODELS: ModelOption[] = [{ id: null, label: 'Default' }, { id: 'claude-haiku-5-5', label: 'Haiku' }, { id: 'claude-sonnet-5-5', label: 'Sonnet' }, { id: 'claude-opus-5-5', label: 'Opus' }];
@@ -103,7 +105,7 @@ describe('model list off the hot path', () => {
   it('routing uses aliases while the list is not ready, without waiting', async () => {
     const { orch } = setup({ listModels: () => new Promise(() => {}) }); // never arrives
     expect(orch.cachedModels(CLAUDE_ID)).toBeNull();
-    expect(planTurn(CLAUDE_ID, 'heavy', null, orch.cachedModels(CLAUDE_ID))).toEqual({ model: 'sonnet', planModel: 'opus', routed: true });
+    expect(planTurn(true, 'heavy', null, orch.cachedModels(CLAUDE_ID))).toEqual({ model: 'sonnet', planModel: 'opus', routed: true });
   });
   it('a failed fetch is not cached as a fresh list, and the next call tries again', async () => {
     const builtin: ModelOption[] = [{ id: null, label: 'Default' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }];
@@ -134,6 +136,6 @@ describe('model list off the hot path', () => {
     await flush();
     expect(listModels).toHaveBeenCalledTimes(1);
     expect(orch.cachedModels(CLAUDE_ID)).toEqual(MODELS);
-    expect(planTurn(CLAUDE_ID, 'light', null, orch.cachedModels(CLAUDE_ID))).toMatchObject({ model: 'claude-haiku-5-5' });
+    expect(planTurn(true, 'light', null, orch.cachedModels(CLAUDE_ID))).toMatchObject({ model: 'claude-haiku-5-5' });
   });
 });

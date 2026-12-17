@@ -20,7 +20,7 @@ import { guardSession } from '../../core/lifecycle/session-guard';
 import type { AgentId, AgentSessionRef } from '../../core/types/primitives';
 import { classify, countFileRefs, type ClassifierSource, type Tier } from '../routing/classifier';
 import {
-  CLAUDE_ID, decideNext, ESCALATE_MESSAGE, failoverReasonOf, failoverSeed, implementMessage, isFailoverOutcome,
+  decideNext, ESCALATE_MESSAGE, failoverReasonOf, failoverSeed, implementMessage, isFailoverOutcome,
   planInstruction, planTurn, reportsTestFailure, type TurnPlan, type TurnState,
 } from '../routing/routing';
 
@@ -399,12 +399,13 @@ export class RunOrchestrator {
     };
     // The readiness check is awaited first (shared with the app-start warm-up), outside the classifier's timeout:
     // the 3 s budget covers the haiku call only.
-    const ready = this.d.routing?.agentIds.includes(CLAUDE_ID) && this.d.adapters.get(CLAUDE_ID)?.ask ? await this.warmUp(CLAUDE_ID) : null;
+    const askId = (this.d.routing?.agentIds ?? []).find((id) => this.d.adapters.get(id)?.ask) ?? null;
+    const ready = askId ? await this.warmUp(askId) : null;
     const t0 = Date.now();
-    const c = await classify(text, signals, ready ? (p) => this.ask(CLAUDE_ID, p) : null, this.d.routing?.classifyTimeoutMs);
+    const c = await classify(text, signals, ready && askId ? (p) => this.ask(askId, p) : null, this.d.routing?.classifyTimeoutMs);
     const classifierMs = Date.now() - t0;
     const models = task.model ? null : this.cachedModels(agentId);
-    return { tier: c.tier, source: c.source, classifierMs, plan: planTurn(agentId, c.tier, task.model ?? null, models) };
+    return { tier: c.tier, source: c.source, classifierMs, plan: planTurn(Boolean(this.d.adapters.get(agentId)?.ask), c.tier, task.model ?? null, models) };
   }
 
   /** Agents that can run now: installed, ready and signed in (same checks as a run start). */
@@ -701,7 +702,7 @@ export class RunOrchestrator {
         if (!prepared) break;
         failedOver = true;
         slot = prepared;
-        plan = { ...planTurn(action.agentId, tier, null, this.cachedModels(action.agentId)), planModel: null }; // no cross-agent plan → implement handoff
+        plan = { ...planTurn(Boolean(this.d.adapters.get(action.agentId)?.ask), tier, null, this.cachedModels(action.agentId)), planModel: null }; // no cross-agent plan → implement handoff
         const request = next.kind === 'follow-up' ? next.message : task.instruction;
         step = { mode: { kind: 'fresh', instruction: failoverSeed(task.instruction, this.d.routing?.summary?.(taskId) ?? '', request, { files: this.d.routing?.changedFiles?.(taskId) ?? [] }) }, model: plan.model, planOnly: false };
         say('status', `Continuing with ${action.agentId} (the other agent stopped).`);
@@ -712,7 +713,7 @@ export class RunOrchestrator {
       } else {
         escalated = true;
         tier = action.tier;
-        plan = planTurn(slot.agentId, tier, null, this.cachedModels(slot.agentId));
+        plan = planTurn(Boolean(this.d.adapters.get(slot.agentId)?.ask), tier, null, this.cachedModels(slot.agentId));
         const cont: RunSpec['mode'] = { kind: 'resume', sessionRef: report.sessionRef!, message: ESCALATE_MESSAGE };
         step = plan.planModel
           ? { mode: withText(cont, planInstruction), model: plan.planModel, planOnly: true }

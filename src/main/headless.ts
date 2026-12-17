@@ -294,7 +294,7 @@ export function composeHeadless(o: HeadlessOptions) {
   // A succeeded run may create or update a skill in the background. enqueue returns immediately, so this consumer
   // does not wait on the model and does not block the chat. The outcome line never includes the conversation.
   const skillReview = new SkillReviewService({
-    orchestrator, agents: { get: (id) => registry.get(id) ?? null }, labeoChat, skills, redactor, clock, activity, uow,
+    orchestrator, agents: { get: (id) => registry.get(id) ?? null, ids: () => [...registry.keys()] as AgentId[] }, labeoChat, skills, redactor, clock, activity, uow,
     transcript: (runId) => {
       try { return fs.readFileSync(path.join(paths.runs, runId, 'transcript.jsonl'), 'utf8'); } catch { return ''; }
     },

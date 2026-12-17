@@ -2,7 +2,6 @@
 // or written into the chat. Failures and timeouts are dropped. Reviews run one at a time; enqueue returns immediately
 // so the outbox (and the chat) never wait.
 import type { Uow } from '../orchestrator/run-orchestrator';
-import { CLAUDE_ID } from '../routing/routing';
 import type { AgentId, RunId, TaskId } from '../../core/types/primitives';
 
 const REVIEW_TIMEOUT_MS = 45_000;
@@ -146,7 +145,7 @@ export class SkillReviewService {
 
   constructor(private readonly d: {
     readonly orchestrator: { ask(agentId: AgentId, prompt: string, timeoutMs?: number): Promise<string | null> };
-    readonly agents: { get(id: AgentId): { readonly ask?: unknown } | null };
+    readonly agents: { get(id: AgentId): { readonly ask?: unknown } | null; ids(): readonly AgentId[] };
     readonly labeoChat: { chatOfTask(taskId: TaskId): { readonly id: string; readonly title: string } | null };
     readonly skills: {
       list(): readonly { readonly name: string; readonly description: string }[];
@@ -195,8 +194,7 @@ export class SkillReviewService {
 
   private reviewer(agentId: AgentId): AgentId | null {
     if (this.d.agents.get(agentId)?.ask) return agentId;
-    if (agentId !== CLAUDE_ID && this.d.agents.get(CLAUDE_ID)?.ask) return CLAUDE_ID;
-    return null;
+    return this.d.agents.ids().find((id) => id !== agentId && this.d.agents.get(id)?.ask) ?? null;
   }
 
   private async review(job: { readonly runId: RunId; readonly taskId: TaskId }): Promise<void> {

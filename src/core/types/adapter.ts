@@ -83,6 +83,8 @@ export interface AgentAdapter {
   listModels?(host: AdapterHost, ctx: ModelListContext): Promise<readonly ModelOption[]>;
   /** Labeo chat: `@word`s at the start of a message that send it straight to this agent ("claude", "cursor"). */
   readonly mentions?: readonly string[];
+  /** Vendor page for this account's usage. https only. Absent: Settings has no usage link for this agent. */
+  readonly usagePage?: string;
   /**
    * Optional: one short, tool-less model call that returns the reply text (Labeo chat routing). Same executable and
    * auth as a run, no tools, no MCP servers, no settings files, one turn. Spends a few tokens. Throws on failure.

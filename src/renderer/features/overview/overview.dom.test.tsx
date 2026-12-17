@@ -7,7 +7,7 @@ import type { UsageEvent, UsageQuery, UsageSummary } from '../../../core/types/u
 import { installFakeApi, type FakeApi } from '../../fake-api.test-util';
 import { chartTicks, heatLevel, heatmapDays, monotonePath, Overview, pageList, percentChange, sortGroups } from './Overview';
 
-const agent = (id: string, displayName: string, mark: AgentView['mark']): AgentView => ({ id: id as never, displayName, mark } as unknown as AgentView);
+const agent = (id: string, displayName: string, mark: AgentView['mark']): AgentView => ({ id: id as never, displayName, mark, hasUsagePage: true } as unknown as AgentView);
 const AGENTS = [agent('claude-code', 'Claude Code', 'claude'), agent('cursor-cli', 'Cursor', 'cursor')];
 
 const day = (date: string, tokens = 0, runs = 0) => ({ date, tokens, runs, costUsd: null });

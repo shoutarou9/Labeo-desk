@@ -7,7 +7,6 @@ import {
 import type { AgentView } from '../../../core/types/task-view';
 import type { UsageDay, UsageGroupRow, UsageLeader, UsageRange, UsageSeriesDay, UsageSummary, UsageTotals } from '../../../core/types/usage';
 import { t, type CopyKey } from '../../../shared/copy/catalogue';
-import { usagePageFor } from '../../../shared/usage-links';
 import { Button } from '../../design-system/Button';
 import { AgentMark, Icon } from '../../design-system/icons';
 import { useLocale } from '../labeo/hooks';
@@ -399,7 +398,7 @@ function Heatmap({ days: all, range, stats, fmt, L }: { days: readonly UsageDay[
 
 function VendorLinks({ agents, L }: { agents: readonly AgentView[]; L: Tr }) {
   const [failed, setFailed] = useState(false);
-  const linked = agents.filter((a) => usagePageFor(a.id) !== null);
+  const linked = agents.filter((a) => a.hasUsagePage);
   if (linked.length === 0) return null;
   return (
     <div className="row wrap ov-vendor-links" data-testid="usage-vendor-links">

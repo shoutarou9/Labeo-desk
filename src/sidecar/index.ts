@@ -3,8 +3,8 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentId, RunId, TaskId, WorkspaceId } from '../core/types/primitives';
-import { createClaudeCodeAdapter } from '../adapters/claude-code';
+import type { RunId, TaskId, WorkspaceId } from '../core/types/primitives';
+import { CLAUDE_AGENT_ID, createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
 import { createKeyringEncryptor } from '../infra/secrets/keyring-encryptor';
@@ -507,7 +507,7 @@ async function main(): Promise<void> {
   try { await services.startup; } catch (e) { log.error('chat import failed', { error: e }); }
   write({ scheduler: 'ready' });
 
-  void services.orchestrator.warmUp('claude-code' as AgentId).catch(() => {});
+  void services.orchestrator.warmUp(CLAUDE_AGENT_ID).catch(() => {});
   void services.agentPanel.refresh();
   void services.agentPanel.refreshAccounts().catch(() => {});
   updater.scheduleStartupCheck();

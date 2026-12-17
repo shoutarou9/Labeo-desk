@@ -5,9 +5,12 @@ import type { AgentId, AgentSessionRef, RunId } from '../../core/types/primitive
 import { RunOrchestrator } from '../orchestrator/run-orchestrator';
 import { buildClassifierPrompt, classify, classifyByRules, heavySignal, parseClassification, type ClassifierSignals } from './classifier';
 import {
-  CLAUDE_ID, CURSOR_ID, chatSummary, decideNext, failoverReasonOf, failoverSeed, needsEscalation, planTurn, resolveClaudeModel, type TurnState,
+  chatSummary, decideNext, failoverReasonOf, failoverSeed, needsEscalation, planTurn, resolveClaudeModel, type TurnState,
 } from './routing';
 import { implementationAgent } from '../../shared/routing/implementation-agent';
+
+const CLAUDE_ID = 'claude-code' as AgentId;
+const CURSOR_ID = 'cursor-cli' as AgentId;
 
 const calm: ClassifierSignals = { filesReferenced: 0, lastRunErrored: false, testsFailed: false, previousEscalated: false, conversationLength: 0 };
 const ref = 'sess-1' as AgentSessionRef;
@@ -114,36 +117,36 @@ describe('classifier: design-first and multi-screen builds are heavy', () => {
 describe('routing: tier → model', () => {
   const listed: ModelOption[] = [{ id: null, label: 'Default' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }];
   it('Claude: light haiku, normal sonnet, heavy plan opus → implement sonnet', () => {
-    expect(planTurn(CLAUDE_ID, 'light', null, listed)).toEqual({ model: 'haiku', planModel: null, routed: true });
-    expect(planTurn(CLAUDE_ID, 'normal', null, listed)).toEqual({ model: 'sonnet', planModel: null, routed: true });
-    expect(planTurn(CLAUDE_ID, 'heavy', null, listed)).toEqual({ model: 'sonnet', planModel: 'opus', routed: true });
+    expect(planTurn(true, 'light', null, listed)).toEqual({ model: 'haiku', planModel: null, routed: true });
+    expect(planTurn(true, 'normal', null, listed)).toEqual({ model: 'sonnet', planModel: null, routed: true });
+    expect(planTurn(true, 'heavy', null, listed)).toEqual({ model: 'sonnet', planModel: 'opus', routed: true });
   });
   it('Claude: uses the SDK list ids, else the CLI aliases', () => {
     const full: ModelOption[] = [{ id: null, label: 'Default' }, { id: 'claude-haiku-5-5', label: 'Haiku' }, { id: 'claude-opus-5-5', label: 'Opus' }];
     expect(resolveClaudeModel('haiku', full)).toBe('claude-haiku-5-5');
     expect(resolveClaudeModel('sonnet', full)).toBe('sonnet'); // not listed → alias
-    expect(planTurn(CLAUDE_ID, 'heavy', null, null)).toEqual({ model: 'sonnet', planModel: 'opus', routed: true });
+    expect(planTurn(true, 'heavy', null, null)).toEqual({ model: 'sonnet', planModel: 'opus', routed: true });
     // Ambiguous (two opus rows): alias, never a guess.
     expect(resolveClaudeModel('opus', [{ id: 'claude-opus-4', label: 'a' }, { id: 'claude-opus-5', label: 'b' }])).toBe('opus');
   });
   it('Cursor: its own default for every tier', () => {
-    for (const t of ['light', 'normal', 'heavy'] as const) expect(planTurn(CURSOR_ID, t, null, [{ id: 'gpt-x', label: 'x' }])).toEqual({ model: null, planModel: null, routed: false });
+    for (const t of ['light', 'normal', 'heavy'] as const) expect(planTurn(false, t, null, [{ id: 'gpt-x', label: 'x' }])).toEqual({ model: null, planModel: null, routed: false });
   });
   it('a model set on the chat always wins', () => {
-    expect(planTurn(CLAUDE_ID, 'heavy', 'claude-opus-5-5', null)).toEqual({ model: 'claude-opus-5-5', planModel: null, routed: false });
-    expect(planTurn(CURSOR_ID, 'light', 'composer-2', null)).toEqual({ model: 'composer-2', planModel: null, routed: false });
+    expect(planTurn(true, 'heavy', 'claude-opus-5-5', null)).toEqual({ model: 'claude-opus-5-5', planModel: null, routed: false });
+    expect(planTurn(false, 'light', 'composer-2', null)).toEqual({ model: 'composer-2', planModel: null, routed: false });
   });
 });
 
 describe('routing: escalation and failover', () => {
   const base = (over: Partial<TurnState> = {}): TurnState => ({
-    agentId: CLAUDE_ID, tier: 'light', plan: planTurn(CLAUDE_ID, 'light', null, null), planning: false, escalated: false, failedOver: false, ...over,
+    agentId: CLAUDE_ID, tier: 'light', plan: planTurn(true, 'light', null, null), planning: false, escalated: false, failedOver: false, ...over,
   });
   const ctx = { stopped: false, connected: [CLAUDE_ID, CURSOR_ID] };
 
   it('escalates one tier when the run says it cannot complete or tests fail', () => {
     expect(decideNext(base(), rep({ kind: 'completed' }, "I couldn't complete the change."), ctx)).toEqual({ kind: 'escalate', tier: 'normal' });
-    expect(decideNext(base({ tier: 'normal', plan: planTurn(CLAUDE_ID, 'normal', null, null) }), rep({ kind: 'completed' }, 'The tests still fail in auth.spec.ts.'), ctx)).toEqual({ kind: 'escalate', tier: 'heavy' });
+    expect(decideNext(base({ tier: 'normal', plan: planTurn(true, 'normal', null, null) }), rep({ kind: 'completed' }, 'The tests still fail in auth.spec.ts.'), ctx)).toEqual({ kind: 'escalate', tier: 'heavy' });
     expect(needsEscalation(rep({ kind: 'completed' }, 'Done. All tests pass.'))).toBe(false);
   });
   it('at most one escalation per turn', () => {
@@ -151,9 +154,9 @@ describe('routing: escalation and failover', () => {
   });
   it('no escalation at heavy, on Cursor, or with an explicit chat model', () => {
     const fail = rep({ kind: 'completed' }, 'Tests are failing.');
-    expect(decideNext(base({ tier: 'heavy', plan: planTurn(CLAUDE_ID, 'heavy', null, null) }), fail, ctx).kind).toBe('stop');
-    expect(decideNext(base({ agentId: CURSOR_ID, plan: planTurn(CURSOR_ID, 'light', null, null) }), fail, ctx).kind).toBe('stop');
-    expect(decideNext(base({ plan: planTurn(CLAUDE_ID, 'light', 'haiku', null) }), fail, ctx).kind).toBe('stop');
+    expect(decideNext(base({ tier: 'heavy', plan: planTurn(true, 'heavy', null, null) }), fail, ctx).kind).toBe('stop');
+    expect(decideNext(base({ agentId: CURSOR_ID, plan: planTurn(false, 'light', null, null) }), fail, ctx).kind).toBe('stop');
+    expect(decideNext(base({ plan: planTurn(true, 'light', 'haiku', null) }), fail, ctx).kind).toBe('stop');
   });
   it('plan step → implement with the written plan', () => {
     expect(decideNext(base({ planning: true, tier: 'heavy' }), rep({ kind: 'completed' }, '1. Change a.ts\n2. Test'), ctx)).toEqual({ kind: 'implement', plan: '1. Change a.ts\n2. Test' });
@@ -169,7 +172,7 @@ describe('routing: escalation and failover', () => {
   });
   it('Cursor quota (the live usage-limit error) fails over to Claude with the handoff, and never loops', () => {
     const quota = rep({ kind: 'agent-error', category: errorCategoryOf({ message: "Increase limits for faster responses You're out of usage. Switch to Auto, or ask your admin to increase your limit to continue.", code: null }), message: 'out of usage' });
-    const onCursor = base({ agentId: CURSOR_ID, plan: planTurn(CURSOR_ID, 'light', null, null) });
+    const onCursor = base({ agentId: CURSOR_ID, plan: planTurn(false, 'light', null, null) });
     expect(decideNext(onCursor, quota, { stopped: false, connected: [CLAUDE_ID, CURSOR_ID] })).toEqual({ kind: 'failover', agentId: CLAUDE_ID });
     expect(failoverReasonOf(quota.outcome)).toBe('usage-limit');
     // The failover session starts from the handoff: task, chat summary, files changed and this request.

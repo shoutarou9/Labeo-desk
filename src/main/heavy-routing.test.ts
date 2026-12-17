@@ -9,7 +9,9 @@ import { composeHeadless } from './headless';
 import { createFakeAdapter } from '../adapters/fake/fake-adapter';
 import { FAKE_AGENT, SUPERVISOR, TSX_RUNNER } from '../infra/process/test-host.test-util';
 import type { AgentEvent, AgentSession, RunSpec } from '../core/types/adapter';
-import { CLAUDE_ID } from '../app/routing/routing';
+import type { AgentId } from '../core/types/primitives';
+
+const CLAUDE_ID = 'claude-code' as AgentId;
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'labeo heavy '));
 afterAll(async () => { for (let i = 0; i < 20; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 250)); } } });

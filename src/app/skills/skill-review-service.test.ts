@@ -4,10 +4,10 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AgentId, RunId, TaskId } from '../../core/types/primitives';
 import type { Uow } from '../orchestrator/run-orchestrator';
-import { CLAUDE_ID } from '../routing/routing';
 import { createSkillStore } from '../../infra/skills/skill-store';
 import { SkillReviewService, buildReviewPrompt, parseReviewOps, recentExchange, reviewConversation, usedSkillNames } from './skill-review-service';
 
+const CLAUDE_ID = 'claude-code' as AgentId;
 const CURSOR = 'cursor-cli' as AgentId;
 const taskId = 'task-1' as TaskId;
 const runId = 'run-1' as RunId;
@@ -128,6 +128,7 @@ describe('SkillReviewService', () => {
         ask: async (id, prompt) => { asked.push(id); return o.ask ? o.ask(id, prompt) : '{"ops":[]}'; },
       },
       agents: {
+        ids: () => [CLAUDE_ID, CURSOR],
         get: (id) => {
           if (id === agentId && o.hasAgentAsk !== false && id !== CURSOR) return { ask: true };
           if (id === CURSOR) return o.hasAgentAsk && id === agentId ? { ask: true } : {};

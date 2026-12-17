@@ -1,13 +1,18 @@
-// "View usage" (Settings → Agents, and the note on a turn that hit a usage limit): main opens only the allowlisted vendor
-// page for the agent id it is given. The renderer never sends a URL.
+// "View usage" (Settings → Agents, and the note on a turn that hit a usage limit): main opens only the agent's https
+// usage page. The renderer never sends a URL.
 import { describe, expect, it } from 'vitest';
 import { buildHandlers, type UiPorts } from './ipc-handlers';
-import { USAGE_PAGES } from '../shared/usage-links';
+
+const PAGES: Record<string, string> = {
+  'cursor-cli': 'https://cursor.com/dashboard?tab=usage',
+  'claude-code': 'https://claude.ai/settings/usage',
+};
 
 function handlers() {
   const opened: string[] = [];
   const ui = { openExternal: async (url: string) => { opened.push(url); return true; } } as unknown as UiPorts;
-  return { h: buildHandlers({} as never, ui), opened };
+  const services = { agentPanel: { usagePage: (id: string) => Object.prototype.hasOwnProperty.call(PAGES, id) ? PAGES[id]! : null } } as never;
+  return { h: buildHandlers(services, ui), opened };
 }
 
 describe('agents:open-usage', () => {
@@ -26,6 +31,6 @@ describe('agents:open-usage', () => {
   });
 
   it('every allowlisted page is https', () => {
-    for (const url of Object.values(USAGE_PAGES)) expect(url.startsWith('https://')).toBe(true);
+    for (const url of Object.values(PAGES)) expect(url.startsWith('https://')).toBe(true);
   });
 });

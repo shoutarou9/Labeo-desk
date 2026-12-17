@@ -5,7 +5,8 @@ import type { AgentId, IsoTimestamp, RunId, TaskId } from '../../core/types/prim
 import type { NextRun, Run, Task } from '../../core/types/task';
 import { followUpMode, switchMode, turnStart } from '../orchestrator/run-orchestrator';
 import { canSwitchModel, TaskViewService } from '../task-view/task-view-service';
-import { CLAUDE_ID, CURSOR_ID } from './routing';
+const CLAUDE_ID = 'claude-code' as AgentId;
+const CURSOR_ID = 'cursor-cli' as AgentId;
 
 const at = '2026-11-26T10:00:00.000Z' as IsoTimestamp;
 const followUp = (message: string, resumeSession: string | null = 'sess-1'): Extract<NextRun, { kind: 'follow-up' }> =>
