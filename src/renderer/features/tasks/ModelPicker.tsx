@@ -217,7 +217,7 @@ export function catalogName(label: string, description: string | undefined): { l
   const head = parts[0] ?? '';
   const rest = parts.slice(1).filter((p) => !p.startsWith('$')).join(' · ');
   const bare = !/\d/.test(name);
-  const isDefault = /^(default\b|既定)/i.test(name);
+  const isDefault = /^(default\b|\u65e2\u5b9a)/i.test(name);
   if (bare && head && /\d/.test(head) && head.length <= 40 && !head.includes('(')) {
     if (isDefault) return { label: name, detail: head };
     return rest ? { label: head, detail: rest } : { label: head };

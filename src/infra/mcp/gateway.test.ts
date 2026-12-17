@@ -120,7 +120,8 @@ describe('Labeo MCP gateway', () => {
     const ep = await open(gw, 'g4');
     const pipe = ep.env.LABEO_MCP_PIPE ?? '';
     const sddl = execFileSync(SUPERVISOR, ['pipe-sddl', pipe], { encoding: 'utf8' }).trim();
-    expect(sddl).toMatch(/^D:P\(A;;FA;;;S-1-5-21-[\d-]+\)\(A;;FA;;;SY\)$/); // this user and SYSTEM; no Everyone, no Anonymous
+    // This user and SYSTEM. A normal account is S-1-5-21-…; the built-in Administrator (GitHub's runner) prints as LA.
+    expect(sddl).toMatch(/^D:P\(A;;FA;;;(?:S-1-5-21-[\d-]+|LA)\)\(A;;FA;;;SY\)$/);
     expect(JSON.parse(execFileSync(SUPERVISOR, ['pipe-probe-other', pipe], { encoding: 'utf8' }))).toEqual({ read: 'denied', write: 'denied' });
     const after = await callMcpTools(relay(ep.env), [{ tool: 'labeo_report_progress', args: { message: 'still works for this user' } }]);
     expect(after.results[0]?.isError).toBe(false);

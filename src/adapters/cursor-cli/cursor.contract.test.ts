@@ -68,7 +68,7 @@ describe('cursor adapter specifics', () => {
     const { session } = await startOn(work, { instruction: 'scenario:options', labeoMcp: gw.endpoint });
     const seen = JSON.parse(finalOf(await drain(session))?.finalMessage ?? '{}') as Record<string, unknown>;
     expect(seen).toMatchObject({
-      apiKeyPassed: true, envKeyLeft: false, sandbox: true, autoReview: true, reported: null, settingSources: ['project', 'user'],
+      apiKeyPassed: true, envKeyLeft: false, sandbox: process.platform !== 'win32', autoReview: true, reported: null, settingSources: ['project', 'user'],
       model: 'composer-2', hasTree: false, cwd: work, mcpEnvLeft: false,
     });
     expect(seen.disallowed).toEqual([]);
@@ -86,7 +86,8 @@ describe('cursor adapter specifics', () => {
     expect(fs.existsSync(path.join(work, 'old.txt'))).toBe(false);
   });
 
-  it('where the sandbox is unsupported the run fails with the SDK message; it never runs unsandboxed', async () => {
+  // Windows never sends sandboxOptions (the SDK cannot start one there). This case is the macOS and Linux refusal.
+  it.skipIf(process.platform === 'win32')('where the sandbox is unsupported the run fails with the SDK message; it never runs unsandboxed', async () => {
     const work = real(tempDir('labeo nosandbox-'));
     const ops = `ops=${JSON.stringify([{ op: 'write', path: 'b.txt' }])}`;
     const ev = await drain((await startOn(work, { instruction: `scenario:writes ${ops}` })).session);
