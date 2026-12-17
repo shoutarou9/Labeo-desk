@@ -3,6 +3,7 @@
 // elements only (never innerHTML), so agent text can't inject markup. Links open through the browser's default
 // handling with rel="noreferrer"; only http(s) and mailto links become anchors.
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { t } from '../../shared/copy/catalogue';
 
 type Block =
   | { kind: 'heading'; level: number; text: string }
@@ -278,7 +279,7 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
         <pre className="md-pre" data-lang={lang || undefined}><code>{highlight(lang, shown)}</code></pre>
         {long && !open ? <div className="md-pre-fade" /> : null}
       </div>
-      {long ? <button type="button" className="md-code-more" onClick={() => setOpen((v) => !v)}>{open ? '折りたたむ' : `すべて表示（全${lines.length}行）`}</button> : null}
+      {long ? <button type="button" className="md-code-more" onClick={() => setOpen((v) => !v)}>{open ? t('markdown.fold') : t('markdown.showAll', { n: String(lines.length) })}</button> : null}
     </div>
   );
 }

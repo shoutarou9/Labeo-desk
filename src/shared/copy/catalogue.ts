@@ -23,6 +23,8 @@ export interface Catalogue {
     | 'section' | 'version' | 'checkNow' | 'badge' | 'badgeTitle' | 'checking'>;
   readonly nav: Entries<'home' | 'tasks' | 'projects' | 'settings' | 'skip' | 'overview'>;
   readonly common: Entries<'loading' | 'error' | 'tryAgain' | 'cancel' | 'close' | 'back' | 'save' | 'remove' | 'readOnly' | 'readWrite' | 'minimize' | 'maximize' | 'restore'>;
+  /** Folded fenced code blocks in Markdown replies. */
+  readonly markdown: Entries<'fold' | 'showAll'>;
   readonly crash: Entries<'title' | 'reload' | 'copy' | 'copied' | 'copyFailed'>;
   readonly group: Entries<TaskGroup | 'all'>;
   readonly status: Entries<TaskStatus>;
@@ -106,6 +108,7 @@ export const en: Catalogue = {
   },
   nav: { home: 'Home', tasks: 'Chats', projects: 'Projects', settings: 'Settings', skip: 'Skip to content', overview: 'Overview' },
   common: { loading: 'Loading…', error: 'Something went wrong. Try again.', tryAgain: 'Try again', cancel: 'Cancel', close: 'Close', back: 'Back', save: 'Save', remove: 'Remove', readOnly: 'Read only', readWrite: 'Read and write', minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore' },
+  markdown: { fold: 'Collapse', showAll: 'Show all ({n} lines)' },
   crash: { title: 'Something went wrong.', reload: 'Reload', copy: 'Copy details', copied: 'Copied', copyFailed: 'Could not copy' },
   group: { all: 'All', draft: 'Draft', running: 'Running', 'needs-decision': 'Needs you', waiting: 'Waiting', done: 'Done', failed: 'Failed', cancelled: 'Cancelled' },
   status: {
@@ -389,6 +392,7 @@ export const ja: Overlay = {
   },
   nav: { overview: '概要', home: 'ホーム', settings: '設定' },
   common: { back: '戻る' },
+  markdown: { fold: '折りたたむ', showAll: 'すべて表示（全{n}行）' },
 
   ws: {
     kInbox: 'あなたの返事待ち', kHome: 'ホーム', kSidebar: 'チャットの表示/非表示', kSearch: 'チャットを検索', search: 'チャットを検索', noMatch: '一致するチャットはありません。', sidebar: 'チャット', aiRail: 'AIのチャット', aiEmpty: '接続されたエージェントはありません。',
