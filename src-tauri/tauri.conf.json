@@ -48,7 +48,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYxNkE1OUIwMUMwRTUzQUUKUldTdVV3NGNzRmxxWWR5MGlkV0lhVTUyZlV3dTF1ZEJYa1VyZkJBazZlZ01MZlRjTnBwclhBd2wK",
       "endpoints": ["https://github.com/shoutarou9/labeo-desk/releases/latest/download/latest.json"],
       "windows": { "installMode": "quiet" }
     }
