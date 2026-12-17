@@ -14,7 +14,7 @@ import type { AgentId, DecisionId, ProjectId, Result, RunId, TaskId } from '../.
 import type { NewTaskRequest, TaskDetail } from '../../core/types/task-view';
 import type { Failure, Run, RunState, Task } from '../../core/types/task';
 import { rustWrote, type RustRunStart, type Uow } from '../orchestrator/run-orchestrator';
-import { withTargetFiles } from '../../shared/chat-files';
+import { withTargetFiles } from '../../core/policy/chat-files';
 import { buildHandoffNote, type HandoffNoteTurn } from './handoff-note';
 import { parseMention, route, type RouteAgent } from './router';
 
