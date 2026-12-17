@@ -29,10 +29,12 @@ export function createUpdater(opts: {
   packaged?: boolean;
   /** Newer version from GitHub, or null when this build is current. Throws when the check fails. */
   check(): Promise<string | null>;
+  /** Shown before the first check. Dev preview only. */
+  preview?: string;
   /** Download, verify, install, and relaunch. Throws when that fails. */
   install(): Promise<void>;
 }) {
-  let available: string | null = null;
+  let available: string | null = opts.preview ?? null;
   let checking = false;
   let busy = false;
 

@@ -145,16 +145,20 @@ input[type='checkbox'] { accent-color: var(--accent-solid); }
 /* agent mark and project tile */
 .agent-mark { display: inline-flex; color: var(--text-disabled); transition: color var(--motion-fast); flex: none; }
 .agent-picker .agent-mark, .tl-agent-head .agent-mark, .settings-panel-name .agent-mark { color: var(--agent-generic); }
-/* Official brand marks (./brand, see README): shown as published, never tinted; Cursor's variant follows the theme. */
+/* Official brand marks (./brand, see README): shown as published, never tinted; Cursor, Codex and Grok follow the theme. */
 .brand-mark { display: inline-block; flex: none; background: center / contain no-repeat; }
 .brand-claude { background-image: url('./brand/claude-spark-clay.svg'); }
 .brand-cursor { background-image: url('./brand/cursor-cube-2d-dark.svg'); }
 /* Official blossom viewBox pads the ink to about half the canvas. Scale so the painted mark fills the same box as Claude and Cursor. */
 .brand-codex { background-image: url('./brand/OAI_OpenAI-Blossom_White.svg'); background-size: 202%; }
+/* Slash tips already sit on the viewBox edge, so contain matches Claude and Cursor. Scaling would clip them. */
+.brand-grok { background-image: url('./brand/grok-white.svg'); }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .brand-cursor { background-image: url('./brand/cursor-cube-2d-light.svg'); } }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .brand-codex { background-image: url('./brand/OAI_OpenAI-Blossom_Black.svg'); } }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .brand-grok { background-image: url('./brand/grok-black.svg'); } }
 :root[data-theme="light"] .brand-cursor { background-image: url('./brand/cursor-cube-2d-light.svg'); }
 :root[data-theme="light"] .brand-codex { background-image: url('./brand/OAI_OpenAI-Blossom_Black.svg'); }
+:root[data-theme="light"] .brand-grok { background-image: url('./brand/grok-black.svg'); }
 .project-tile { display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: var(--bg-selected); color: var(--text-secondary); font-weight: 600; line-height: 1; letter-spacing: -.02em; flex: none; }
 
 .brand { font: var(--type-ui-strong); letter-spacing: .01em; border: 0; background: none; padding: 2px var(--space-1); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-sm); cursor: pointer; color: var(--text-primary); }
@@ -284,7 +288,6 @@ html[data-platform="darwin"] .ai-rail-new-mod::before { content: "⌘"; font-siz
 .ai-rail-foot .ai-rail-item:hover, .ai-rail-foot .ai-rail-item:focus-visible { background: #1C1C20; color: #F4F4F5; outline: none; }
 .ai-rail-foot .ai-rail-item:hover .icon, .ai-rail-foot .ai-rail-item:focus-visible .icon { color: #F4F4F5; }
 .ai-rail-foot .ai-rail-item:active { background: #222226; }
-.ai-rail-update::before { content: ""; width: 14px; height: 14px; flex: none; background: radial-gradient(circle, #EAB308 2.5px, transparent 2.6px); }
 html[data-platform="darwin"] .ai-rail-brand { padding-left: 76px; padding-left: env(titlebar-area-x, 76px); }
 .ai-rail-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px var(--space-2); border: 0; border-radius: var(--radius-md); background: none; color: var(--text-primary); font: var(--type-ui); text-align: left; cursor: pointer; }
 .ai-rail-item:hover, .ai-rail-item:focus-visible { background: var(--bg-hover); outline: none; }
@@ -1227,4 +1230,27 @@ html[data-own-caption] .chrome { padding-right: 138px; }
   :root:not([data-theme="dark"]) .composer-bar .send-btn.ui-btn,
   :root:not([data-theme="dark"]) .composer-bar .send-btn.ui-btn:hover:not(:disabled) { background: var(--text-primary); color: var(--bg-canvas); }
   :root:not([data-theme="dark"]) .composer-bar .send-btn.ui-btn:disabled { background: var(--bg-sunken); color: var(--text-secondary); }
+}
+
+.update-card { position: fixed; z-index: 80; visibility: hidden; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-raised); color: var(--text-primary); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px color-mix(in srgb, #000 16%, transparent); }
+.update-card.is-placed { visibility: visible; }
+.update-card:focus { outline: none; }
+.update-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.update-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.update-card-title { display: flex; align-items: center; gap: 6px; flex: 1; margin: 0; min-width: 0; font-family: "Inria Serif", Georgia, serif; font-size: 15px; font-weight: 400; line-height: 1.1; letter-spacing: normal; -webkit-font-smoothing: antialiased; }
+.update-card-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-card-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.update-card-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+.update-card-close:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.update-card-sub { margin: 0; color: var(--text-secondary); font: 400 12.5px/17px var(--font-ui); }
+.update-card-go { width: 100%; height: 30px; border: 0; border-radius: 8px; background: #F0F0F2; color: #111; font: 500 12.5px/16px var(--font-ui); cursor: pointer; }
+.update-card-go:hover { background: #E6E6EA; }
+.update-card-go:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+:root[data-theme="light"] .update-card { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px color-mix(in srgb, #000 10%, transparent); }
+:root[data-theme="light"] .update-card-go { background: #18181B; color: #fff; }
+:root[data-theme="light"] .update-card-go:hover { background: #27272A; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .update-card { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px color-mix(in srgb, #000 10%, transparent); }
+  :root:not([data-theme="dark"]) .update-card-go { background: #18181B; color: #fff; }
+  :root:not([data-theme="dark"]) .update-card-go:hover { background: #27272A; }
 }

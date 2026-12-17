@@ -20,7 +20,8 @@ export interface Catalogue {
   readonly signInFailure: Entries<SignInFailureReason>;
   readonly update: Entries<'aboutMenu' | 'aboutBody' | 'latest' | 'availableBody'
     | 'updateRestart' | 'later' | 'ok' | 'errorTitle' | 'errLaunch' | 'devBuild'
-    | 'section' | 'version' | 'checkNow' | 'badge' | 'badgeTitle' | 'checking'>;
+    | 'section' | 'version' | 'checkNow' | 'badgeTitle' | 'checking'
+    | 'cardTitle' | 'cardBody' | 'cardAction'>;
   readonly nav: Entries<'home' | 'tasks' | 'projects' | 'settings' | 'skip' | 'overview'>;
   readonly common: Entries<'loading' | 'error' | 'tryAgain' | 'cancel' | 'close' | 'back' | 'save' | 'remove' | 'readOnly' | 'readWrite' | 'minimize' | 'maximize' | 'restore'>;
   /** Folded fenced code blocks in Markdown replies. */
@@ -104,7 +105,10 @@ export const en: Catalogue = {
     errLaunch: 'The update could not be completed. Details are in the app log.',
     devBuild: 'This development build cannot update the installed app.',
     section: 'About & Updates', version: 'Version',
-    checkNow: 'Check for Updates', badge: 'Update available', badgeTitle: 'Labeo Desk v{version} is available', checking: 'Checking…',
+    checkNow: 'Check for Updates', badgeTitle: 'Labeo Desk v{version} is available', checking: 'Checking…',
+    cardTitle: 'Labeo Desk v{available}',
+    cardBody: 'New update ready to install.',
+    cardAction: 'Update & Restart',
   },
   nav: { home: 'Home', tasks: 'Chats', projects: 'Projects', settings: 'Settings', skip: 'Skip to content', overview: 'Overview' },
   common: { loading: 'Loading…', error: 'Something went wrong. Try again.', tryAgain: 'Try again', cancel: 'Cancel', close: 'Close', back: 'Back', save: 'Save', remove: 'Remove', readOnly: 'Read only', readWrite: 'Read and write', minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore' },
