@@ -646,12 +646,16 @@ fn read_stdout(stdout: std::process::ChildStdout, app: AppHandle, sidecar: Arc<S
     sidecar.fail_all();
 }
 
+fn data_scope() -> &'static str {
+    if cfg!(debug_assertions) { "Labeo-Tauri-Dev" } else { "Labeo-Tauri" }
+}
+
 fn resolve_data_root(explicit: Option<std::ffi::OsString>, local: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
     if let Some(root) = explicit.filter(|s| !s.is_empty()) {
         return Some(root.into());
     }
     let local = local.filter(|s| !s.is_empty())?;
-    Some(std::path::PathBuf::from(local).join("Labeo-Tauri"))
+    Some(std::path::PathBuf::from(local).join(data_scope()))
 }
 
 fn backup_stamp() -> String {
@@ -833,7 +837,7 @@ fn open_blob(key: &[u8; 32], blob: &[u8]) -> Option<String> {
 }
 
 fn data_key() -> Option<[u8; 32]> {
-    let entry = keyring::Entry::new("Labeo-Tauri", "data-key").ok()?;
+    let entry = keyring::Entry::new(data_scope(), "data-key").ok()?;
     // Missing or the wrong length stays as it is: never create or replace the key.
     decode_data_key(&entry.get_password().ok()?)
 }
@@ -1070,6 +1074,7 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
     cmd.arg(&script)
         .current_dir(&repo)
         .env("LABEO_VERSION", env!("CARGO_PKG_VERSION"))
+        .env("LABEO_KEYRING_SERVICE", data_scope())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -2971,7 +2976,7 @@ mod tests {
     #[test]
     fn backs_up_existing_db_and_keeps_five() {
         assert_eq!(resolve_data_root(Some("D:\\x".into()), Some("C:\\Local".into())), Some(PathBuf::from("D:\\x")));
-        assert_eq!(resolve_data_root(None, Some("C:\\Local".into())), Some(PathBuf::from("C:\\Local").join("Labeo-Tauri")));
+        assert_eq!(resolve_data_root(None, Some("C:\\Local".into())), Some(PathBuf::from("C:\\Local").join(if cfg!(debug_assertions) { "Labeo-Tauri-Dev" } else { "Labeo-Tauri" })));
         assert_eq!(resolve_data_root(Some("".into()), None), None);
 
         let dir = std::env::temp_dir().join(format!("labeo-backup-test-{}", std::process::id()));

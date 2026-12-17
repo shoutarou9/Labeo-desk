@@ -6,6 +6,7 @@ import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk';
 import type { AdapterHost } from '../core/types/adapter';
 import { claudeModelListDegraded, claudeModelOptions, claudeShownModel, listClaudeModels } from './claude-code/models';
 import { cursorModelOptions } from './cursor-cli/models';
+import { GROK_DEFAULT_MODEL, GROK_MODELS, grokModelId } from './grok-api/models';
 
 const SDK_ROWS: ModelInfo[] = [
   { value: 'default', displayName: 'Default (recommended)', description: 'Opus 9.1 · Most capable', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -128,5 +129,14 @@ describe('Cursor models (@cursor/sdk Cursor.models.list)', () => {
     expect(m[1]!.effortUnsupported).toBeUndefined();
     expect(m[2]!.efforts).toBeUndefined(); // a single variant is no choice
     expect(m[2]!.effortUnsupported).toBe(true);
+  });
+});
+
+describe('Grok models', () => {
+  it('offers grok-code-fast-1, grok-4 and grok-4-fast, with the code model as the default', () => {
+    expect(GROK_MODELS.map((m) => m.id)).toEqual([null, 'grok-code-fast-1', 'grok-4', 'grok-4-fast']);
+    expect(grokModelId(null)).toBe(GROK_DEFAULT_MODEL);
+    expect(grokModelId('grok-4')).toBe('grok-4');
+    expect(grokModelId('grok-4-fast')).toBe('grok-4-fast');
   });
 });

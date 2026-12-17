@@ -7,6 +7,7 @@ import type { RunId, TaskId, WorkspaceId } from '../core/types/primitives';
 import { CLAUDE_AGENT_ID, createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
 import { createCodexAdapter } from '../adapters/codex-cli';
+import { createGrokAdapter } from '../adapters/grok-api';
 import { createFileLogger, type Logger } from '../infra/log/logger';
 import { createKeyringEncryptor } from '../infra/secrets/keyring-encryptor';
 import type { RecentFolder } from '../core/types/ports';
@@ -250,6 +251,7 @@ async function main(): Promise<void> {
       createClaudeCodeAdapter(),
       createCursorAdapter({ workerModule: path.join(repo, 'out', 'sidecar', 'cursor-worker.js') }),
       createCodexAdapter(),
+      createGrokAdapter(),
     ],
     allowPendingAuthModes,
     autoSchedule: false,

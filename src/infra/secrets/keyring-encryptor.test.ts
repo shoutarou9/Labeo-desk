@@ -34,9 +34,10 @@ describe('keyring encryptor', () => {
     expect(off.isEncryptionAvailable()).toBe(false);
     expect(() => off.encryptString('x')).toThrow(/not available/);
 
+    const service = process.env.LABEO_KEYRING_SERVICE || 'Labeo-Tauri';
     const corrupt = memory();
-    corrupt('Labeo-Tauri', 'data-key').setPassword('abc');
+    corrupt(service, 'data-key').setPassword('abc');
     expect(createKeyringEncryptor(corrupt).isEncryptionAvailable()).toBe(false);
-    expect(corrupt('Labeo-Tauri', 'data-key').getPassword()).toBe('abc');
+    expect(corrupt(service, 'data-key').getPassword()).toBe('abc');
   });
 });
