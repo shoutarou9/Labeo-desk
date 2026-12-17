@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { RunId, TaskId, WorkspaceId } from '../core/types/primitives';
 import { CLAUDE_AGENT_ID, createClaudeCodeAdapter } from '../adapters/claude-code';
 import { createCursorAdapter } from '../adapters/cursor-cli';
+import { createCodexAdapter } from '../adapters/codex-cli';
 import { createFileLogger, type Logger } from '../infra/log/logger';
 import { createKeyringEncryptor } from '../infra/secrets/keyring-encryptor';
 import type { RecentFolder } from '../core/types/ports';
@@ -248,6 +249,7 @@ async function main(): Promise<void> {
     adapters: [
       createClaudeCodeAdapter(),
       createCursorAdapter({ workerModule: path.join(repo, 'out', 'sidecar', 'cursor-worker.js') }),
+      createCodexAdapter(),
     ],
     allowPendingAuthModes,
     autoSchedule: false,

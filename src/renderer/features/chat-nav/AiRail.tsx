@@ -73,7 +73,7 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
     <nav className="ai-rail" aria-label={t('ws.aiRail')} data-testid="ai-rail">
       <div className="ai-rail-brand">
         <button type="button" className="ai-rail-brand-btn" onClick={onHome} aria-label={t('app.name')} title={t('app.name')} data-testid="nav-home">
-          <AppMark size={20} />
+          <AppMark size={24} />
           <span className="ai-rail-brand-name">{t('app.name')}</span>
         </button>
       </div>

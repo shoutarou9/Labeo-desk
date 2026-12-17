@@ -140,22 +140,22 @@
     "light": {
       "$type": "color",
       "bg-canvas": {
-        "$value": "{color.neutral.0}"
+        "$value": "#FFFFFF"
       },
       "bg-surface": {
-        "$value": "{color.neutral.50}"
+        "$value": "#F7F7F8"
       },
       "bg-raised": {
-        "$value": "{color.neutral.0}"
+        "$value": "#FFFFFF"
       },
       "bg-sunken": {
-        "$value": "{color.neutral.100}"
+        "$value": "#EFEFF1"
       },
       "text-primary": {
-        "$value": "{color.neutral.900}"
+        "$value": "#18181B"
       },
       "text-secondary": {
-        "$value": "{color.neutral.600}"
+        "$value": "#55555D"
       },
       "text-disabled": {
         "$value": "{color.neutral.400}"
@@ -164,7 +164,7 @@
         "$value": "{color.neutral.0}"
       },
       "border-subtle": {
-        "$value": "{color.neutral.150}"
+        "$value": "#E6E6E9"
       },
       "border-strong": {
         "$value": "{color.neutral.500}"
@@ -206,10 +206,10 @@
         "$value": "{color.neutral.0}"
       },
       "bg-hover": {
-        "$value": "rgba(24, 24, 27, 0.045)"
+        "$value": "rgba(24, 24, 27, 0.04)"
       },
       "bg-selected": {
-        "$value": "rgba(24, 24, 27, 0.08)"
+        "$value": "rgba(24, 24, 27, 0.07)"
       },
       "agent-terminal": {
         "$value": "{color.agent.terminal-light}"

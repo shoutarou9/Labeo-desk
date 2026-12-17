@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // Agent replies as Markdown: headings, bold / italic, inline code, code blocks, nested lists, links; never raw markers,
 // never injected markup, unsafe link schemes stay plain text.
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Markdown } from './Markdown';
 
 afterEach(() => cleanup());
@@ -29,6 +29,44 @@ describe('Markdown', () => {
     expect(links).toEqual(['https://a.example', 'https://b.example/x']);
     expect(el.querySelector('img')).toBeNull();
     expect(el.textContent).toContain('bad');
+  });
+
+  it('renders a pipe table, keeping bold and inline code inside cells', () => {
+    const el = md(['See `a | b` in prose.', '', '| File | Note |', '| --- | --- |', '| `a.ts` | **keep** |', '| `x\\|y` | plain |'].join('\n'));
+    expect(el.querySelectorAll('table')).toHaveLength(1);
+    expect(el.querySelector('.md-table-wrap')).toBeTruthy();
+    expect([...el.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['File', 'Note']);
+    expect(el.querySelector('td code.md-code')?.textContent).toBe('a.ts');
+    expect(el.querySelector('td strong')?.textContent).toBe('keep');
+    expect(el.querySelectorAll('td')[2]?.textContent).toBe('x|y');
+    expect(el.querySelector('p code')?.textContent).toBe('a | b');
+    expect(el.textContent).not.toMatch(/\| --- \|/);
+  });
+
+  it('copies a fenced block and shows Copied', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const el = md('```ts\nconst a = 1;\n```');
+    expect(el.querySelector('.md-code-lang')?.textContent).toBe('ts');
+    fireEvent.click(el.querySelector('.md-code-copy')!);
+    expect(writeText).toHaveBeenCalledWith('const a = 1;');
+    expect((await screen.findByText('Copied')).textContent).toBe('Copied');
+  });
+
+  it('colors a TypeScript block, and folds one longer than 15 lines to 12', () => {
+    const short = md('```ts\nconst name: string = "ok"; // hi\n```');
+    expect(short.querySelector('.md-tok-kw')?.textContent).toBe('const');
+    expect(short.querySelector('.md-tok-typ')?.textContent).toBe('string');
+    expect(short.querySelector('.md-tok-str')?.textContent).toBe('"ok"');
+    expect(short.querySelector('.md-tok-cmt')?.textContent).toBe('// hi');
+    expect(short.querySelector('.md-code-more')).toBeNull();
+    cleanup();
+    const lines = Array.from({ length: 16 }, (_, i) => `const n${i} = ${i};`);
+    const el = md(`\`\`\`ts\n${lines.join('\n')}\n\`\`\``);
+    expect(el.querySelector('pre code')?.textContent).toContain('n11');
+    expect(el.querySelector('pre code')?.textContent).not.toContain('n12');
+    fireEvent.click(el.querySelector('.md-code-more')!);
+    expect(el.querySelector('pre code')?.textContent).toContain('n15');
   });
 
   it('CRLF input and soft line breaks in a paragraph', () => {

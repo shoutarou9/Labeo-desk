@@ -17,7 +17,7 @@ export interface AgentDescriptor {
  * How Labeo's UI draws an agent: the vendor's official logo mark (bundled SVGs in renderer/design-system/brand/), or a
  * neutral glyph for 'generic'. Declared by the adapter so the renderer never checks an agent id (docs/04 rule 7).
  */
-export type AgentMark = 'claude' | 'cursor' | 'generic';
+export type AgentMark = 'claude' | 'cursor' | 'codex' | 'generic';
 
 export type AgentAvailability =
   | { readonly status: 'ready'; readonly version: string; readonly executable: string; readonly auth: AuthStatus; readonly capabilities: AgentCapabilities }

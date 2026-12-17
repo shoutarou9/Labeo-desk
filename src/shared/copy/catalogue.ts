@@ -36,7 +36,7 @@ export interface Catalogue {
   readonly integrations: Entries<'title' | 'intro' | 'githubName' | 'githubDesc' | 'scopeRepo' | 'scopeReadUser' | 'connectedAs' | 'notConnected' | 'connect' | 'disconnect'
     | 'cancel' | 'approveInBrowser' | 'copyCode' | 'connected' | 'tryAgain' | 'permissions' | 'account' | 'revoke' | 'cliDetected' | 'details' | 'errExpired' | 'errDenied'
     | 'errNotConfigured' | 'errStorage' | 'errNetwork' | 'errUnknown' | 'avatarAlt'>;
-  readonly settings: Entries<'connected' | 'notConnected' | 'needsAttention' | 'signInRow' | 'methodCli' | 'methodApiKey' | 'methodSignInKey' | 'edit' | 'moreActions' | 'changeApiKey' | 'credentialsFootnote' | 'title' | 'agents' | 'general' | 'search' | 'status' | 'account' | 'setKey' | 'changeKey' | 'keySet' | 'keyUnset' | 'keyFromSignIn' | 'keySaveFailed' |'checking' | 'ready' | 'readyShort' | 'notInstalled' | 'unsupported' | 'probeFailed' | 'apiKey' | 'pasteKey' | 'keySaved' | 'removeKey' | 'useCliLogin' | 'useApiKey' | 'usingCliLogin' | 'usingApiKey' | 'cliLoginPending' | 'cliLoginCommand' | 'cliLoginButton' | 'cliLoginWaiting' | 'cliLoginFailed' | 'signIn' | 'signInShort' | 'signedInAs' | 'signedInAsPlan' | 'signedIn' | 'notSignedIn' | 'openLogin' | 'signOut' | 'finishInBrowser' | 'cancelSignIn' | 'themeDesc' | 'noMatch' | 'usage' | 'usageDesc' | 'viewUsage' | 'usageOpenFailed' | 'viewUsageInOverview' | 'implementationAgent' | 'implementationAgentHint' | 'implementationAgentNone'>;
+  readonly settings: Entries<'connected' | 'notConnected' | 'needsAttention' | 'signInRow' | 'methodCli' | 'methodApiKey' | 'methodSignInKey' | 'edit' | 'moreActions' | 'changeApiKey' | 'credentialsFootnote' | 'title' | 'agents' | 'general' | 'search' | 'status' | 'account' | 'setKey' | 'changeKey' | 'keySet' | 'keyUnset' | 'keyFromSignIn' | 'keySaveFailed' |'checking' | 'ready' | 'readyShort' | 'notInstalled' | 'unsupported' | 'probeFailed' | 'apiKey' | 'pasteKey' | 'keySaved' | 'removeKey' | 'useCliLogin' | 'useApiKey' | 'usingCliLogin' | 'usingApiKey' | 'cliLoginPending' | 'cliLoginCommand' | 'cliLoginButton' | 'cliLoginButtonCodex' | 'cliLoginWaiting' | 'cliLoginFailed' | 'cliLoginFailedCodex' | 'signIn' | 'signInShort' | 'signedInAs' | 'signedInAsPlan' | 'signedIn' | 'notSignedIn' | 'openLogin' | 'signOut' | 'finishInBrowser' | 'cancelSignIn' | 'themeDesc' | 'noMatch' | 'usage' | 'usageDesc' | 'viewUsage' | 'usageOpenFailed' | 'viewUsageInOverview' | 'implementationAgent' | 'implementationAgentHint' | 'implementationAgentNone'>;
   readonly signIn: Entries<VendorSignInStatus>;
   readonly notify: Entries<'untitled' | 'decisionTitle' | 'command' | 'tool' | 'question' | 'recovery'
     | 'waitingTitle' | 'waitingBody' | 'reminderTitle' | 'reminderBody' | 'doneTitle' | 'doneBody' | 'noChangesTitle' | 'noChangesBody' | 'failedTitle' | 'recoveredTitle' | 'recoveredBody'
@@ -177,8 +177,10 @@ export const en: Catalogue = {
     useCliLogin: 'Use my CLI login', useApiKey: 'Use an API key', usingCliLogin: 'Using CLI login', usingApiKey: 'Using API key', cliLoginPending: 'Using the login your agent CLI already has. Labeo never sees your account credentials.',
     cliLoginCommand: 'Not signed in. Run {command} in your terminal to sign in, then check again.',
     cliLoginButton: 'Not signed in. Sign in opens Claude’s own login in a terminal window.',
+    cliLoginButtonCodex: 'Not signed in. Sign in opens Codex’s own login in a terminal window.',
     cliLoginWaiting: 'Finish signing in in the terminal window.',
     cliLoginFailed: 'Couldn’t open Claude’s sign-in.',
+    cliLoginFailedCodex: 'Couldn’t open Codex’s sign-in.',
     signIn: 'Sign in with Cursor', signInShort: 'Sign in',
     signedInAs: 'Signed in as {account}', signedInAsPlan: 'Signed in as {account} · {plan}', signedIn: 'Signed in', notSignedIn: 'Not signed in.',
     openLogin: 'Open sign-in page', signOut: 'Sign out', finishInBrowser: 'Finish signing in in your browser.',
@@ -230,8 +232,8 @@ export const en: Catalogue = {
     prompt: 'Tell Labeo what you need. The agent you picked works on it and reports back here.',
     placeholder: 'Ask Labeo…', replyPlaceholder: 'Type your reply…',
     emptyTitle: 'What should we work on?',
-    emptySub: 'Pick Claude Code or Cursor below, or leave it on Auto',
-    mentionHint: 'Pick with @claude / @cursor',
+    emptySub: 'Pick Claude Code, Cursor, or Codex below, or leave it on Auto',
+    mentionHint: 'Pick with @claude / @cursor / @codex',
     autoDesc: 'Your Implementation agent, with the model picked per message',
     auto: 'Auto',
     you: 'You',
@@ -319,8 +321,8 @@ export const ja: Overlay = {
     prompt: 'やりたいことを書いてください。選んだエージェントが作業し、結果をここで報告します。',
     placeholder: 'Labeo に依頼…', replyPlaceholder: '返事を入力…',
     emptyTitle: '何をしますか？',
-    emptySub: '下で Claude Code か Cursor を選ぶか、自動のままにしてください',
-    mentionHint: '@claude / @cursor で指定',
+    emptySub: '下で Claude Code、Cursor、Codex を選ぶか、自動のままにしてください',
+    mentionHint: '@claude / @cursor / @codex で指定',
     autoDesc: '実装エージェント。モデルはメッセージごとに選びます',
     auto: '自動',
     you: 'あなた',
@@ -412,8 +414,10 @@ export const ja: Overlay = {
   },
   settings: {
     cliLoginButton: '未サインインです。サインインすると、Claude 自身のログインがターミナルで開きます。',
+    cliLoginButtonCodex: '未サインインです。サインインすると、Codex 自身のログインがターミナルで開きます。',
     cliLoginWaiting: '開いたターミナルでサインインを完了してください。',
     cliLoginFailed: 'Claude のサインインを開けませんでした。',
+    cliLoginFailedCodex: 'Codex のサインインを開けませんでした。',
     signInShort: 'サインイン',
   },
 };

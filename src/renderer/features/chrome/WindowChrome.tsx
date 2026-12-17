@@ -24,7 +24,7 @@ export function useTitlebarOverlay(): void {
     const onDbl = (e: MouseEvent) => {
       const t = e.target;
       if (!(t instanceof Element)) return;
-      if (!t.closest('.ai-rail-brand, .topbar')) return;
+      if (!t.closest('.ai-rail-brand, .topbar, .chrome-drag')) return;
       if (t.closest('button, a, input, textarea, select, label')) return;
       chrome.toggleMaximize();
     };

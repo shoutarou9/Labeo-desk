@@ -1,19 +1,54 @@
 // A small Markdown renderer for agent replies: headings, paragraphs, bold / italic, inline code, fenced code blocks,
-// ordered / unordered lists (nested by indent), block quotes, horizontal rules and links. Builds React elements only
-// (never innerHTML), so agent text can't inject markup. Links open through the browser's default handling with
-// rel="noreferrer"; only http(s) and mailto links become anchors.
-import { Fragment, type ReactNode } from 'react';
+// pipe tables, ordered / unordered lists (nested by indent), block quotes, horizontal rules and links. Builds React
+// elements only (never innerHTML), so agent text can't inject markup. Links open through the browser's default
+// handling with rel="noreferrer"; only http(s) and mailto links become anchors.
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 
 type Block =
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'para'; text: string }
   | { kind: 'code'; lang: string; text: string }
+  | { kind: 'table'; header: string[]; rows: string[][] }
   | { kind: 'list'; ordered: boolean; start: number; items: { text: string; children: Block[] }[] }
   | { kind: 'quote'; blocks: Block[] }
   | { kind: 'hr' };
 
 const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const DIVIDER_CELL = /^:?-{3,}:?$/;
 const indentOf = (s: string) => s.match(/^\s*/)![0].replace(/\t/g, '    ').length;
+
+/** Split one pipe row. Pipes inside inline code, and `\|`, stay in the cell. */
+function splitCells(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  let code = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (c === '`') { code = !code; cur += c; continue; }
+    if (c === '|' && !code) { cells.push(cur.trim()); cur = ''; continue; }
+    cur += c;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function isDivider(line: string): boolean {
+  const cells = splitCells(line);
+  return cells.length > 0 && cells.every((c) => DIVIDER_CELL.test(c));
+}
+
+/** A header row, then a `| --- |` divider with the same column count. */
+function tableAt(lines: string[], i: number): boolean {
+  const line = lines[i];
+  const next = lines[i + 1];
+  if (!line || !next || !line.includes('|') || !next.includes('|') || isDivider(line) || !isDivider(next)) return false;
+  const header = splitCells(line);
+  return header.length >= 1 && header.length === splitCells(next).length;
+}
 
 export function parseMarkdown(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
@@ -44,6 +79,14 @@ function parseLines(lines: string[]): Block[] {
       out.push({ kind: 'quote', blocks: parseLines(body) });
       continue;
     }
+    if (tableAt(lines, i)) {
+      const header = splitCells(lines[i]!);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i]!.trim() && lines[i]!.includes('|')) rows.push(splitCells(lines[i++]!));
+      out.push({ kind: 'table', header, rows });
+      continue;
+    }
     const li = line.match(LIST_RE);
     if (li) {
       const base = indentOf(line);
@@ -60,6 +103,7 @@ function parseLines(lines: string[]): Block[] {
           break;
         }
         if (indentOf(l) > base && items.length > 0) { items.at(-1)!.lines.push(l.slice(Math.min(indentOf(l), base + 2))); i++; continue; }
+        if (tableAt(lines, i)) break;
         if (items.length > 0 && !m && !/^\s*(#|```|>)/.test(l)) { items.at(-1)!.text += ` ${l.trim()}`; i++; continue; }
         break;
       }
@@ -67,7 +111,7 @@ function parseLines(lines: string[]): Block[] {
       continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i]!.trim() && !/^\s*(```|~~~|#{1,6}\s|>)/.test(lines[i]!) && !LIST_RE.test(lines[i]!)) para.push(lines[i++]!.trim());
+    while (i < lines.length && lines[i]!.trim() && !tableAt(lines, i) && !/^\s*(```|~~~|#{1,6}\s|>)/.test(lines[i]!) && !LIST_RE.test(lines[i]!)) para.push(lines[i++]!.trim());
     out.push({ kind: 'para', text: para.join('\n') });
   }
   return out;
@@ -99,6 +143,146 @@ export function renderInline(text: string, key = 'i'): ReactNode[] {
   return out;
 }
 
+const CODE_FOLD = 15;
+const CODE_PREVIEW = 12;
+const KW: Record<string, Set<string>> = {
+  ts: words('as async await break case catch class const continue default delete do else enum export extends false finally for from function if implements import in instanceof interface let new null of private protected public readonly return static super switch this throw true try type typeof undefined var void while yield'),
+  rs: words('as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while'),
+  py: words('and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield'),
+  json: words('true false null'),
+  css: words('important from to'),
+  sh: words('if then else elif fi for in do done while case esac function echo export cd set source return local'),
+};
+const TY: Record<string, Set<string>> = {
+  ts: words('string number boolean any unknown never void object symbol bigint'),
+  rs: words('i8 i16 i32 i64 isize u8 u16 u32 u64 usize f32 f64 bool char str'),
+  py: words('int float str bool list dict tuple set bytes'),
+};
+
+function words(s: string): Set<string> {
+  return new Set(s.split(' '));
+}
+
+function codeFamily(lang: string): string {
+  switch (lang.toLowerCase()) {
+    case 'ts': case 'tsx': case 'js': case 'jsx': case 'javascript': case 'typescript': case 'mjs': case 'cjs': return 'ts';
+    case 'rs': case 'rust': return 'rs';
+    case 'py': case 'python': return 'py';
+    case 'json': return 'json';
+    case 'css': case 'scss': return 'css';
+    case 'sh': case 'bash': case 'shell': case 'zsh': return 'sh';
+    default: return '';
+  }
+}
+
+/** One pass: comments, strings, numbers, keywords, type names. shortcut: quotes stay on one line, upgrade if docstrings miscolor. */
+function highlight(lang: string, src: string): ReactNode[] {
+  const fam = codeFamily(lang);
+  const kw = KW[fam];
+  const ty = TY[fam];
+  const hash = fam === 'py' || fam === 'sh';
+  const slash = fam !== 'py' && fam !== 'sh' && fam !== 'json';
+  const typed = fam === 'ts' || fam === 'rs' || fam === 'py';
+  const out: ReactNode[] = [];
+  let i = 0;
+  let n = 0;
+  const push = (kind: string, text: string) => {
+    if (!text) return;
+    out.push(kind ? <span key={n++} className={`md-tok md-tok-${kind}`}>{text}</span> : text);
+  };
+  const quoteOf = (q: string, from: number) => {
+    let j = from + 1;
+    while (j < src.length && src[j] !== q && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1;
+    if (j < src.length && src[j] === q) j++;
+    return j;
+  };
+  while (i < src.length) {
+    const c = src[i]!;
+    if (hash && c === '#') {
+      const j = src.indexOf('\n', i);
+      const end = j < 0 ? src.length : j;
+      push('cmt', src.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (slash && c === '/' && src[i + 1] === '/') {
+      const j = src.indexOf('\n', i);
+      const end = j < 0 ? src.length : j;
+      push('cmt', src.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (slash && c === '/' && src[i + 1] === '*') {
+      const j = src.indexOf('*/', i + 2);
+      const end = j < 0 ? src.length : j + 2;
+      push('cmt', src.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (c === "'" && fam === 'rs') {
+      const end = src[i + 1] === '\\' && src[i + 3] === "'" ? i + 4 : src[i + 2] === "'" ? i + 3 : 0;
+      if (end) { push('str', src.slice(i, end)); i = end; continue; }
+    }
+    if (c === '"' || (c === "'" && fam !== 'json' && fam !== 'rs') || (c === '`' && (fam === 'ts' || fam === ''))) {
+      const end = quoteOf(c, i);
+      push('str', src.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (c >= '0' && c <= '9' && (i === 0 || !/[\w$]/.test(src[i - 1]!))) {
+      let j = i;
+      if (c === '0' && (src[i + 1] === 'x' || src[i + 1] === 'X')) { j = i + 2; while (j < src.length && /[\da-fA-F]/.test(src[j]!)) j++; }
+      else { while (j < src.length && /[\d.]/.test(src[j]!)) j++; }
+      push('num', src.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = i + 1;
+      while (j < src.length && /[\w$]/.test(src[j]!)) j++;
+      const w = src.slice(i, j);
+      const kind = kw?.has(w) ? 'kw' : ty?.has(w) || (typed && /^[A-Z][A-Za-z0-9_]*$/.test(w)) ? 'typ' : '';
+      push(kind, w);
+      i = j;
+      continue;
+    }
+    let j = i + 1;
+    while (j < src.length && !/[A-Za-z0-9_$"'`#/]/.test(src[j]!)) j++;
+    push('', src.slice(i, j));
+    i = j;
+  }
+  return out;
+}
+
+function CodeBlock({ lang, text }: { lang: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const lines = text.split('\n');
+  const long = lines.length > CODE_FOLD;
+  const shown = long && !open ? lines.slice(0, CODE_PREVIEW).join('\n') : text;
+  return (
+    <div className="md-codeblock">
+      <div className="md-codeblock-bar">
+        <span className="md-code-lang">{lang}</span>
+        <button type="button" className="md-code-copy" onClick={() => {
+          void navigator.clipboard.writeText(text).then(() => {
+            setCopied(true);
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => setCopied(false), 1500);
+          }, () => {});
+        }}>{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      <div className={long && !open ? 'md-pre-fold' : undefined}>
+        <pre className="md-pre" data-lang={lang || undefined}><code>{highlight(lang, shown)}</code></pre>
+        {long && !open ? <div className="md-pre-fade" /> : null}
+      </div>
+      {long ? <button type="button" className="md-code-more" onClick={() => setOpen((v) => !v)}>{open ? '折りたたむ' : `すべて表示（全${lines.length}行）`}</button> : null}
+    </div>
+  );
+}
+
 function renderBlocks(blocks: Block[], key: string): ReactNode[] {
   return blocks.map((b, i) => {
     const k = `${key}.${i}`;
@@ -108,7 +292,15 @@ function renderBlocks(blocks: Block[], key: string): ReactNode[] {
         return <H key={k} className={`md-h md-h${b.level}`}>{renderInline(b.text, k)}</H>;
       }
       case 'para': return <p key={k}>{renderInline(b.text, k)}</p>;
-      case 'code': return <pre key={k} className="md-pre" data-lang={b.lang || undefined}><code>{b.text}</code></pre>;
+      case 'code': return <CodeBlock key={k} lang={b.lang} text={b.text} />;
+      case 'table': return (
+        <div key={k} className="md-table-wrap">
+          <table>
+            <thead><tr>{b.header.map((c, j) => <th key={j}>{renderInline(c, `${k}-h${j}`)}</th>)}</tr></thead>
+            <tbody>{b.rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{renderInline(c, `${k}-${ri}-${j}`)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      );
       case 'hr': return <hr key={k} />;
       case 'quote': return <blockquote key={k}>{renderBlocks(b.blocks, k)}</blockquote>;
       case 'list': {

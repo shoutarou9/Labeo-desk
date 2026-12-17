@@ -16,6 +16,8 @@ describe('shouldStartDrag', () => {
     expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('a') })).toBe(false);
     document.body.innerHTML = '<div class="topbar"><div class="caption-buttons"><span class="icon"></span></div></div>';
     expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('.icon') })).toBe(false);
+    document.body.innerHTML = '<div class="chrome-drag settings-drag"></div>';
+    expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('.settings-drag') })).toBe(true);
     document.body.innerHTML = '<main>body</main>';
     expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('main') })).toBe(false);
   });

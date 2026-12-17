@@ -44,7 +44,7 @@ function signInLine(a: AgentView, signIn: VendorSignInState, account: AgentAccou
   if (s === 'failed') return `${t('signIn.failed')} ${t(`signInFailure.${signIn.reason}` as CopyKey)}`;
   if (s === 'waiting-for-browser' || s === 'verifying' || s === 'expired') return t(`signIn.${s}` as CopyKey);
   if (conn !== 'connected') {
-    if (a.auth.offersAccountSession && account?.kind === 'signed-out') return t('settings.cliLoginButton');
+    if (a.auth.offersAccountSession && account?.kind === 'signed-out') return t(a.mark === 'codex' ? 'settings.cliLoginButtonCodex' : 'settings.cliLoginButton');
     return t('settings.notSignedIn');
   }
   const method = a.auth.mode === 'subscription-login' ? t('settings.methodCli')
@@ -101,8 +101,8 @@ export function AgentCard({ a, signIn, account, onChange, onAccountRefresh, onVi
         setError(null);
         try {
           const ok = await call('agents:account-sign-in', { agentId: a.id });
-          if (!ok) setError(t('settings.cliLoginFailed'));
-        } catch { setError(t('settings.cliLoginFailed')); } finally {
+          if (!ok) setError(t(a.mark === 'codex' ? 'settings.cliLoginFailedCodex' : 'settings.cliLoginFailed'));
+        } catch { setError(t(a.mark === 'codex' ? 'settings.cliLoginFailedCodex' : 'settings.cliLoginFailed')); } finally {
           setBusy(false);
           onChange();
           onAccountRefresh(a.id);

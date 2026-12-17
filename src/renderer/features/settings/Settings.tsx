@@ -238,6 +238,7 @@ export function Settings({ agents, onChange, prefs = FALLBACK_PREFS, setPrefs = 
           </div>
         </nav>
         <div className="settings-pane">
+          <div className="chrome-drag settings-drag" data-testid="settings-drag" />
           <div className="settings-pane-inner">
             {active === 'overview' && navVisible.length > 0 ? null : <h2 className="settings-pane-title">{sectionLabel(active)}</h2>}
             {navVisible.length === 0 ? <p className="muted" data-testid="settings-no-match">{t('settings.noMatch')}</p> : body}

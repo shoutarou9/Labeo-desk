@@ -1061,7 +1061,7 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
     // Debug builds use the repo. Release builds use the bundled resources, which keep the repo layout
     // (out/sidecar, build/bin, node_modules) so the sidecar's `../..` is that directory.
     let Some(repo) = sidecar_home(&app) else {
-        eprintln!("sidecar: resource directory is missing");
+        append_sidecar_log(root.as_deref(), "resource directory is missing");
         sidecar.fail_all();
         return sidecar;
     };
@@ -1072,7 +1072,7 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
         .env("LABEO_VERSION", env!("CARGO_PKG_VERSION"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+        .stderr(Stdio::piped());
     if let Some(root) = &root {
         cmd.env("LABEO_DATA_ROOT", root);
     }
@@ -1082,7 +1082,7 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
         cmd.env("LABEO_PACKAGED", "1");
         match std::env::current_exe() {
             Ok(exe) => { cmd.env("LABEO_EXE", exe); }
-            Err(e) => eprintln!("sidecar: current exe: {e}"),
+            Err(e) => append_sidecar_log(root.as_deref(), &format!("current exe: {e}")),
         }
         // node.exe is a console program; without this the installed app opens a black window.
         #[cfg(windows)]
@@ -1091,15 +1091,23 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
             cmd.creation_flags(0x08000000);
         }
     }
-    let spawned = cmd.spawn();
-    let Ok(mut child) = spawned else {
-        eprintln!("sidecar: failed to start");
-        sidecar.fail_all();
-        return sidecar;
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            append_sidecar_log(root.as_deref(), &format!("failed to start: {e}"));
+            sidecar.fail_all();
+            return sidecar;
+        }
     };
     let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
     *sidecar.stdin.lock().expect("stdin") = child.stdin.take();
     *sidecar.child.lock().expect("child") = Some(child);
+    if let Some(stderr) = stderr {
+        let sidecar = Arc::clone(&sidecar);
+        let log_root = root.clone();
+        std::thread::spawn(move || read_stderr(stderr, log_root, sidecar));
+    }
     if let Some(stdout) = stdout {
         let sidecar = Arc::clone(&sidecar);
         std::thread::spawn(move || read_stdout(stdout, app, sidecar));
@@ -1107,6 +1115,48 @@ fn spawn_sidecar(app: AppHandle) -> Arc<Sidecar> {
         sidecar.fail_all();
     }
     sidecar
+}
+
+fn append_sidecar_log(root: Option<&std::path::Path>, line: &str) {
+    eprintln!("sidecar: {line}");
+    let Some(root) = root else { return };
+    let dir = root.join("logs");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    let day = js_now();
+    let path = dir.join(format!("labeo-{}.log", &day[..10]));
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else { return };
+    let _ = writeln!(file, "sidecar: {line}");
+}
+
+fn read_stderr(stderr: std::process::ChildStderr, root: Option<std::path::PathBuf>, sidecar: Arc<Sidecar>) {
+    for line in BufReader::new(stderr).lines() {
+        match line {
+            Ok(line) => append_sidecar_log(root.as_deref(), &line),
+            Err(e) => {
+                append_sidecar_log(root.as_deref(), &format!("stderr: {e}"));
+                break;
+            }
+        }
+    }
+    if let Some(code) = sidecar_exit_code(&sidecar) {
+        append_sidecar_log(root.as_deref(), &format!("exit {code}"));
+    }
+}
+
+fn sidecar_exit_code(sidecar: &Sidecar) -> Option<String> {
+    let start = Instant::now();
+    loop {
+        let mut slot = sidecar.child.lock().expect("child");
+        let Some(child) = slot.as_mut() else { return None };
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.code().map(|c| c.to_string()).unwrap_or_else(|| "none".into())),
+            Ok(None) if start.elapsed() < Duration::from_millis(500) => {
+                drop(slot);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => return None,
+        }
+    }
 }
 
 fn normalize_project(mut doc: Value) -> Result<Value, ()> {
@@ -2780,11 +2830,23 @@ async fn run_update(app: &AppHandle, install: bool) -> Result<Option<String>, St
     Ok(None)
 }
 
+fn strip_verbatim_prefix(path: std::path::PathBuf) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(rest.to_string())
+    } else {
+        path
+    }
+}
+
 fn sidecar_home(app: &AppHandle) -> Option<std::path::PathBuf> {
     if cfg!(debug_assertions) {
         Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
     } else {
-        app.path().resource_dir().ok()
+        // canonicalize on Windows yields \\?\ (and \\?\UNC\ for a share). Node exits at startup if cwd is that form.
+        app.path().resource_dir().ok().map(strip_verbatim_prefix)
     }
 }
 
@@ -2852,8 +2914,27 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{backup_if_db, choice_index, file_suffix, parse_line, resolve_data_root, zoom_factor, Line};
+    use super::{append_sidecar_log, backup_if_db, choice_index, file_suffix, js_now, parse_line, resolve_data_root, strip_verbatim_prefix, zoom_factor, Line};
     use std::path::PathBuf;
+
+    #[test]
+    fn strips_verbatim_windows_prefix() {
+        assert_eq!(strip_verbatim_prefix(PathBuf::from(r"\\?\C:\Program Files\Labeo")).to_string_lossy(), r"C:\Program Files\Labeo");
+        assert_eq!(strip_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\Labeo")).to_string_lossy(), r"\\server\share\Labeo");
+        assert_eq!(strip_verbatim_prefix(PathBuf::from(r"D:\plain")).to_string_lossy(), r"D:\plain");
+    }
+
+    #[test]
+    fn appends_sidecar_errors_to_the_daily_log() {
+        let dir = std::env::temp_dir().join(format!("labeo-sidecar-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        append_sidecar_log(Some(&dir), "failed to start: boom");
+        append_sidecar_log(Some(&dir), "exit 1");
+        let text = std::fs::read_to_string(dir.join("logs").join(format!("labeo-{}.log", &js_now()[..10]))).unwrap();
+        assert!(text.contains("sidecar: failed to start: boom\n"));
+        assert!(text.contains("sidecar: exit 1\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn classifies_sidecar_lines() {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { countRunning, trayStatus } from './index';
 import { createUpdater, type UpdateDialog } from './updater';
 
@@ -84,5 +84,67 @@ describe('Tauri updater', () => {
     startup.scheduleStartupCheck();
     await new Promise((r) => setTimeout(r, 10_050));
     expect(logged.some((line) => line.includes('startup check skipped'))).toBe(true);
+  });
+
+  it('rechecks every 24 hours without a dialog, and skips when busy or a version is already known', async () => {
+    vi.useFakeTimers();
+    try {
+      const logged: string[] = [];
+      const dialogs: UpdateDialog[] = [];
+      let calls = 0;
+      let next: string | null = null;
+      const updater = createUpdater({
+        version: '0.1.8',
+        log: { info(message) { logged.push(message); }, warn() {}, error() {} },
+        push: () => {},
+        choose: async (d) => { dialogs.push(d); return 0; },
+        check: async () => { calls += 1; return next; },
+        install: async () => {},
+      });
+      updater.scheduleStartupCheck();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(calls).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(calls).toBe(2);
+
+      next = '0.2.0';
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(calls).toBe(3);
+      expect(updater.status().available).toBe('0.2.0');
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(calls).toBe(3);
+
+      const quiet: string[] = [];
+      const shown: UpdateDialog[] = [];
+      const broken = createUpdater({
+        version: '0.1.8',
+        log: { info(message) { quiet.push(message); }, warn() {}, error() {} },
+        push: () => {},
+        choose: async (d) => { shown.push(d); return 0; },
+        check: async () => { throw new Error('offline'); },
+        install: async () => {},
+      });
+      broken.scheduleStartupCheck();
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(shown).toEqual([]);
+      expect(quiet.some((line) => line.includes('periodic check skipped') && line.includes('offline'))).toBe(true);
+
+      let heldChecks = 0;
+      const held = createUpdater({
+        version: '0.1.8',
+        log: { info() {}, warn() {}, error() {} },
+        push: () => {},
+        choose: async () => 0,
+        check: async () => { heldChecks += 1; return new Promise(() => {}); },
+        install: async () => {},
+      });
+      void held.checkInteractive();
+      held.scheduleStartupCheck();
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(heldChecks).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

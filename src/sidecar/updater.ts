@@ -4,6 +4,7 @@ import { t } from '../shared/copy/catalogue';
 import type { UpdateStatus } from '../shared/ipc/contract';
 
 const STARTUP_CHECK_MS = 10_000;
+const PERIODIC_CHECK_MS = 24 * 60 * 60 * 1000;
 
 export interface UpdateDialog {
   readonly level: 'info' | 'error' | 'question';
@@ -82,12 +83,19 @@ export function createUpdater(opts: {
       }
     },
     scheduleStartupCheck() {
-      setTimeout(() => {
-        if (busy) return;
+      const checkQuiet = (label: 'startup' | 'periodic') => {
         void runCheck()
           .then((version) => opts.log.info(version ? `updater: ${version} available` : 'updater: up to date'))
-          .catch((e: unknown) => opts.log.info(`updater: startup check skipped (${e instanceof Error ? e.message : 'error'})`));
+          .catch((e: unknown) => opts.log.info(`updater: ${label} check skipped (${e instanceof Error ? e.message : 'error'})`));
+      };
+      setTimeout(() => {
+        if (busy) return;
+        checkQuiet('startup');
       }, STARTUP_CHECK_MS).unref();
+      setInterval(() => {
+        if (busy || available) return;
+        checkQuiet('periodic');
+      }, PERIODIC_CHECK_MS).unref();
     },
   };
 }
