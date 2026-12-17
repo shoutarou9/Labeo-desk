@@ -1,7 +1,7 @@
 {
   "name": "labeo",
   "productName": "Labeo Desk",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Runs AI coding agents on your machine and keeps the work yours.",
   "private": true,
   "type": "module",
