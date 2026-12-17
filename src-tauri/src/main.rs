@@ -849,6 +849,21 @@ fn open_secret_db(root: &std::path::Path, read_only: bool) -> Result<rusqlite::C
     Ok(conn)
 }
 
+/// First launch: the sidecar creates `data/labeo.db` after commands can already run. Wait only while that file is missing.
+fn open_secret_db_ready(root: &std::path::Path, read_only: bool) -> Result<rusqlite::Connection, ()> {
+    let db = root.join("data").join("labeo.db");
+    let started = Instant::now();
+    loop {
+        match open_secret_db(root, read_only) {
+            Ok(conn) => return Ok(conn),
+            // The file can appear between the failed open and this check; try once more before giving up.
+            Err(()) if db.is_file() => return open_secret_db(root, read_only),
+            Err(()) if started.elapsed() >= Duration::from_secs(5) => return Err(()),
+            Err(()) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
 fn ss_put(conn: &rusqlite::Connection, secret_ref: &str, label: &str, plain: &str, created: &str, key: &[u8; 32]) -> Result<(), ()> {
     let blob = seal(key, plain)?;
     conn.execute("INSERT INTO secrets (ref, label, blob, created_at) VALUES (?1, ?2, ?3, ?4)", (secret_ref, label, blob, created)).map_err(|_| ()).map(|_| ())
@@ -1180,7 +1195,7 @@ fn rows_of(conn: &rusqlite::Connection, sql: &str) -> Result<Vec<Value>, ()> {
 
 fn read_channel(channel: &str) -> Result<Value, ()> {
     let root = DATA_ROOT.lock().ok().and_then(|g| g.clone()).ok_or(())?;
-    let conn = open_secret_db(&root, true)?;
+    let conn = open_secret_db_ready(&root, true)?;
     let docs = match channel {
         "projects:list" => rows_of(&conn, "SELECT doc FROM projects ORDER BY json_extract(doc, '$.createdAt'), id")?,
         _ => return Err(()),
@@ -1549,7 +1564,7 @@ fn save_project(path: &str, loose: bool) -> Result<Saved, ()> {
     let Some(folder) = resolve_dir(path) else { return Ok(Saved::Missing); };
     let (has_git, branch) = git_branch(&folder);
     let root = DATA_ROOT.lock().ok().and_then(|g| g.clone()).ok_or(())?;
-    let mut conn = open_secret_db(&root, false)?;
+    let mut conn = open_secret_db_ready(&root, false)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_| ())?;
     let saved = if let Some((id, rev, raw)) = find_project(&tx, &folder)? {
         let doc = if loose { write_loose(&tx, &id, rev, &raw)? } else { serde_json::from_str(&raw).map_err(|_| ())? };

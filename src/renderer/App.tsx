@@ -82,7 +82,10 @@ export function App() {
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(id); }, []);
 
 
-  const refreshProjects = useCallback(async () => { try { setProjects(await call('projects:list', {})); } catch { setProjects([]); } }, []);
+  const refreshProjects = useCallback(async () => {
+    try { setProjects(await call('projects:list', {})); }
+    catch { setProjects((cur) => cur ?? []); } // a later failure must not wipe the chats project a retry just added
+  }, []);
   const refreshAgents = useCallback(async (probe = false) => { try { setAgents(await call('agents:list', { refresh: probe })); } catch { setAgents([]); } }, []);
   useEffect(() => {
     void refreshProjects();
@@ -165,15 +168,24 @@ export function App() {
   }, [prefsReady, projects, route.name, openProjectId, loose, openDraft]);
 
   // Register the chats project only once no user folder is open, and only if it is not already there.
+  // First launch can call this before labeo.db exists; the ref alone does not re-run the effect.
+  const [chatsTry, setChatsTry] = useState(0);
   const askedChats = useRef(false);
   useEffect(() => {
-    if (!prefsReady || !projects || askedChats.current) return;
+    if (!prefsReady || !projects || askedChats.current || chatsTry >= 20) return;
     if (openIds.length > 0 || loose) return;
     askedChats.current = true;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void call('projects:chats', {}).then((p) => {
-      setProjects((cur) => (cur && p && !cur.some((x) => x.id === p.id) ? [...cur, p] : cur));
-    }, () => { askedChats.current = false; });
-  }, [prefsReady, projects, openIds.length, loose]);
+      if (alive) setProjects((cur) => (cur && p && !cur.some((x) => x.id === p.id) ? [...cur, p] : cur));
+    }, () => {
+      if (!alive) return;
+      askedChats.current = false;
+      timer = setTimeout(() => setChatsTry((n) => n + 1), 400);
+    });
+    return () => { alive = false; clearTimeout(timer); askedChats.current = false; };
+  }, [prefsReady, projects, openIds.length, loose, chatsTry]);
 
   useEffect(() => {
     if (route.name === 'draft') rememberProject(route.projectId);

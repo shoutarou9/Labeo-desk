@@ -303,6 +303,27 @@ describe('chat dropdown', () => {
     expect(api.calls.filter((c) => c.channel === 'ui:set-prefs').some((c) => JSON.stringify(c.req).includes('loose'))).toBe(false);
   });
 
+  it('leaves Loading when the first projects:chats fails, then opens the chat after a retry', async () => {
+    api.respond('projects:list', [] as never);
+    api.respond('agents:list', [] as never);
+    api.respond('tasks:list', []);
+    api.respond('tasks:activity', []);
+    api.respond('labeo:list', [] as never);
+    api.respond('ui:prefs', { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null });
+    api.respond('notifications:counts', { unread: 0, unreadByTask: {}, tasksNeedingYou: 0 });
+    let chats = 0;
+    api.respond('projects:chats', () => {
+      chats += 1;
+      if (chats === 1) throw new Error('no db');
+      return { id: 'loose', name: 'chats', repoRoot: 'C:\\Labeo\\chats', loose: true, folderGrants: [] } as never;
+    });
+    render(<App />);
+    expect((await screen.findByTestId('home')).textContent).toMatch(/Loading/);
+    expect(await screen.findByTestId('chat-draft', {}, { timeout: 5000 })).toBeTruthy();
+    expect(chats).toBe(2);
+    expect(screen.queryByTestId('home')).toBeNull();
+  });
+
   it('does not register the chats project when a folder is already open', async () => {
     await boot();
     expect(api.calls.some((c) => c.channel === 'projects:chats')).toBe(false);
