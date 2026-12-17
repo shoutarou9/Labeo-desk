@@ -317,13 +317,17 @@ async function main(): Promise<void> {
   write({ channel: NOTIFICATIONS_CHANNEL, payload: services.notifications.counts() });
   publishTray();
 
+  // shortcut: unpackaged builds only, remove once a newer GitHub release is what should appear
+  const devUpdate = process.env.LABEO_PACKAGED === '1' ? undefined : process.env.LABEO_DEV_UPDATE || undefined;
   const updater = createUpdater({
     version: process.env.LABEO_VERSION ?? '',
     log: logger.child('updater'),
     push: (status) => write({ channel: UPDATE_STATUS_CHANNEL, payload: status }),
     choose: (dialog) => askChoice(dialog),
     packaged: process.env.LABEO_PACKAGED === '1',
+    preview: devUpdate,
     check: async () => {
+      if (devUpdate) return devUpdate;
       const reply = await askUpdate('check');
       if (!reply.ok) throw new Error(reply.error || 'update check failed');
       return reply.version;

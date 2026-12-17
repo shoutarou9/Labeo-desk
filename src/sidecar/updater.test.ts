@@ -28,6 +28,20 @@ describe('Tauri updater', () => {
     return { dialogs, installed, updater };
   }
 
+  it('shows a preview version before the check runs', () => {
+    const pushed: { available: string | null }[] = [];
+    const updater = createUpdater({
+      version: '0.1.8', preview: '0.2.0',
+      log: { info() {}, warn() {}, error() {} },
+      push: (status) => { pushed.push(status); },
+      choose: async () => 0,
+      check: async () => '0.2.0',
+      install: async () => {},
+    });
+    expect(updater.status()).toMatchObject({ current: '0.1.8', available: '0.2.0', checking: false });
+    expect(pushed).toEqual([]);
+  });
+
   it('reports the current version and does not install a development build', async () => {
     const none = harness(async () => null);
     expect(none.updater.status()).toMatchObject({ current: '0.1.8', available: null, checking: false });

@@ -1,13 +1,22 @@
 // The left rail: the app mark, then each opened folder with that folder's chats (newest first).
 // One folder is expanded at a time, and that expansion follows the active folder.
 // Settings stays at the bottom. Agents are not listed here.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { UpdateStatus } from '../../../shared/ipc/contract';
 import { t } from '../../../shared/copy/catalogue';
 import { belowEnd, Menu } from '../../design-system/Menu';
 import { AppMark, Icon, LucideIcon } from '../../design-system/icons';
 import { ago } from './model';
 import type { TreeChat, TreeProject } from './tree';
+import { UpdateCard } from './UpdateCard';
+
+/** Version the user already closed the update card for. A newer `available` shows it again. */
+const DISMISSED_UPDATE = 'labeo.update.dismissed';
+
+/** null = not dismissed. undefined = storage unreadable, so skip the auto popup. */
+function dismissedUpdate(): string | null | undefined {
+  try { return localStorage.getItem(DISMISSED_UPDATE); } catch { return undefined; }
+}
 
 type RailMenu =
   | { kind: 'folder'; id: string; name: string; at: { x: number; y: number } }
@@ -41,22 +50,39 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
   onHome: () => void;
   onSettings: () => void;
 }) {
-  const [update, setUpdate] = useState<string | null>(null);
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const [cardOpen, setCardOpen] = useState(false);
+  const available = status?.available ?? null;
   /** Set when the user collapses the active folder. Cleared in this render once another folder is active, so the new one is open before paint. */
   const [collapsedId, setCollapsedId] = useState<string | null>(null);
   if (collapsedId !== null && collapsedId !== activeFolderId) setCollapsedId(null);
   /** Folders whose chats past the first five are revealed. */
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
   const [menu, setMenu] = useState<RailMenu | null>(null);
+  const settingsRef = useRef<HTMLButtonElement>(null);
   const expandedId = collapsedId === activeFolderId ? null : activeFolderId;
 
   useEffect(() => {
     const api = window.labeo.updates;
     if (!api) return undefined;
-    const apply = (st: UpdateStatus | null) => setUpdate(st?.available ?? null);
+    const apply = (st: UpdateStatus | null) => {
+      setStatus(st);
+      const next = st?.available ?? null;
+      if (!next) { setCardOpen(false); return; }
+      const seen = dismissedUpdate();
+      // shortcut: unreadable storage skips the popup, reopen from the rail if Settings is not enough
+      if (seen !== undefined && seen !== next) setCardOpen(true);
+    };
     void api.status().then(apply).catch(() => {});
     return api.onStatus(apply);
   }, []);
+
+  const closeCard = () => {
+    if (available) {
+      try { localStorage.setItem(DISMISSED_UPDATE, available); } catch { /* a later launch can show it again */ }
+    }
+    setCardOpen(false);
+  };
 
   const startChat = (projectId: string) => {
     setCollapsedId((c) => (c === projectId ? null : c));
@@ -145,19 +171,9 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
         </div>
       </div>
       <div className="ai-rail-foot">
-        {update ? (
-          <button
-            type="button"
-            className="ai-rail-item ai-rail-update"
-            data-testid="update-badge"
-            title={t('update.badgeTitle', { version: update })}
-            onClick={() => { void window.labeo.updates.check(); }}
-          >
-            <span className="ai-rail-name">{t('update.badge')}</span>
-          </button>
-        ) : null}
         <button
           type="button"
+          ref={settingsRef}
           className="ai-rail-item"
           onClick={onSettings}
           aria-label={t('nav.settings')}
@@ -200,6 +216,14 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
             lead: <LucideIcon name="trash" size={14} strokeWidth={1.75} />,
             onSelect: () => onDeleteChat(menu.chat),
           }]}
+        />
+      ) : null}
+      {cardOpen && available && status ? (
+        <UpdateCard
+          available={available}
+          anchor={settingsRef}
+          onClose={closeCard}
+          onUpdate={() => { closeCard(); void window.labeo.updates.check(); }}
         />
       ) : null}
     </nav>
