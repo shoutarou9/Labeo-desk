@@ -76,6 +76,19 @@ describe('working indicator', () => {
     await waitFor(() => expect(api.calls.find((c) => c.channel === 'tasks:stop')?.req).toEqual({ taskId: 't1' }));
   });
 
+  it('puts the follow-up in the thread as soon as it is sent, before the run logs it', async () => {
+    api.respond('tasks:follow-up', true);
+    await show(chat('review'), [line(1, 'message', 'Done it.')]);
+    fireEvent.change(screen.getByTestId('follow-up-text'), { target: { value: 'Make it blue' } });
+    fireEvent.click(screen.getByTestId('follow-up-send'));
+    expect((await screen.findByTestId('pending-message')).textContent).toBe('Make it blue');
+    expect((screen.getByTestId('follow-up-text') as HTMLTextAreaElement).value).toBe('');
+    expect(screen.queryByTestId('follow-up-message')).toBeNull();
+    act(() => api.pushActivity(line(2, 'message', 'Make it blue', 'user')));
+    await waitFor(() => expect(screen.queryByTestId('pending-message')).toBeNull());
+    expect(screen.getByTestId('follow-up-message').textContent).toBe('Make it blue');
+  });
+
   it('shows the latest step in place, and nothing once the turn is over', async () => {
     await show(chat('running'), [line(1, 'message', 'hai', 'user'), line(2, 'tool', 'Reading files')]);
     await waitFor(() => expect(screen.getByTestId('thinking').textContent).toBe('Reading files'));

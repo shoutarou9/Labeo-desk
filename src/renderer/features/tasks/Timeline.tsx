@@ -20,7 +20,7 @@ const keyOf = (e: ActivityEntry) => `${e.runId}:${e.seq}`;
 const expandable = (e: ActivityEntry) => e.kind === 'tool' || e.kind === 'files' || ((e.kind === 'decision' || e.kind === 'status') && e.text.length > 120);
 
 /** The user's message: attachments above, right-aligned; then a text-only bubble (none when there is no text). */
-function UserMessage({ taskId, runId, text, attachments, testId }: {
+export function UserMessage({ taskId, runId, text, attachments, testId }: {
   taskId: string; runId: string; text: string; attachments?: readonly SavedAttachment[] | null | undefined; testId: string;
 }) {
   return (

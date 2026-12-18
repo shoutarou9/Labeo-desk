@@ -555,6 +555,8 @@ export class RunOrchestrator {
     try { attached = this.d.attachments?.commit(taskId, runId) ?? attached; } catch { /* the message still goes out without them */ }
     const say = (kind: ActivityInput['kind'], text: string, paths: readonly string[] = [], source: ActivityInput['source'] = 'labeo', attachments?: readonly SavedAttachment[]) =>
       this.d.live?.publish({ runId, taskId, kind, source, text, paths, step: null, ...(attachments && attachments.length > 0 ? { attachments } : {}) });
+    // Before the process starts: the follow-up is already in the thread. Attachments ride on this line.
+    if (next.kind === 'follow-up') say('message', next.message, [], 'user', attached.saved);
 
     let lines: { add: number; del: number } | null = null;
     let spawned = false;
@@ -565,10 +567,8 @@ export class RunOrchestrator {
       spawned = true;
       if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.spawned(runId));
       else await uow.write((tx) => applyRun(tx, runId, { type: 'spawned', pid: -1, sessionRef: null }, clock.now()));
-      // A follow-up turn shows the user's message in the same thread, then the agent's reply below it. Attachments ride on
-      // that line (or on a first run's start line, shown under the instruction), so the chat reloads with them.
-      if (next.kind === 'follow-up') say('message', next.message, [], 'user', attached.saved);
-      else say('status', START_LINE[next.kind], [], 'labeo', attached.saved);
+      // A first run's attachments ride on this hidden start line, shown under the instruction.
+      if (next.kind !== 'follow-up') say('status', START_LINE[next.kind], [], 'labeo', attached.saved);
       await this.d.hooks?.reached?.('running', runId);
     };
 

@@ -3,6 +3,7 @@ import { Button } from '../../design-system/Button';
 // with decisions, failure and result inline, and the composer pinned at the bottom. Behaviour is M6/M7's: the same
 // commands, the same controls from core, the same focus when a toast or the inbox opens a decision or result.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ActivityStore } from './activity-store';
 import type { TaskDetail, RunView } from '../../../core/types/task-view';
 import type { ActivityEntry } from '../../../core/types/events';
 import { t } from '../../../shared/copy/catalogue';
@@ -11,7 +12,7 @@ import { Icon, ProjectTile } from '../../design-system/icons';
 import type { MenuItem } from '../../design-system/Menu';
 import { ChatHeader, ChatLayout } from '../../design-system/ChatLayout';
 import { useActivity, useTaskDetail } from './hooks';
-import { Timeline } from './Timeline';
+import { Timeline, UserMessage } from './Timeline';
 import { DecisionCard } from './DecisionCard';
 import { ResultPanel } from './ResultPanel';
 import type { RanLabel } from './Timeline';
@@ -127,8 +128,8 @@ function composerBlocked(d: TaskDetail): string | null {
   }
 }
 
-/** `onModelPicked`: remember the pick as this agent's default for new chats. */
-function Composer({ d, onDone, onModelPicked, onEffortPicked }: { d: TaskDetail; onDone: () => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined }) {
+/** `onModelPicked`: remember the pick as this agent's default for new chats. `onPending`: the text just sent, shown in the thread before the run has logged it. */
+function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending }: { d: TaskDetail; onDone: () => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; onPending?: (text: string | null) => void }) {
   const [msg, setMsg] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
   // Opening a chat puts the caret in the composer, not on a toolbar button.
@@ -183,15 +184,19 @@ function Composer({ d, onDone, onModelPicked, onEffortPicked }: { d: TaskDetail;
   const stopping = d.controls.stop && !(question && msg.trim());
   const att = useAttachments();
   const send = () => {
-    if (!msg.trim() || blocked !== null || busy || att.reading) return;
+    const text = msg.trim();
+    if (!text || blocked !== null || busy || att.reading) return;
     setBusy(true);
     const tokens = att.tokens;
-    const sent = question && !d.controls.followUp
-      ? call('decisions:answer', { decisionId: question.id, answer: { kind: 'question', text: msg.trim() } })
-      : call('tasks:follow-up', { taskId: d.task.id, message: msg.trim(), ...(tokens.length > 0 ? { attachments: tokens } : {}) });
+    // A follow-up is on screen at once. A question reply is not a chat line, so the box clears when the answer lands.
+    const follow = !(question && !d.controls.followUp);
+    if (follow) { onPending?.(text); setMsg(''); }
+    const sent = follow
+      ? call('tasks:follow-up', { taskId: d.task.id, message: text, ...(tokens.length > 0 ? { attachments: tokens } : {}) })
+      : call('decisions:answer', { decisionId: question!.id, answer: { kind: 'question', text } });
     void sent
-      .then((ok) => { if (ok) att.sent(); })
-      .finally(() => { setBusy(false); setMsg(''); onDone(); });
+      .then((ok) => { if (ok) att.sent(); else { onPending?.(null); setMsg(text); } })
+      .finally(() => { setBusy(false); if (!follow) setMsg(''); onDone(); });
   };
   return (
     <form className={`composer composer-line${blocked !== null ? ' off' : ''}`} onSubmit={(e) => { e.preventDefault(); send(); }} onDragOver={att.onDragOver} onDrop={(e) => { if (blocked === null) att.onDrop(e); else e.preventDefault(); }} aria-label={t('ws.composer')} data-testid="composer">
@@ -247,6 +252,15 @@ interface LegacyRunFields {
   readonly preRun?: { readonly commands?: { readonly kind?: string }; readonly liveApprovals?: boolean };
   readonly grants?: { readonly atStart?: readonly { readonly path: string; readonly mode: string }[] };
 }
+function userCount(store: ActivityStore): number {
+  let n = 0;
+  for (let i = 0; i < store.size; i++) {
+    const e = store.at(i);
+    if (e?.kind === 'message' && e.source === 'user') n++;
+  }
+  return n;
+}
+
 function legacy<T extends object>(r: T): T & LegacyRunFields;
 function legacy<T extends object>(r: T | undefined): (T & LegacyRunFields) | undefined;
 function legacy<T extends object>(r: T | undefined) { return r as (T & LegacyRunFields) | undefined; }
@@ -268,6 +282,18 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, o
   }, [ready, focus, focusNonce]);
   const runOrder = detail.state === 'ready' && detail.value ? detail.value.runs.map((r) => r.id) : [];
   const activity = useActivity(taskId, runOrder);
+  // The text of a follow-up, from the moment Send is pressed until the run logs that line.
+  const [pending, setPending] = useState<string | null>(null);
+  const pendingBase = useRef(0);
+  useEffect(() => setPending(null), [taskId]);
+  const hold = (text: string | null) => {
+    if (text === null) { setPending(null); return; }
+    pendingBase.current = userCount(activity.store);
+    setPending(text);
+  };
+  useEffect(() => {
+    if (pending !== null && userCount(activity.store) > pendingBase.current) setPending(null);
+  }, [pending, activity.version, activity.store]);
   if (detail.state === 'loading') return <p className="muted pad" data-testid="detail-loading">{t('common.loading')}</p>;
   if (detail.state === 'error') return <div className="stack pad"><p className="notice notice-error" role="alert">{t('common.error')}</p><Button variant="secondary" size="md" onClick={reload}>{t('common.tryAgain')}</Button></div>;
   const d = detail.value;
@@ -287,8 +313,10 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, o
     if (!message.trim()) return;
     void call('tasks:follow-up', { taskId: d.task.id, message: message.trim() }).catch(() => {}).finally(reload);
   };
+  const showPending = pending !== null && userCount(activity.store) === pendingBase.current;
   const footer = (
     <>
+      {showPending ? <UserMessage taskId={d.task.id} runId="" text={pending ?? ''} testId="pending-message" /> : null}
       <ThinkingRow working={working} />
       {last?.purpose === 'answer' && (s === 'running' || s === 'queued') ? <p className="notice notice-ok" role="status" data-testid="resumed">{t('detail.resumed')}</p> : null}
       {s === 'failed' ? <div className="card-inline failure" role="alert" data-testid="failure" tabIndex={-1}><Icon name="close" size={14} /><span>{t(`failure.${d.task.state.failure.kind}`)}{d.task.state.failure.kind === 'auth-required' && d.task.state.failure.detail ? <span className="muted small" data-testid="failure-detail"> {d.task.state.failure.detail}</span> : null}</span></div> : null}
@@ -304,11 +332,11 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, o
   );
   const runLabels: Record<string, RanLabel> = {};
   for (const r of d.runs) if (r.ran) runLabels[r.id] = { agentName: r.ran.agentName, agentMark: r.ran.agentMark, model: r.ran.model };
-  const footerKey = `${working ?? '-'}|${s}|${d.decisions.map((x) => x.id).join(',')}|${d.changeSet?.id ?? ''}|${d.checkpoints?.length ?? 0}|${runsShown ? 'runs' : ''}`;
+  const footerKey = `${working ?? '-'}|${showPending ? pending : ''}|${s}|${d.decisions.map((x) => x.id).join(',')}|${d.changeSet?.id ?? ''}|${d.checkpoints?.length ?? 0}|${runsShown ? 'runs' : ''}`;
   return (
     <ChatLayout testId="task-detail" labelledBy="task-title" data={{ status: s }} breadcrumb={breadcrumb}
       header={<TopBar d={d} onDone={reload} runsShown={runsShown} onToggleRuns={() => setRunsShown((v) => !v)} onDeleted={onDeleted} />}
-      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} />}>
+      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} onPending={hold} />}>
       <Timeline taskId={d.task.id} store={activity.store} version={activity.version} state={activity.state} instruction={d.task.instruction} agentName={d.summary.agentName} agentMark={d.summary.agentMark} footer={footer} footerKey={footerKey} runLabels={runLabels} />
     </ChatLayout>
   );
