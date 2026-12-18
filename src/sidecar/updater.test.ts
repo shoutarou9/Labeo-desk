@@ -100,6 +100,65 @@ describe('Tauri updater', () => {
     expect(logged.some((line) => line.includes('startup check skipped'))).toBe(true);
   });
 
+  it('installs from the card without a second confirm dialog, and clears progress when it fails', async () => {
+    const pushed: { progress?: { phase: string; downloaded: number; total: number | null } | null }[] = [];
+    const dialogs: UpdateDialog[] = [];
+    const broken = createUpdater({
+      version: '0.1.8',
+      log: { info() {}, warn() {}, error() {} },
+      push: (status) => { pushed.push(status); },
+      choose: async (d) => { dialogs.push(d); return 0; },
+      packaged: true,
+      check: async () => '0.2.0',
+      install: async () => { throw new Error('signature mismatch'); },
+    });
+    await broken.installFromCard();
+    expect(dialogs.map((d) => d.level)).toEqual(['error']);
+    expect(pushed[0]?.progress).toMatchObject({ phase: 'downloading', downloaded: 0, total: null });
+    expect(pushed.at(-1)?.progress).toBeNull();
+
+    broken.noteProgress({ phase: 'downloading', downloaded: 40, total: 100 });
+    broken.noteProgress({ phase: 'installing', downloaded: 100, total: 100 });
+    expect(broken.status().progress).toMatchObject({ phase: 'installing', downloaded: 100, total: 100 });
+
+    const dev = harness(async () => '0.2.0');
+    await dev.updater.installFromCard();
+    expect(dev.dialogs).toHaveLength(1);
+    expect(dev.dialogs[0]?.message).toContain('development build');
+    expect(dev.installed).toEqual([]);
+
+    const ok = harness(async () => '0.2.0', { packaged: true });
+    await ok.updater.installFromCard();
+    expect(ok.dialogs).toEqual([]);
+    expect(ok.installed).toEqual(['install']);
+    expect(ok.updater.status().progress).toBeNull();
+  });
+
+  it('previews card progress when a dev version is injected', async () => {
+    vi.useFakeTimers();
+    try {
+      const pushed: { progress?: { phase: string; downloaded: number; total: number | null } | null }[] = [];
+      let installed = false;
+      const updater = createUpdater({
+        version: '0.1.8', preview: '0.2.0',
+        log: { info() {}, warn() {}, error() {} },
+        push: (status) => { pushed.push(status); },
+        choose: async () => 0,
+        check: async () => '0.2.0',
+        install: async () => { installed = true; },
+      });
+      const pending = updater.installFromCard();
+      await vi.runAllTimersAsync();
+      await pending;
+      expect(installed).toBe(false);
+      expect(pushed.some((s) => s.progress?.phase === 'downloading' && s.progress.downloaded === 0)).toBe(true);
+      expect(pushed.some((s) => s.progress?.phase === 'downloading' && s.progress.downloaded === 100)).toBe(true);
+      expect(pushed.at(-1)?.progress).toMatchObject({ phase: 'installing', downloaded: 100, total: 100 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rechecks every 24 hours without a dialog, and skips when busy or a version is already known', async () => {
     vi.useFakeTimers();
     try {

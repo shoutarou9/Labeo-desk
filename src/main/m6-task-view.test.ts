@@ -148,6 +148,34 @@ describe('M6 task view (application layer)', () => {
     a.close();
   });
 
+  it('stop is offered while the run is still preparing, before the agent process is up', async () => {
+    let a: ReturnType<typeof labeo>;
+    let controlsStop = false;
+    let liveWasNull = false;
+    let stopped = false;
+    a = labeo(dir('data'), {
+      hooks: {
+        reached: async (point, runId) => {
+          if (point !== 'before-spawn') return;
+          const taskId = a.uow.transaction((tx) => tx.runs.get(runId)?.taskId);
+          if (!taskId) return;
+          const d = a.taskView.get(taskId);
+          controlsStop = d?.controls.stop === true;
+          liveWasNull = d?.liveRunId === null;
+          stopped = await a.taskView.stop(taskId);
+        },
+      },
+    });
+    const { projectId } = await setup(a);
+    const id = await create(a, projectId, 'scenario:write-files');
+    expect(await waitFor(() => statusOf(a, id) === 'review', 20_000)).toBe(true);
+    expect(controlsStop).toBe(true);
+    expect(liveWasNull).toBe(true);
+    expect(stopped).toBe(true);
+    expect(a.taskView.activity(id).some((l) => l.source === 'agent-stream')).toBe(false);
+    a.close();
+  });
+
   it('deferred question: pending → the task waits → answering from the task view starts the resumed run, shown as "Continuing with your answer."', async () => {
     const a = labeo(dir('data'), { decisionWaitMs: 1500 });
     const { projectId } = await setup(a, CLAUDE_AGENT_ID);

@@ -21,7 +21,7 @@ export interface Catalogue {
   readonly update: Entries<'aboutMenu' | 'aboutBody' | 'latest' | 'availableBody'
     | 'updateRestart' | 'later' | 'ok' | 'errorTitle' | 'errLaunch' | 'devBuild'
     | 'section' | 'version' | 'checkNow' | 'badgeTitle' | 'checking'
-    | 'cardTitle' | 'cardBody' | 'cardAction'>;
+    | 'cardTitle' | 'cardBody' | 'cardAction' | 'cardDownloading' | 'cardDownloadingPct' | 'cardInstalling'>;
   readonly nav: Entries<'home' | 'tasks' | 'projects' | 'settings' | 'skip' | 'overview'>;
   readonly common: Entries<'loading' | 'error' | 'tryAgain' | 'cancel' | 'close' | 'back' | 'save' | 'remove' | 'readOnly' | 'readWrite' | 'minimize' | 'maximize' | 'restore'>;
   /** Folded fenced code blocks in Markdown replies. */
@@ -46,6 +46,8 @@ export interface Catalogue {
     | 'trayOpen' | 'trayQuit' | 'trayRunning' | 'trayNeedYou' | 'trayIdle' | 'overlay'>;
   /** File rows and the "Review changes" bar. */
   readonly approvals: Entries<'reviewTitle' | 'undoAll' | 'undoAllConfirm' | 'undo' | 'undone' | 'undoFailed' | 'openDiff' | 'closeDiff' | 'created' | 'deleted' | 'lines'>;
+  /** First-run card above Settings. */
+  readonly onboarding: Entries<'region' | 'prev' | 'next' | 'slide' | 'version' | 'agentsTitle' | 'agentsBody' | 'agentsAction' | 'integrationsTitle' | 'integrationsBody' | 'integrationsAction' | 'newsTitle' | 'newsBody' | 'newsAction'>;
   /** Rev 16: the workspace layout (sidebar, top bar, timeline, composer). */
   /** Chat attachments on the composer and in sent messages. */
   readonly attach: Entries<'button' | 'remove' | 'tooLarge' | 'unsupported' | 'tooMany' | 'failed' | 'drop' | 'preview' | 'open' | 'list' | 'readingPdf' | 'pdfFailed'>;
@@ -109,6 +111,15 @@ export const en: Catalogue = {
     cardTitle: 'Labeo Desk v{available}',
     cardBody: 'New update ready to install.',
     cardAction: 'Update & Restart',
+    cardDownloading: 'Downloading…',
+    cardDownloadingPct: 'Downloading… {percent}%',
+    cardInstalling: 'Installing update…',
+  },
+  onboarding: {
+    region: 'What’s new', prev: 'Previous slide', next: 'Next slide', slide: '{title}. Slide {n} of {total}', version: 'v{version}',
+    agentsTitle: 'Add your agents', agentsBody: 'Connect Claude Code, Cursor, Codex and Grok, then use them from any chat.', agentsAction: 'Set up agents',
+    integrationsTitle: 'Integrations', integrationsBody: 'Connect GitHub and the other tools your agents work with.', integrationsAction: 'Open Integrations',
+    newsTitle: 'What’s new', newsBody: 'Grok can now sign in as an agent, and a newer Labeo Desk can install from this sidebar.', newsAction: 'Get started',
   },
   nav: { home: 'Home', tasks: 'Chats', projects: 'Projects', settings: 'Settings', skip: 'Skip to content', overview: 'Overview' },
   common: { loading: 'Loading…', error: 'Something went wrong. Try again.', tryAgain: 'Try again', cancel: 'Cancel', close: 'Close', back: 'Back', save: 'Save', remove: 'Remove', readOnly: 'Read only', readWrite: 'Read and write', minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore' },
@@ -394,6 +405,11 @@ export const ja: Overlay = {
     empty: 'まだ使用量はありません。Labeo でエージェントを実行するとトークン数が表示されます。', note: 'Labeo 経由の使用量のみを集計しています。', chartEmpty: 'この期間の使用量はありません', noRuns: 'まだ実行はありません',
     viewAgentUsage: '{agent} の使用量を見る', loadFailed: '使用量を読み込めませんでした。',
   },
+  update: {
+    cardDownloading: 'ダウンロードしています…',
+    cardDownloadingPct: 'ダウンロードしています… {percent}%',
+    cardInstalling: 'アップデートをインストールしています…',
+  },
   nav: { overview: '概要', home: 'ホーム', settings: '設定' },
   common: { back: '戻る' },
   markdown: { fold: '折りたたむ', showAll: 'すべて表示（全{n}行）' },
@@ -419,6 +435,12 @@ export const ja: Overlay = {
     readingPdf: 'PDF を読み込み中…', pdfFailed: 'この PDF のテキストを読み取れませんでした。送信はできます。',
   },
   approvals: {
+  },
+  onboarding: {
+    region: '最新情報', prev: '前のスライド', next: '次のスライド', slide: '{title}。{total} 枚中 {n} 枚目', version: 'v{version}',
+    agentsTitle: 'エージェントを追加', agentsBody: 'Claude Code、Cursor、Codex、Grok を接続して、どのチャットからでも使えます。', agentsAction: 'エージェントを設定',
+    integrationsTitle: 'Integrations', integrationsBody: 'GitHub など、エージェントが使うサービスを接続できます。', integrationsAction: 'Integrations を開く',
+    newsTitle: '最新情報', newsBody: 'Grok にもサインインでき、新しい Labeo Desk はこのサイドバーからインストールできます。', newsAction: 'はじめる',
   },
   settings: {
     cliLoginButton: '未サインインです。サインインすると、Claude 自身のログインがターミナルで開きます。',

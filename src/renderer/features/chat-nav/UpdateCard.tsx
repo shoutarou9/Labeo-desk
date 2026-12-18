@@ -2,15 +2,29 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../../../shared/copy/catalogue';
+import type { UpdateStatus } from '../../../shared/ipc/contract';
 import { AppMark, Icon } from '../../design-system/icons';
 
-export function UpdateCard({ available, anchor, onClose, onUpdate }: {
+function percentOf(p: NonNullable<UpdateStatus['progress']>): number | null {
+  if (p.phase === 'installing') return 100;
+  if (p.total == null || p.total <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((p.downloaded / p.total) * 100)));
+}
+
+export function UpdateCard({ available, progress, anchor, onClose, onUpdate }: {
   available: string;
+  progress: UpdateStatus['progress'];
   /** The Settings row. The card sits just above it. */
   anchor: { readonly current: HTMLElement | null };
   onClose: () => void;
   onUpdate: () => void;
 }) {
+  const busy = progress?.phase === 'downloading' || progress?.phase === 'installing';
+  const pct = progress ? percentOf(progress) : null;
+  const sub = !progress ? t('update.cardBody')
+    : progress.phase === 'installing' ? t('update.cardInstalling')
+    : pct == null ? t('update.cardDownloading')
+    : t('update.cardDownloadingPct', { percent: String(pct) });
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [at, setAt] = useState<{ top: number; left: number; width: number } | null>(null);
@@ -30,9 +44,10 @@ export function UpdateCard({ available, anchor, onClose, onUpdate }: {
     place();
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
-  }, [anchor]);
+  }, [anchor, busy]);
   useEffect(() => {
     ref.current?.focus();
+    if (busy) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
@@ -51,7 +66,7 @@ export function UpdateCard({ available, anchor, onClose, onUpdate }: {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('pointerdown', onPointer, true);
     };
-  }, [onClose]);
+  }, [onClose, busy]);
 
   return createPortal(
     <div
@@ -68,12 +83,33 @@ export function UpdateCard({ available, anchor, onClose, onUpdate }: {
           <AppMark size={16} />
           <span>{t('update.cardTitle', { available })}</span>
         </h2>
-        <button type="button" className="update-card-close" onClick={onClose} aria-label={t('common.close')} data-testid="update-card-close">
-          <Icon name="close" size={14} />
-        </button>
+        {busy ? null : (
+          <button type="button" className="update-card-close" onClick={onClose} aria-label={t('common.close')} data-testid="update-card-close">
+            <Icon name="close" size={14} />
+          </button>
+        )}
       </div>
-      <p className="update-card-sub">{t('update.cardBody')}</p>
-      <button type="button" className="update-card-go" onClick={onUpdate} data-testid="update-card-go">{t('update.cardAction')}</button>
+      {busy ? (
+        <div className="update-card-progress">
+          <p className="update-card-sub">{sub}</p>
+          <div
+            className="update-card-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct ?? undefined}
+            aria-valuetext={sub}
+            data-testid="update-card-progress"
+          >
+            <div className={`update-card-bar${pct == null ? ' is-indeterminate' : ''}`} style={pct == null ? undefined : { width: `${pct}%` }} data-testid="update-card-bar" />
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="update-card-sub">{sub}</p>
+          <button type="button" className="update-card-go" onClick={onUpdate} data-testid="update-card-go">{t('update.cardAction')}</button>
+        </>
+      )}
     </div>,
     document.body,
   );

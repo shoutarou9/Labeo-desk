@@ -96,6 +96,7 @@ const api: LabeoApi = {
     status: () => unwrap('labeo:update-status-get', {}),
     onStatus: on(UPDATE_STATUS_CHANNEL),
     check: async () => { await unwrap('labeo:update-check', {}); },
+    install: async () => { await unwrap('labeo:update-install', {}); },
   },
   // A rejected promise here would re-enter the unhandled-rejection reporter.
   reportError: (report) => { void invoke('labeo_invoke', { channel: RENDERER_ERROR_CHANNEL, request: report }).catch(() => {}); },

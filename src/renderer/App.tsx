@@ -35,7 +35,7 @@ type Notice = { kind: 'ok' | 'error'; text: string } | null;
 type Route =
   /** Nothing chosen yet: a new chat in the open project. */
   | { name: 'home' }
-  | { name: 'settings'; section?: 'general' | 'agents' | 'keyboard'; nonce?: number }
+  | { name: 'settings'; section?: 'general' | 'agents' | 'integrations' | 'keyboard'; nonce?: number }
   | { name: 'draft'; projectId: string; nonce: number }
   | { name: 'task'; id: string; focus?: NotificationFocus; nonce?: number }
   /** The Labeo chat (`id: null` = a new one, created on the first message). */
@@ -263,7 +263,7 @@ export function App() {
     setTimeout(() => document.querySelector<HTMLElement>('[data-testid="chat-switch"]')?.focus(), 0);
   }, [showChat]);
   const order = useMemo(() => newestFirst(folderTasks), [folderTasks]);
-  const openSettings = useCallback((section?: 'agents') => setRoute({ name: 'settings', ...(section ? { section } : {}), nonce: Date.now() }), []);
+  const openSettings = useCallback((section?: 'agents' | 'integrations') => setRoute({ name: 'settings', ...(section ? { section } : {}), nonce: Date.now() }), []);
 
   /** After a chat is deleted: if it was open, select the next chat in the list (or the previous), else New chat. */
   /**
@@ -441,6 +441,7 @@ export function App() {
           onNewChat={newLabeo}
           onHome={goHome}
           onSettings={() => openSettings()}
+          onOpenSettings={openSettings}
         />
         {/* Hidden with Ctrl+B, not unmounted: an unsent draft and the scroll position stay. */}
         <main className="app-main chat-sidebar" id="main" ref={main} tabIndex={-1} aria-label={t('ws.sidebar')} hidden={chatHidden} data-testid="chat-sidebar">

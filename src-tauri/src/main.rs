@@ -2838,6 +2838,46 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
     }
 }
 
+struct ChunkGate {
+    downloaded: u64,
+    total: Option<u64>,
+    last_pct: Option<u64>,
+    last_at: Option<Instant>,
+}
+
+impl ChunkGate {
+    fn new() -> Self {
+        Self { downloaded: 0, total: None, last_pct: None, last_at: None }
+    }
+
+    /// Snapshot to emit, or None when this chunk should be dropped. Emits on the first byte,
+    /// when the integer percent moves, or when 100ms have passed.
+    fn observe(&mut self, chunk: usize, total: Option<u64>, now: Instant) -> Option<(u64, Option<u64>)> {
+        self.downloaded = self.downloaded.saturating_add(chunk as u64);
+        if total.is_some() { self.total = total; }
+        let pct = self.total.and_then(|t| (t > 0).then_some(self.downloaded.saturating_mul(100) / t));
+        let stepped = match (pct, self.last_pct) {
+            (Some(p), Some(prev)) => p != prev,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let due = match self.last_at {
+            Some(t) => now.duration_since(t) >= Duration::from_millis(100),
+            None => true,
+        };
+        if !stepped && !due { return None; }
+        self.last_pct = pct;
+        self.last_at = Some(now);
+        Some((self.downloaded, self.total))
+    }
+}
+
+fn notify_update_progress(sidecar: &Sidecar, phase: &str, downloaded: u64, total: Option<u64>) {
+    let _ = sidecar.write_line(&json!({
+        "updateProgress": { "phase": phase, "downloaded": downloaded, "total": total }
+    }));
+}
+
 async fn run_update(app: &AppHandle, install: bool) -> Result<Option<String>, String> {
     if install && cfg!(debug_assertions) {
         return Err("development build".into());
@@ -2846,7 +2886,22 @@ async fn run_update(app: &AppHandle, install: bool) -> Result<Option<String>, St
     let Some(update) = update else { return Ok(None) };
     if !install { return Ok(Some(update.version.clone())); }
     // On Windows a successful install exits this process. NSIS /S /R (quiet, from the updater config) relaunches the app.
-    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    let sidecar = Arc::clone(&*app.state::<Arc<Sidecar>>());
+    let on_done = Arc::clone(&sidecar);
+    let gate = Arc::new(Mutex::new(ChunkGate::new()));
+    let gate_done = Arc::clone(&gate);
+    update.download_and_install(move |chunk, content_length| {
+        let snapshot = gate.lock().expect("progress").observe(chunk, content_length, Instant::now());
+        if let Some((downloaded, total)) = snapshot {
+            notify_update_progress(&sidecar, "downloading", downloaded, total);
+        }
+    }, move || {
+        let (downloaded, total) = {
+            let g = gate_done.lock().expect("progress");
+            (g.downloaded, g.total)
+        };
+        notify_update_progress(&on_done, "installing", downloaded, total);
+    }).await.map_err(|e| e.to_string())?;
     Ok(None)
 }
 
@@ -2934,7 +2989,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{append_sidecar_log, backup_if_db, choice_index, file_suffix, js_now, parse_line, resolve_data_root, strip_verbatim_prefix, zoom_factor, Line};
+    use std::time::{Duration, Instant};
+    use super::{append_sidecar_log, backup_if_db, choice_index, file_suffix, js_now, parse_line, resolve_data_root, strip_verbatim_prefix, zoom_factor, ChunkGate, Line};
     use std::path::PathBuf;
 
     #[test]
@@ -2986,6 +3042,19 @@ mod tests {
         assert_eq!(choice_index(&rfd::MessageDialogResult::Custom("Later".into()), &["Update and Restart".into(), "Later".into()]), 1);
         assert_eq!(choice_index(&rfd::MessageDialogResult::Cancel, &["Update and Restart".into(), "Later".into()]), 1);
         assert!((zoom_factor(0.5) - 1.0954451150103321).abs() < 1e-12);
+    }
+
+    #[test]
+    fn throttles_download_progress() {
+        let t0 = Instant::now();
+        let mut gate = ChunkGate::new();
+        assert_eq!(gate.observe(10, Some(1000), t0), Some((10, Some(1000))));
+        assert_eq!(gate.observe(9, Some(1000), t0), None);
+        assert_eq!(gate.observe(1, Some(1000), t0), Some((20, Some(1000))));
+        let mut unknown = ChunkGate::new();
+        assert!(unknown.observe(10, None, t0).is_some());
+        assert!(unknown.observe(10, None, t0 + Duration::from_millis(50)).is_none());
+        assert!(unknown.observe(10, None, t0 + Duration::from_millis(100)).is_some());
     }
 
     #[test]

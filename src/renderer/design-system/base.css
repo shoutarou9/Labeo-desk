@@ -1243,6 +1243,15 @@ html[data-own-caption] .chrome { padding-right: 138px; }
 .update-card-close:hover { background: var(--bg-hover); color: var(--text-primary); }
 .update-card-close:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .update-card-sub { margin: 0; color: var(--text-secondary); font: 400 12.5px/17px var(--font-ui); }
+.update-card-progress { display: flex; flex-direction: column; gap: 8px; }
+.update-card-track { position: relative; height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--text-primary) 12%, transparent); overflow: hidden; }
+.update-card-bar { height: 100%; width: 0; border-radius: 999px; background: var(--text-primary); transition: width 180ms ease; }
+.update-card-bar.is-indeterminate { width: 36%; animation: update-card-shimmer 1.15s ease-in-out infinite; }
+@keyframes update-card-shimmer { 0% { transform: translateX(-120%); } 100% { transform: translateX(320%); } }
+@media (prefers-reduced-motion: reduce) {
+  .update-card-bar { transition: none; }
+  .update-card-bar.is-indeterminate { animation: none; opacity: 0.55; transform: none; }
+}
 .update-card-go { width: 100%; height: 30px; border: 0; border-radius: 8px; background: #F0F0F2; color: #111; font: 500 12.5px/16px var(--font-ui); cursor: pointer; }
 .update-card-go:hover { background: #E6E6EA; }
 .update-card-go:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
@@ -1253,4 +1262,45 @@ html[data-own-caption] .chrome { padding-right: 138px; }
   :root:not([data-theme="dark"]) .update-card { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px color-mix(in srgb, #000 10%, transparent); }
   :root:not([data-theme="dark"]) .update-card-go { background: #18181B; color: #fff; }
   :root:not([data-theme="dark"]) .update-card-go:hover { background: #27272A; }
+}
+
+.onboarding-card { position: fixed; z-index: 70; visibility: hidden; display: flex; flex-direction: column; gap: 10px; padding: 28px 14px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-raised); color: var(--text-primary); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px color-mix(in srgb, #000 16%, transparent); }
+.onboarding-card.is-placed { visibility: visible; }
+.onboarding-close { position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.onboarding-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+.onboarding-close:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.onboarding-viewport { overflow: hidden; }
+.onboarding-track { display: flex; transition: transform 420ms ease; }
+.onboarding-slide { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; flex: none; text-align: center; }
+.onboarding-visual { display: flex; align-items: center; justify-content: center; width: 100%; height: 72px; border-radius: 12px; background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
+.onboarding-agents { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.onboarding-cluster { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.onboarding-cluster-row { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.onboarding-tile { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--border-subtle); border-radius: 22%; background: var(--bg-canvas); color: var(--text-primary); box-shadow: 0 6px 12px -8px color-mix(in srgb, #000 85%, transparent); }
+.onboarding-news { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.onboarding-badge { padding: 1px 8px; border-radius: var(--radius-pill); background: var(--bg-selected); color: var(--text-secondary); font: 500 11px/16px var(--font-ui); }
+.onboarding-title { margin: 0; font: 600 14px/18px var(--font-ui); letter-spacing: -0.02em; }
+.onboarding-body { margin: 0; min-height: 2.7em; color: var(--text-secondary); font: 400 12px/16px var(--font-ui); }
+.onboarding-go { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: #F0F0F2; color: #111; font: 500 12.5px/16px var(--font-ui); cursor: pointer; }
+.onboarding-go:hover { background: #E6E6EA; }
+.onboarding-go:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.onboarding-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.onboarding-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.onboarding-step:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.onboarding-step:disabled { opacity: 0.35; cursor: default; }
+.onboarding-step:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.onboarding-dots { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.onboarding-dot { width: 6px; height: 6px; padding: 0; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--text-primary) 28%, transparent); cursor: pointer; }
+.onboarding-dot.is-on { background: var(--text-primary); }
+.onboarding-dot:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-track { transition: none; }
+}
+:root[data-theme="light"] .onboarding-card { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px color-mix(in srgb, #000 10%, transparent); }
+:root[data-theme="light"] .onboarding-go { background: #18181B; color: #fff; }
+:root[data-theme="light"] .onboarding-go:hover { background: #27272A; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .onboarding-card { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px color-mix(in srgb, #000 10%, transparent); }
+  :root:not([data-theme="dark"]) .onboarding-go { background: #18181B; color: #fff; }
+  :root:not([data-theme="dark"]) .onboarding-go:hover { background: #27272A; }
 }
