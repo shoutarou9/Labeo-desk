@@ -37,7 +37,7 @@ export function createUpdater(opts: {
   let available: string | null = opts.preview ?? null;
   let checking = false;
   let busy = false;
-  let progress: UpdateStatus['progress'] = null;
+  let progress: NonNullable<UpdateStatus['progress']> | null = null;
   /** True once Rust has reported that the bytes are downloaded and an install is underway. */
   let sawInstall = false;
 
