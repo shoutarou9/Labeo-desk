@@ -26,6 +26,11 @@ export interface ControlContext {
   readonly liveRunId: string | null;
   /** The task folder exists on disk (not released). */
   readonly hasWorkspace: boolean;
+  /**
+   * A run record exists and is still preparing: the task is already running, but the agent process is not up yet.
+   * Stop has to be offered in that window; otherwise the button appears only after the process has spawned.
+   */
+  readonly preparing?: boolean;
 }
 
 export function controlsFor(state: TaskState, ctx: ControlContext): Controls {
@@ -33,7 +38,7 @@ export function controlsFor(state: TaskState, ctx: ControlContext): Controls {
   const live = ctx.liveRunId !== null;
   return {
     start: s === 'draft',
-    stop: live && (s === 'running' || (s === 'needs-decision' && state.waitingRunId !== null)),
+    stop: (live || ctx.preparing === true) && (s === 'running' || (s === 'needs-decision' && state.waitingRunId !== null)),
     cancel: s === 'draft' || s === 'proposed' || s === 'queued' || s === 'running' || s === 'needs-decision' || s === 'review' || s === 'done' || s === 'interrupted' || s === 'failed',
     retry: s === 'failed',
     // A chat is multi-turn: after a turn finishes (or fails in a chat that has a folder) the user can keep talking.

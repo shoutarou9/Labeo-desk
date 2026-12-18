@@ -37,8 +37,22 @@ export function createUpdater(opts: {
   let available: string | null = opts.preview ?? null;
   let checking = false;
   let busy = false;
+  let progress: UpdateStatus['progress'] = null;
+  /** True once Rust has reported that the bytes are downloaded and an install is underway. */
+  let sawInstall = false;
 
-  const status = (): UpdateStatus => ({ current: opts.version, available, checking });
+  const status = (): UpdateStatus => ({ current: opts.version, available, checking, progress });
+
+  function noteProgress(raw: unknown) {
+    if (!raw || typeof raw !== 'object') return;
+    const p = raw as { phase?: unknown; downloaded?: unknown; total?: unknown };
+    if (p.phase !== 'downloading' && p.phase !== 'installing') return;
+    if (typeof p.downloaded !== 'number' || !Number.isFinite(p.downloaded)) return;
+    const total = typeof p.total === 'number' && Number.isFinite(p.total) ? p.total : null;
+    if (p.phase === 'installing') sawInstall = true;
+    progress = { phase: p.phase, downloaded: p.downloaded, total };
+    opts.push(status());
+  }
 
   async function runCheck(): Promise<string | null> {
     checking = true;
@@ -57,8 +71,62 @@ export function createUpdater(opts: {
     await opts.choose({ level: 'error', title: t('app.name'), message: t('update.errorTitle'), detail: t('update.errLaunch'), buttons: [t('update.ok')] });
   }
 
+  function devBuild() {
+    return opts.choose({ level: 'info', title: t('app.name'), message: t('update.devBuild'), buttons: [t('update.ok')] });
+  }
+
+  /** Dev preview only. A packaged build never sets `preview`. */
+  async function previewProgress() {
+    const total = 100;
+    for (let downloaded = 0; downloaded <= total; downloaded += 5) {
+      progress = { phase: 'downloading', downloaded, total };
+      opts.push(status());
+      if (downloaded === total) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    progress = { phase: 'installing', downloaded: total, total };
+    opts.push(status());
+  }
+
+  async function runInstall() {
+    sawInstall = false;
+    progress = { phase: 'downloading', downloaded: 0, total: null };
+    opts.push(status());
+    try {
+      await opts.install();
+      if (!sawInstall) {
+        progress = null;
+        opts.push(status());
+      }
+    } catch (e) {
+      progress = null;
+      opts.push(status());
+      throw e;
+    }
+  }
+
   return {
     status,
+    noteProgress,
+    async installFromCard() {
+      if (busy) return;
+      busy = true;
+      try {
+        if (opts.preview && !opts.packaged) {
+          await previewProgress();
+          return;
+        }
+        if (!opts.packaged) {
+          await devBuild();
+          return;
+        }
+        await runInstall();
+      } catch (e) {
+        await showError(e);
+      } finally {
+        busy = false;
+      }
+    },
     async checkInteractive() {
       if (busy) return;
       busy = true;
@@ -74,10 +142,10 @@ export function createUpdater(opts: {
         });
         if (choice !== 0) return;
         if (!opts.packaged) {
-          await opts.choose({ level: 'info', title: t('app.name'), message: t('update.devBuild'), buttons: [t('update.ok')] });
+          await devBuild();
           return;
         }
-        await opts.install();
+        await runInstall();
       } catch (e) {
         await showError(e);
       } finally {

@@ -325,7 +325,7 @@ async function main(): Promise<void> {
     push: (status) => write({ channel: UPDATE_STATUS_CHANNEL, payload: status }),
     choose: (dialog) => askChoice(dialog),
     packaged: process.env.LABEO_PACKAGED === '1',
-    preview: devUpdate,
+    ...(devUpdate ? { preview: devUpdate } : {}),
     check: async () => {
       if (devUpdate) return devUpdate;
       const reply = await askUpdate('check');
@@ -435,10 +435,11 @@ async function main(): Promise<void> {
         }
         return;
       }
-      if (o.channel === 'labeo:update-status-get' || o.channel === 'labeo:update-check') {
+      if (o.channel === 'labeo:update-status-get' || o.channel === 'labeo:update-check' || o.channel === 'labeo:update-install') {
         void (async () => {
           try {
             if (o.channel === 'labeo:update-status-get') write({ id, reply: { ok: true, value: updater.status() } });
+            else if (o.channel === 'labeo:update-install') { await updater.installFromCard(); write({ id, reply: { ok: true, value: null } }); }
             else { await updater.checkInteractive(); write({ id, reply: { ok: true, value: null } }); }
           } catch (e) {
             log.error(`ipc ${o.channel} failed`, { error: e });
@@ -449,6 +450,10 @@ async function main(): Promise<void> {
       }
       void dispatch(handlers, o.channel, stageRequest(o.channel, o.request), (e) => log.error(`ipc ${o.channel} failed`, { error: e }))
         .then((reply) => write({ id, reply }));
+      return;
+    }
+    if (o.updateProgress && typeof o.updateProgress === 'object') {
+      updater.noteProgress(o.updateProgress);
       return;
     }
     if (typeof o.id === 'number' && o.update === true && typeof o.ok === 'boolean') {

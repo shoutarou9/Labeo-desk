@@ -559,10 +559,29 @@ export class RunOrchestrator {
     let lines: { add: number; del: number } | null = null;
     let spawned = false;
 
+    /** Run record leaves `preparing`, so a later `finished` is legal. Once per run. */
+    const markSpawned = async () => {
+      if (spawned) return;
+      spawned = true;
+      if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.spawned(runId));
+      else await uow.write((tx) => applyRun(tx, runId, { type: 'spawned', pid: -1, sessionRef: null }, clock.now()));
+      // A follow-up turn shows the user's message in the same thread, then the agent's reply below it. Attachments ride on
+      // that line (or on a first run's start line, shown under the instruction), so the chat reloads with them.
+      if (next.kind === 'follow-up') say('message', next.message, [], 'user', attached.saved);
+      else say('status', START_LINE[next.kind], [], 'labeo', attached.saved);
+      await this.d.hooks?.reached?.('running', runId);
+    };
+
     /** One agent session inside this run: start, drive its events to the end, release it. Null report = failed to start. */
     const drive = async (a: AgentSlot, mode: RunSpec['mode'], model: string | null, planOnly: boolean, step: RoutingStep): Promise<
       { kind: 'start-failed'; error: string } | { kind: 'done'; report: AgentRunReport }
     > => {
+      // Stop arrived while the task was already running but the process was not up yet: don't spawn.
+      if (this.stopping.has(runId)) {
+        await markSpawned();
+        await a.host.killAll();
+        return { kind: 'done', report: { outcome: { kind: 'cancelled' }, sessionRef: null, finalMessage: null, usage: null, claimedTouchedPaths: [] } };
+      }
       const startedAt = Date.now();
       const started = await a.adapter.start({
         runId, workdir: ws.path, mode,
@@ -579,16 +598,9 @@ export class RunOrchestrator {
       const session = guardSession(started.value, a.host.exited(), () => clock.now());
       const live: Live = { session, host: a.host, tokens: new Map(), secrets: a.secretEnv.map((s) => s.secret) };
       this.live.set(runId, live);
-      if (!spawned) {
-        spawned = true;
-        if (this.d.rustRunStart) await this.wrote(await this.d.rustRunStart.spawned(runId));
-        else await uow.write((tx) => applyRun(tx, runId, { type: 'spawned', pid: -1, sessionRef: null }, clock.now()));
-        // A follow-up turn shows the user's message in the same thread, then the agent's reply below it. Attachments ride on
-        // that line (or on a first run's start line, shown under the instruction), so the chat reloads with them.
-        if (next.kind === 'follow-up') say('message', next.message, [], 'user', attached.saved);
-        else say('status', START_LINE[next.kind], [], 'labeo', attached.saved);
-        await this.d.hooks?.reached?.('running', runId);
-      }
+      await markSpawned();
+      // Stop clicked during adapter.start, before this session was registered: end it now.
+      if (this.stopping.has(runId)) await session.cancel();
       let report: AgentRunReport | null = null;
       try {
         for await (const e of session.events) {
@@ -982,8 +994,15 @@ export class RunOrchestrator {
    * an answer, that decision is withdrawn first (the task returns to running so the run can finish).
    */
   async stop(runId: RunId): Promise<boolean> {
-    const live = this.live.get(runId);
-    if (!live) return false;
+    let live = this.live.get(runId);
+    if (!live) {
+      // The chat is already "running" while the agent process is still starting. Remember the stop; `drive` won't spawn.
+      const preparing = this.d.uow.transaction((tx) => tx.runs.get(runId)?.state.status === 'preparing');
+      if (!preparing) return false;
+      this.stopping.add(runId);
+      live = this.live.get(runId);
+      if (!live) return true;
+    }
     const { uow, clock } = this.d;
     this.stopping.add(runId);
     if (this.d.rustRunStart) this.commit(await this.d.rustRunStart.stopWaiting(runId));

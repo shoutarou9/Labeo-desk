@@ -13,7 +13,8 @@ export interface AgentReadiness {
 export function agentReady(a: AgentView | undefined): AgentReadiness {
   if (!a) return { ok: false, why: null, short: null };
   const av = a.availability;
-  if (!av) return { ok: false, why: t('newTask.agentUnavailable'), short: t('settings.checking') };
+  // Not probed yet. The long line would read as a real failure on the first paint.
+  if (!av) return { ok: false, why: null, short: t('settings.checking') };
   if (av.status === 'not-installed') return { ok: false, why: t('newTask.agentUnavailable'), short: t('settings.notInstalled') };
   if (av.status !== 'ready') return { ok: false, why: t('newTask.agentUnavailable'), short: t('settings.probeFailed') };
   // Read auth defensively: fields like cliSignedIn were added later, and a mismatched main/renderer pair must not throw in

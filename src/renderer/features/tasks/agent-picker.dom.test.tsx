@@ -47,6 +47,10 @@ describe('agentReady', () => {
     expect(r).toMatchObject({ ok: false, short: 'Not signed in' });
     expect(r.why).toContain('claude auth login');
   });
+  it('still checking: no long reason yet', () => {
+    const r = agentReady(agent('claude-agent', { availability: null }));
+    expect(r).toEqual({ ok: false, why: null, short: 'Checking…' });
+  });
   it('not installed', () => {
     const r = agentReady(agent('codex', { availability: { status: 'not-installed' } as AgentView['availability'] }));
     expect(r).toMatchObject({ ok: false, short: 'Not installed' });

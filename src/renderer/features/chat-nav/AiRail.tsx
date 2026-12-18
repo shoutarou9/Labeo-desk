@@ -8,10 +8,18 @@ import { belowEnd, Menu } from '../../design-system/Menu';
 import { AppMark, Icon, LucideIcon } from '../../design-system/icons';
 import { ago } from './model';
 import type { TreeChat, TreeProject } from './tree';
+import { OnboardingCard } from './OnboardingCard';
 import { UpdateCard } from './UpdateCard';
 
 /** Version the user already closed the update card for. A newer `available` shows it again. */
 const DISMISSED_UPDATE = 'labeo.update.dismissed';
+/** Set once the first-run card is finished or closed. */
+const DONE_ONBOARDING = 'labeo.onboarding.done';
+
+/** true = finished or storage unreadable (skip the auto popup). */
+function onboardingDone(): boolean {
+  try { return localStorage.getItem(DONE_ONBOARDING) === '1'; } catch { return true; }
+}
 
 /** null = not dismissed. undefined = storage unreadable, so skip the auto popup. */
 function dismissedUpdate(): string | null | undefined {
@@ -30,7 +38,7 @@ export interface RailFolder {
 /** Chats shown under a folder before "More". */
 const PREVIEW = 5;
 
-export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOpenFolder, onPickFolder, onCloseFolder, onOpenChat, onDeleteChat, onNewChat, onHome, onSettings }: {
+export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOpenFolder, onPickFolder, onCloseFolder, onOpenChat, onDeleteChat, onNewChat, onHome, onSettings, onOpenSettings = () => {} }: {
   /** Project folders the user has added to this sidebar, in order. */
   folders: readonly RailFolder[];
   /** The same project → chat tree the chat switcher uses. Chats are newest first. */
@@ -49,9 +57,13 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
   onNewChat: (projectId: string) => void;
   onHome: () => void;
   onSettings: () => void;
+  /** Opens Settings on a section. The first-run card uses Agents and Integrations. */
+  onOpenSettings?: (section: 'agents' | 'integrations') => void;
 }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [cardOpen, setCardOpen] = useState(false);
+  const [updatesReady, setUpdatesReady] = useState(false);
+  const [welcome, setWelcome] = useState(() => !onboardingDone());
   const available = status?.available ?? null;
   /** Set when the user collapses the active folder. Cleared in this render once another folder is active, so the new one is open before paint. */
   const [collapsedId, setCollapsedId] = useState<string | null>(null);
@@ -64,16 +76,17 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
 
   useEffect(() => {
     const api = window.labeo.updates;
-    if (!api) return undefined;
+    if (!api) { setUpdatesReady(true); return undefined; }
     const apply = (st: UpdateStatus | null) => {
       setStatus(st);
+      setUpdatesReady(true);
       const next = st?.available ?? null;
       if (!next) { setCardOpen(false); return; }
       const seen = dismissedUpdate();
       // shortcut: unreadable storage skips the popup, reopen from the rail if Settings is not enough
       if (seen !== undefined && seen !== next) setCardOpen(true);
     };
-    void api.status().then(apply).catch(() => {});
+    void api.status().then(apply).catch(() => setUpdatesReady(true));
     return api.onStatus(apply);
   }, []);
 
@@ -82,6 +95,11 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
       try { localStorage.setItem(DISMISSED_UPDATE, available); } catch { /* a later launch can show it again */ }
     }
     setCardOpen(false);
+  };
+
+  const finishWelcome = () => {
+    try { localStorage.setItem(DONE_ONBOARDING, '1'); } catch { /* a later launch can show it again */ }
+    setWelcome(false);
   };
 
   const startChat = (projectId: string) => {
@@ -223,7 +241,15 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
           available={available}
           anchor={settingsRef}
           onClose={closeCard}
-          onUpdate={() => { closeCard(); void window.labeo.updates.check(); }}
+          progress={status.progress ?? null}
+          onUpdate={() => { void window.labeo.updates.install(); }}
+        />
+      ) : updatesReady && welcome ? (
+        <OnboardingCard
+          version={status?.current ?? null}
+          anchor={settingsRef}
+          onClose={finishWelcome}
+          onOpenSettings={onOpenSettings}
         />
       ) : null}
     </nav>

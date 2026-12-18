@@ -342,6 +342,8 @@ export interface UpdateStatus {
   /** Newer version found by the last check, or null. */
   readonly available: string | null;
   readonly checking: boolean;
+  /** Set while a download or install is in progress. Null once it can be started again. */
+  readonly progress?: { phase: 'downloading' | 'installing'; downloaded: number; total: number | null } | null;
 }
 
 /** Minimal update API. Download and install stay in the app. */
@@ -350,6 +352,8 @@ export interface UpdatesApi {
   onStatus(listener: (s: UpdateStatus) => void): () => void;
   /** Shows the native dialogs, then downloads and installs when the user asks. */
   check(): Promise<void>;
+  /** The update card already confirmed. Download and install with no second dialog. */
+  install(): Promise<void>;
 }
 
 export interface AttachmentsApi {

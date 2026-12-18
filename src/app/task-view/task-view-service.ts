@@ -112,6 +112,7 @@ export class TaskViewService {
     if (!data || !data.project) return null;
     const { task, project, runs, decisions, ws, changeSet } = data;
     const liveRunId = [...runs].reverse().find((r) => this.d.orchestrator.isLive(r.id))?.id ?? null;
+    const preparing = runs.some((r) => r.state.status === 'preparing');
     const released = !ws || ws.state.status === 'released' || ws.state.status === 'releasing';
     const checkpoints: CheckpointTurnView[] = this.d.checkpoints.listTurns(taskId).map((t) => ({
       turnId: t.turnId, runId: t.runId, createdAt: t.createdAt, files: t.files,
@@ -129,7 +130,7 @@ export class TaskViewService {
       workspace: ws ? { path: ws.path, branch: ws.branch, baseBranch: ws.baseBranch, released } : null,
       changeSet,
       liveRunId,
-      controls: controlsFor(task.state, { liveRunId, hasWorkspace: !released }),
+      controls: controlsFor(task.state, { liveRunId, hasWorkspace: !released, preparing }),
       models: this.d.adapters.get(task.agentId)?.models,
       gitBranch: null, // filled async via getAsync for the header; sync get stays cheap
       checkpoints,
@@ -401,7 +402,10 @@ export class TaskViewService {
 
   async stop(taskId: TaskId): Promise<boolean> {
     const d = this.require(taskId, 'stop');
-    return d?.liveRunId ? this.d.orchestrator.stop(d.liveRunId) : false;
+    if (!d) return false;
+    // Before the process is up the run is still preparing: stop that run, so the button works as soon as it shows.
+    const runId = d.liveRunId ?? [...d.runs].reverse().find((r) => r.status === 'preparing')?.id ?? null;
+    return runId ? this.d.orchestrator.stop(runId) : false;
   }
 
   async cancel(taskId: TaskId): Promise<boolean> {

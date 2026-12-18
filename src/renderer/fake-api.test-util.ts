@@ -54,7 +54,7 @@ export function installFakeApi(): FakeApi {
       setMenuContext: () => {}, minimize: () => {}, toggleMaximize: () => {}, close: () => {}, setOverlay: () => {},
     },
     updates: {
-      status: async () => UPDATE_STATUS, onStatus: () => () => {}, check: async () => {},
+      status: async () => UPDATE_STATUS, onStatus: () => () => {}, check: async () => {}, install: async () => {},
     },
     // Same calls as the preload: through `invoke`, so tests answer them with `respond` and see them in `calls`.
     attachments: {
