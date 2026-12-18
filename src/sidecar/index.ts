@@ -325,7 +325,7 @@ async function main(): Promise<void> {
     push: (status) => write({ channel: UPDATE_STATUS_CHANNEL, payload: status }),
     choose: (dialog) => askChoice(dialog),
     packaged: process.env.LABEO_PACKAGED === '1',
-    preview: devUpdate,
+    ...(devUpdate ? { preview: devUpdate } : {}),
     check: async () => {
       if (devUpdate) return devUpdate;
       const reply = await askUpdate('check');
