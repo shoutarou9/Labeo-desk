@@ -9,6 +9,7 @@ import type { AgentId, DecisionId, NotificationId, ProjectId, RuleSetId, TaskId 
 import type { composeHeadless } from './headless';
 import type { Integrations } from './integrations';
 import { isLooseRoot, recentWithoutLoose } from '../infra/db/recent-folders-store';
+import { gitCheckout, gitCreateBranch, gitFetch, gitOverview, gitPull, gitPush, type GitOpResult } from '../infra/git/overview';
 import { summarizeUsage } from '../core/usage/usage-stats';
 
 export interface UiPorts {
@@ -33,6 +34,11 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
   const view = async (id: string) => (await integ().registry.list()).find((v) => v.id === id) ?? null;
   const agent = (id: string) => id as AgentId;
   const task = (id: string) => id as TaskId;
+  const repoOf = (projectId: string) => s.projects.list().find((p) => p.id === projectId)?.repoRoot ?? null;
+  const gitOp = async (projectId: string, run: (root: string) => Promise<GitOpResult>): Promise<GitOpResult> => {
+    const root = repoOf(projectId);
+    return root ? run(root) : { ok: false, error: 'Project not found' };
+  };
   // Routing's readiness cache follows the agent's connection state: an explicit sign in/out or key/mode change drops
   // it; a refreshed agent list drops it only for agents whose install/login state actually changed.
   const changed = (id: string) => { try { s.orchestrator.invalidateAgent(agent(id)); } catch { /* cache only */ } };
@@ -183,5 +189,14 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'github:create-pull-request': (r) => integ().github.createPullRequest(r),
     'github:list-issues': (r) => integ().github.listIssues(r),
     'github:create-issue': (r) => integ().github.createIssue(r),
+    'git:overview': async (r) => {
+      const root = repoOf(r.projectId);
+      return root ? gitOverview(root) : { kind: 'unavailable' };
+    },
+    'git:checkout': (r) => gitOp(r.projectId, (root) => gitCheckout(root, r.branch)),
+    'git:create-branch': (r) => gitOp(r.projectId, (root) => gitCreateBranch(root, r.branch)),
+    'git:fetch': (r) => gitOp(r.projectId, gitFetch),
+    'git:pull': (r) => gitOp(r.projectId, gitPull),
+    'git:push': (r) => gitOp(r.projectId, gitPush),
   };
 }

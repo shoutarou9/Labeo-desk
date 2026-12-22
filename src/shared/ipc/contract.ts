@@ -16,6 +16,7 @@ import type { UsageSummary } from '../../core/types/usage';
 import type { LabeoChatSummary, LabeoChatView } from '../../core/types/labeo-chat';
 import type { IntegrationView } from '../integrations';
 import type { GitHubIssue, GitHubPullRequest, GitHubRepo } from '../github';
+import type { GitOpResult, GitOverview } from '../git-overview';
 import { ATTACH_MAX_BYTES, ATTACH_MAX_FILES, type AttachResult, type PdfState } from '../attachments';
 
 const empty = z.object({}).strict();
@@ -32,6 +33,7 @@ const already = z.number().int().min(0).max(ATTACH_MAX_FILES);
 const integrationId = z.enum(['github']);
 const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9._-]+$/);
 const ghRef = z.string().min(1).max(255).refine(noNul).refine((r) => !/[\s~^:?*[\\]/.test(r) && !r.includes('..'), 'bad ref');
+const gitBranch = ghRef.refine((r) => !r.startsWith('-'), 'bad branch');
 const labeoModels = z.record(id, z.object({ model: text(100).nullable(), effort: text(100).nullable() }).strict());
 
 /** Exactly the four answer shapes of `DecisionAnswer`. */
@@ -168,6 +170,13 @@ export const requestSchemas = {
   'github:create-pull-request': z.object({ owner: ghName, repo: ghName, title: text(256).pipe(z.string().trim().min(1)), head: ghRef, base: ghRef, body: text(65_536).optional(), draft: z.boolean().optional() }).strict(),
   'github:list-issues': z.object({ owner: ghName, repo: ghName, state: z.enum(['open', 'closed', 'all']).default('open'), page: z.number().int().min(1).max(100).default(1) }).strict(),
   'github:create-issue': z.object({ owner: ghName, repo: ghName, title: text(256).pipe(z.string().trim().min(1)), body: text(65_536).optional() }).strict(),
+  /** Sidebar Git panel: branch, ahead/behind, changes and recent commits for a project folder. */
+  'git:overview': z.object({ projectId: id }).strict(),
+  'git:checkout': z.object({ projectId: id, branch: gitBranch }).strict(),
+  'git:create-branch': z.object({ projectId: id, branch: gitBranch }).strict(),
+  'git:fetch': z.object({ projectId: id }).strict(),
+  'git:pull': z.object({ projectId: id }).strict(),
+  'git:push': z.object({ projectId: id }).strict(),
 } as const;
 
 export type Channel = keyof typeof requestSchemas;
@@ -248,6 +257,13 @@ export interface Responses {
   'github:create-pull-request': GitHubPullRequest;
   'github:list-issues': readonly GitHubIssue[];
   'github:create-issue': GitHubIssue;
+  /** Not a git repo, missing project, or git unavailable — never an IPC error. */
+  'git:overview': GitOverview;
+  'git:checkout': GitOpResult;
+  'git:create-branch': GitOpResult;
+  'git:fetch': GitOpResult;
+  'git:pull': GitOpResult;
+  'git:push': GitOpResult;
 }
 
 /** What main returns for every invoke. `invalid-request` never reaches a handler. */
