@@ -22,6 +22,7 @@ import { focusComposer } from './composer-focus';
 import { ReviewBar } from './Approvals';
 import { useDeleteChat } from './use-delete-chat';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
+import { useComposerTextarea } from './composer-textarea';
 import { LabeoAvatar, usePrefersReducedMotion } from '../avatar/LabeoAvatar';
 const PURPOSE: Record<RunView['purpose'], string> = { first: 'First run', retry: 'Retry', 'follow-up': 'Follow-up', answer: 'With your answer', recover: 'After a restart' };
 const GROUP_CLASS = (g: string) => `status-pill group-${g}`;
@@ -131,7 +132,7 @@ function composerBlocked(d: TaskDetail): string | null {
 /** `onModelPicked`: remember the pick as this agent's default for new chats. `onPending`: the text just sent, shown in the thread before the run has logged it. */
 function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending }: { d: TaskDetail; onDone: () => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; onPending?: (text: string | null) => void }) {
   const [msg, setMsg] = useState('');
-  const box = useRef<HTMLTextAreaElement>(null);
+  const box = useComposerTextarea(msg);
   // Opening a chat puts the caret in the composer, not on a toolbar button.
   useEffect(() => { box.current?.focus(); }, [d.task.id]);
   const [busy, setBusy] = useState(false);

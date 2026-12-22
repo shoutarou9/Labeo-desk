@@ -16,6 +16,7 @@ import { AgentMark, Icon, LucideIcon } from '../../design-system/icons';
 import { DecisionCard } from '../tasks/DecisionCard';
 import { AttachButton, ComposerAttachments, useAttachments } from '../tasks/Attachments';
 import { agentReady } from '../tasks/agent-ready';
+import { useComposerTextarea } from '../tasks/composer-textarea';
 import { useActivity } from '../tasks/hooks';
 import { ThinkingRow, workingLine } from '../tasks/TaskDetailView';
 import { LabeoAvatar } from '../avatar/LabeoAvatar';
@@ -122,6 +123,7 @@ const dirName = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/'))
 function HandoffFiles({ h, until, L }: { h: Handoff; until: string | null; L: (k: CopyKey, p?: Record<string, string>) => string }) {
   const [turns, setTurns] = useState<readonly CheckpointTurnView[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     let alive = true;
     call('tasks:checkpoints', { taskId: h.childTaskId }).then((v) => { if (alive) setTurns(Array.isArray(v) ? v : []); }, () => {});
@@ -139,12 +141,15 @@ function HandoffFiles({ h, until, L }: { h: Handoff; until: string | null; L: (k
   const list = [...files.values()];
   return (
     <section className="change-card" aria-label={L('labeo.filesChanged')} data-testid="labeo-changes">
-      <header className="change-card-head">
-        <LucideIcon name="fileDiff" size={13} />
-        <span className="em">{L('labeo.filesChanged')}</span>
-        <span className="meta">{list.length}</span>
+      <header className="change-card-head" style={collapsed ? { borderBottom: 0 } : undefined}>
+        <button type="button" className="change-card-toggle" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+          <LucideIcon name="fileDiff" size={13} />
+          <span className="em">{L('labeo.filesChanged')}</span>
+          <span className="meta">{list.length}</span>
+          <span aria-hidden="true" style={{ marginLeft: 'auto' }}>{collapsed ? '▸' : '▾'}</span>
+        </button>
       </header>
-      <ul className="change-files">
+      <ul className="change-files" hidden={collapsed}>
         {list.map((f) => (
           <li key={f.path} data-testid="labeo-change-file" data-path={f.path}>
             <button type="button" className="change-file" aria-expanded={open === f.path} onClick={() => setOpen(open === f.path ? null : f.path)}
@@ -290,7 +295,7 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const att = useAttachments();
-  const box = useRef<HTMLTextAreaElement>(null);
+  const box = useComposerTextarea(msg);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.focus(); }, [chatId]);
   const view = chat.state === 'ready' ? chat.value : null;

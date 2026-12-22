@@ -62,7 +62,11 @@ export interface Catalogue {
     | 'composerHint' | 'defaultModel' | 'model' | 'thinking' | 'effort' | 'noEffort' | 'effortUnavailable' | 'agentModels' | 'defaultEffort' | 'autoModel' | 'showMoreModels' | 'showFewerModels' | 'otherAgentHint' | 'modelLocked' | 'ranWith' | 'agentDefaultModel' | 'modeAsks' | 'modeFixed' | 'modeNoCommands' | 'you' | 'changes' | 'appearance' | 'theme' | 'themeDark' | 'themeLight'
     | 'themeSystem' | 'shortcuts' | 'kNew' | 'kNewHere' | 'kComposer' | 'kNext' | 'kSearch' | 'kSidebar' | 'kHome' | 'kInbox' | 'kSettings' | 'kEscape'
     | 'nothingNeedsYou' | 'rowTitle'
-    | 'openFolder' | 'openFolderFailed' | 'folders' | 'folderName' | 'folderClose' | 'folderRemove' | 'folderRemoveHint' | 'folderHint' | 'noFolder'>;
+    | 'openFolder' | 'openFolderFailed' | 'folders' | 'folderName' | 'folderClose' | 'folderRemove' | 'folderRemoveHint' | 'folderHint' | 'noFolder'
+    | 'gitPanel' | 'gitRefresh' | 'gitChanges' | 'gitGraph' | 'gitAhead' | 'gitBehind' | 'gitNoChanges' | 'gitNoCommits' | 'gitStaged'
+    | 'gitFetch' | 'gitPull' | 'gitPush' | 'gitBranches' | 'gitSwitchBranch' | 'gitNewBranch' | 'gitNewBranchPlaceholder' | 'gitCreateBranch'
+    | 'gitDismissError' | 'gitRemote' | 'gitCommit' | 'gitCommitPlaceholder'
+    | 'gitPr' | 'gitPrNoGithub' | 'gitPrOnDefault' | 'gitPrTitle' | 'gitPrBody' | 'gitPrDraft' | 'gitCreatePr' | 'gitPrFailed' | 'gitPrCreated' | 'gitPrBase'>;
 }
 
 export const en: Catalogue = {
@@ -320,6 +324,17 @@ export const en: Catalogue = {
     folderRemove: 'Remove folder', folderRemoveHint: 'The folder and its files stay on disk.',
     folderHint: 'The chat changes files inside these folders.',
     noFolder: 'No folder',
+    gitPanel: 'Source control', gitRefresh: 'Refresh', gitChanges: 'Changes', gitGraph: 'Graph',
+    gitAhead: '{n} ahead', gitBehind: '{n} behind', gitNoChanges: 'No changes', gitNoCommits: 'No commits yet',
+    gitStaged: 'Staged',
+    gitFetch: 'Fetch', gitPull: 'Pull', gitPush: 'Push', gitBranches: 'Branches', gitSwitchBranch: 'Switch branch ({branch})',
+    gitNewBranch: 'New branch', gitNewBranchPlaceholder: 'Branch name', gitCreateBranch: 'Create',
+    gitDismissError: 'Dismiss', gitRemote: 'Remote: {ref}',
+    gitCommit: 'Commit (Ctrl+Enter)', gitCommitPlaceholder: 'Commit message',
+    gitPr: 'Create pull request', gitPrNoGithub: 'No GitHub remote', gitPrOnDefault: 'Already on the default branch',
+    gitPrTitle: 'Title', gitPrBody: 'Description', gitPrDraft: 'Draft', gitCreatePr: 'Create PR',
+    gitPrFailed: 'Couldn’t create the pull request. Connect GitHub in Settings and try again.',
+    gitPrCreated: 'PR #{n}', gitPrBase: 'Base branch',
   },
   attach: {
     button: 'Attach files', remove: 'Remove {name}', tooLarge: '{name} is larger than 20 MB.', unsupported: '{name} can’t be attached. Use an image or a text file.',
@@ -428,6 +443,17 @@ export const ja: Overlay = {
     folderRemove: 'フォルダーを外す', folderRemoveHint: 'フォルダーと中のファイルはそのまま残ります。',
     folderHint: 'チャットがこれらのフォルダーの中を変更します。',
     noFolder: 'フォルダなし',
+    gitPanel: 'ソース管理', gitRefresh: '更新', gitChanges: '変更', gitGraph: 'グラフ',
+    gitAhead: '{n} 先行', gitBehind: '{n} 遅れ', gitNoChanges: '変更なし', gitNoCommits: 'コミットはまだありません',
+    gitStaged: 'ステージ済み',
+    gitFetch: 'フェッチ', gitPull: 'プル', gitPush: 'プッシュ', gitBranches: 'ブランチ', gitSwitchBranch: 'ブランチを切り替え（{branch}）',
+    gitNewBranch: '新しいブランチ', gitNewBranchPlaceholder: 'ブランチ名', gitCreateBranch: '作成',
+    gitDismissError: '閉じる', gitRemote: 'リモート: {ref}',
+    gitCommit: 'コミット (Ctrl+Enter)', gitCommitPlaceholder: 'コミットメッセージ',
+    gitPr: 'プルリクエストを作成', gitPrNoGithub: 'GitHub リモートがありません', gitPrOnDefault: 'すでにデフォルトブランチです',
+    gitPrTitle: 'タイトル', gitPrBody: '説明', gitPrDraft: '下書き', gitCreatePr: 'Create PR',
+    gitPrFailed: 'プルリクエストを作成できませんでした。設定で GitHub を連携してから、もう一度試してください。',
+    gitPrCreated: 'PR #{n}', gitPrBase: 'ベースブランチ',
   },
   attach: {
     button: 'ファイルを添付', remove: '{name} を削除', tooLarge: '{name} は 20 MB を超えています。', unsupported: '{name} は添付できません。画像かテキストファイルを選んでください。',

@@ -37,8 +37,12 @@ describe('menuShortcut', () => {
     expect(menuShortcut(key({ key: 'o', ctrlKey: true }), off)).toBe('file.open-folder');
     expect(menuShortcut(key({ key: ',', ctrlKey: true }), off)).toBe('file.settings');
     expect(menuShortcut(key({ key: 'H', ctrlKey: true, shiftKey: true }), off)).toBe('view.home');
-    expect(menuShortcut(key({ key: 'z', ctrlKey: true }), on)).toBe('edit.undo');
-    expect(menuShortcut(key({ key: 'y', ctrlKey: true }), on)).toBe('edit.redo');
+    expect(menuShortcut(key({ key: 'c', ctrlKey: true }), on)).toBeNull();
+    expect(menuShortcut(key({ key: 'v', ctrlKey: true }), on)).toBeNull();
+    expect(menuShortcut(key({ key: 'x', ctrlKey: true }), on)).toBeNull();
+    expect(menuShortcut(key({ key: 'a', ctrlKey: true }), on)).toBeNull();
+    expect(menuShortcut(key({ key: 'z', ctrlKey: true }), on)).toBeNull();
+    expect(menuShortcut(key({ key: 'y', ctrlKey: true }), on)).toBeNull();
     expect(menuShortcut(key({ key: 'Z', ctrlKey: true, shiftKey: true }), on)).toBeNull();
     expect(menuShortcut(key({ key: '=', ctrlKey: true }), on)).toBe('view.zoom-in');
     expect(menuShortcut(key({ key: 'F11' }), on)).toBe('view.full-screen');

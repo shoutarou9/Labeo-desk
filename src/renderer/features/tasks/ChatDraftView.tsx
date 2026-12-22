@@ -1,6 +1,6 @@
 // Empty chat for a project: no task exists until the first message is sent (then it becomes a real task/chat).
 import { Button } from '../../design-system/Button';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Project } from '../../../core/types/project';
 import type { AgentView } from '../../../core/types/task-view';
 import { t } from '../../../shared/copy/catalogue';
@@ -11,6 +11,7 @@ import { ModelMenu, type ModelChoice } from './ModelPicker';
 import { Icon, ProjectTile } from '../../design-system/icons';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
 import { useChatNav } from '../../design-system/ChatLayout';
+import { useComposerTextarea } from './composer-textarea';
 
 
 /** Short list title from the first message (editable later via rename). */
@@ -44,7 +45,7 @@ export function ChatDraftView({
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ta = useRef<HTMLTextAreaElement>(null);
+  const ta = useComposerTextarea(msg);
   const att = useAttachments();
   // New chats start on Auto (the agent's default model), unless the left rail already picked an agent.
   const [choice, setChoice] = useState<ModelChoice>(initialAgentId ? { agentId: initialAgentId, model: null, effort: null } : { agentId: null, model: null, effort: null });

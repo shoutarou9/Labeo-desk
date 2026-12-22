@@ -1772,7 +1772,7 @@ fn void_live_decisions(tx: &rusqlite::Transaction, run_id: &str, at: &str) -> Re
 fn session_kept(state: &Value) -> bool { state.get("sessionRef").is_some_and(|v| v.is_string()) }
 
 /// shortcut: Claude Code and Cursor only, add an agent here when one is registered.
-fn agent_registered(id: &str) -> bool { id == "claude-code" || id == "cursor-cli" }
+fn agent_registered(id: &str) -> bool { matches!(id, "claude-code" | "cursor-cli" | "codex-cli" | "grok-api") }
 
 /// Checkpoint first, then one transaction, so a crash before the save is redone next start.
 fn commit_run(run_id: &str, cp: Option<&Checkpoint>, partial: bool) -> Result<bool, ()> {
@@ -2031,7 +2031,7 @@ fn task_set_effort(request: &Value) -> (Value, Option<Value>) {
 fn task_set_agent_model(request: &Value) -> (Value, Option<Value>) {
     let Some((id, agent, model)) = parse_agent_model(request) else { return (invalid_request(), None); };
     // shortcut: Claude Code and Cursor only, add an agent here when one is registered.
-    if agent != "claude-code" && agent != "cursor-cli" { return (ok_value(json!(false)), None); }
+    if !agent_registered(&agent) { return (ok_value(json!(false)), None); }
     saved_reply(rewrite_task(&id, |tx, doc| apply_agent(tx, doc, &agent, model.as_deref())))
 }
 
@@ -2745,7 +2745,7 @@ fn task_create(request: &Value) -> (Value, Option<Value>) {
     let instruction = js_trim(&parsed.instruction).to_string();
     if instruction.is_empty() { return (kind_result("empty"), None); }
     // shortcut: Claude Code and Cursor only, add an agent here when one is registered.
-    if parsed.agent != "claude-code" && parsed.agent != "cursor-cli" { return (kind_result("agent-not-found"), None); }
+    if !agent_registered(&parsed.agent) { return (kind_result("agent-not-found"), None); }
     match insert_created(&parsed, &instruction) {
         Ok(Some(id)) => (ok_value(json!({"ok": true, "value": id})), Some(json!({"taskId": id, "attachments": parsed.attachments}))),
         Ok(None) => (kind_result("project-not-found"), None),

@@ -8,6 +8,7 @@ import { belowEnd, Menu } from '../../design-system/Menu';
 import { AppMark, Icon, LucideIcon } from '../../design-system/icons';
 import { ago } from './model';
 import type { TreeChat, TreeProject } from './tree';
+import { GitPanel } from './GitPanel';
 import { OnboardingCard } from './OnboardingCard';
 import { UpdateCard } from './UpdateCard';
 
@@ -188,6 +189,7 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
           })}
         </div>
       </div>
+      <GitPanel projectId={activeFolderId} />
       <div className="ai-rail-foot">
         <button
           type="button"

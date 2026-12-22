@@ -282,6 +282,111 @@ html[data-platform="darwin"] .ai-rail-new-mod::before { content: "⌘"; font-siz
 .ai-rail-chat:hover .ai-rail-chat-age, .ai-rail-chat:focus-visible .ai-rail-chat-age { color: rgba(255, 255, 255, 0.55); }
 .ai-rail-more { display: flex; align-items: center; width: auto; margin-inline: 12px; height: 32px; padding: 0 10px 0 30px; border: 0; border-radius: 0; background: none; color: #6E6E77; font: 400 12px/16px var(--font-ui); text-align: left; cursor: pointer; }
 .ai-rail-more:hover, .ai-rail-more:focus-visible { background: #1B1B1F; color: #E4E4E7; outline: none; }
+/* Git panel: above Settings. Quiet by default: tools show on hover/focus, the branch list floats above. */
+.ai-git { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 0 6px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.ai-git-head { display: flex; align-items: center; gap: 4px; height: 34px; padding: 0 8px 0 14px; }
+.ai-git-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; cursor: pointer; }
+.ai-git-toggle:hover, .ai-git-toggle:focus-visible { background: rgba(255, 255, 255, 0.06); outline: none; }
+.ai-git-chevron { flex: none; color: #8B8B94; transition: transform var(--motion-fast) cubic-bezier(0.23, 1, 0.32, 1), color var(--motion-fast); }
+.ai-git-toggle[aria-expanded="true"] .ai-git-chevron { transform: rotate(90deg); }
+.ai-git-toggle:hover .ai-git-chevron, .ai-git-toggle:focus-visible .ai-git-chevron { color: #FAFAFA; }
+.ai-git-branch-btn { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; height: 24px; padding: 0 2px; border: 0; border-radius: 5px; background: none; color: #C8C8CE; font: 500 12px/16px var(--font-ui); text-align: left; cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast); }
+.ai-git-branch-btn:hover, .ai-git-branch-btn:focus-visible, .ai-git-branch-btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.05); color: #F4F4F5; outline: none; }
+.ai-git-branch-icon { flex: none; color: #A1A1AA; }
+.ai-git-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-git-summary { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.ai-git-count { color: #5C5C66; font: 500 10.5px/16px var(--font-ui); font-variant-numeric: tabular-nums; }
+.ai-git-views { flex: none; display: inline-flex; align-items: center; gap: 1px; }
+.ai-git-view { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: #71717A; cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast); }
+.ai-git-view:hover, .ai-git-view:focus-visible { color: #A1A1AA; outline: none; }
+.ai-git-view:focus-visible { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
+.ai-git-view[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); color: #E4E4E7; }
+.ai-git-ab { color: #8B8B94; font: 500 11px/14px var(--font-ui); font-variant-numeric: tabular-nums; }
+.ai-git-tools { flex: none; margin-left: auto; display: inline-flex; align-items: center; max-width: 0; overflow: hidden; opacity: 0; transition: max-width var(--motion-base) cubic-bezier(0.23, 1, 0.32, 1), opacity var(--motion-fast) ease; }
+.ai-git-head:hover .ai-git-tools, .ai-git-head:has(:focus-visible) .ai-git-tools, .ai-git-tools.is-busy { max-width: 110px; opacity: 1; }
+.ai-git-tool { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: #A1A1AA; cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast); }
+.ai-git-tool:hover:not(:disabled), .ai-git-tool:focus-visible:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: #FAFAFA; outline: none; }
+.ai-git-tool:disabled { opacity: 0.4; cursor: default; }
+.ai-git-tool[aria-busy="true"] { opacity: 1; color: #FAFAFA; }
+.ai-git .is-spin { animation: ai-git-spin 0.8s linear infinite; }
+@keyframes ai-git-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ai-git .is-spin { animation-duration: 2.4s; } .ai-git-tools, .ai-git-pop { transition: none; animation: none; } }
+.ai-git-error { display: flex; align-items: center; gap: 4px; margin: 0 6px 6px; padding: 2px 2px 2px 8px; border-radius: 6px; background: rgba(239, 68, 68, 0.08); color: #E8A0A0; font: 400 11.5px/16px var(--font-ui); }
+.ai-git-error-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-git-error .ai-git-tool { color: inherit; }
+.ai-git-pop { position: absolute; left: 6px; right: 6px; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; padding: 4px; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 10px; background: #18181B; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3); animation: ai-git-pop-in 140ms cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes ai-git-pop-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.ai-git-pop-list { list-style: none; margin: 0; padding: 0; max-height: min(36vh, 220px); overflow: auto; }
+.ai-git-pop-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: #C8C8CE; font: 400 12.5px/16px var(--font-ui); text-align: left; cursor: pointer; }
+.ai-git-pop-item:hover:not(:disabled), .ai-git-pop-item:focus-visible { background: rgba(255, 255, 255, 0.05); color: #F4F4F5; outline: none; }
+.ai-git-pop-item:disabled { cursor: default; }
+.ai-git-pop-item[aria-current="true"] { color: #F4F4F5; font-weight: 500; }
+.ai-git-pop-item.is-new { color: #7C7C86; }
+.ai-git-pop-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; color: #8FB4F8; }
+.ai-git-pop-item.is-new .ai-git-pop-mark { color: inherit; }
+.ai-git-pop-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-git-pop-foot { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.ai-git-pop-new { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); }
+.ai-git-pop-new-icon { flex: none; color: #6E6E77; }
+.ai-git .ai-git-pop-input { flex: 1; min-width: 0; height: 22px; padding: 0; border: 0; border-radius: 0; background: transparent; color: #F4F4F5; font: 400 12.5px/16px var(--font-ui); outline: none; }
+.ai-git .ai-git-pop-input::placeholder { color: #5C5C66; }
+.ai-git-pr { display: flex; flex-direction: column; gap: 6px; padding: 6px; }
+.ai-git-pr-dir { display: flex; align-items: center; gap: 6px; min-width: 0; color: #C8C8CE; font: 500 12px/16px var(--font-ui); }
+.ai-git-pr-head { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-git-pr-base { flex: 1; min-width: 0; height: 24px; padding: 0 4px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, 0.04); color: #F4F4F5; font: 400 12px/16px var(--font-ui); }
+.ai-git .ai-git-pr-input, .ai-git .ai-git-pr-body { width: 100%; box-sizing: border-box; padding: 4px 8px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, 0.04); color: #F4F4F5; font: 400 12.5px/16px var(--font-ui); outline: none; }
+.ai-git .ai-git-pr-input { height: 26px; }
+.ai-git .ai-git-pr-body { resize: none; min-height: 48px; }
+.ai-git .ai-git-pr-input::placeholder, .ai-git .ai-git-pr-body::placeholder { color: #5C5C66; }
+.ai-git-pr-draft { display: flex; align-items: center; gap: 6px; color: #A1A1AA; font: 400 12px/16px var(--font-ui); }
+.ai-git-pr-go { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, 0.08); color: #F4F4F5; font: 500 12px/16px var(--font-ui); cursor: pointer; }
+.ai-git-pr-go:hover:not(:disabled), .ai-git-pr-go:focus-visible:not(:disabled) { background: rgba(255, 255, 255, 0.12); outline: none; }
+.ai-git-pr-go:disabled { opacity: 0.4; cursor: default; }
+.ai-git-pr-done { margin: 0; padding: 8px; font: 400 12.5px/16px var(--font-ui); }
+.ai-git-pr-done a, .ai-git-notice a { color: #8FB4F8; }
+.ai-git-notice { margin: 0 6px 6px; padding: 2px 8px; border-radius: 6px; background: rgba(91, 155, 248, 0.1); font: 400 11.5px/16px var(--font-ui); }
+/* 8px margin + the inner's 8px padding: the box lines up with the file rows' hover background below. */
+.ai-git-msg { box-sizing: border-box; display: flex; flex: none; align-items: center; gap: 2px; height: 26px; margin: 2px 8px 6px; padding: 0 4px 0 8px; border: 1px solid transparent; border-radius: 6px; background: rgba(255, 255, 255, 0.04); transition: border-color var(--motion-fast), background-color var(--motion-fast); }
+.ai-git-msg:focus-within { border-color: rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06); }
+.ai-git .ai-git-msg-input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: #E4E4E7; font: 400 12px/16px var(--font-ui); white-space: nowrap; text-overflow: ellipsis; outline: none; box-shadow: none; }
+.ai-git .ai-git-msg-input::placeholder { color: #5C5C66; }
+.ai-git-msg-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: #E4E4E7; cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast); }
+.ai-git-msg-btn:hover:not(:disabled), .ai-git-msg-btn:focus-visible:not(:disabled) { background: rgba(255, 255, 255, 0.08); outline: none; }
+.ai-git-msg-btn:disabled { color: #4A4A52; cursor: default; }
+.ai-git-body { overflow: hidden; height: 0; opacity: 0; transition: height var(--motion-base) cubic-bezier(0.23, 1, 0.32, 1), opacity var(--motion-base) cubic-bezier(0.23, 1, 0.32, 1); }
+.ai-git-body.is-open { height: min(32vh, 224px); opacity: 1; }
+/* Height stays fixed while closed so the list cannot expand to auto and spill across the sidebar. */
+.ai-git-inner { box-sizing: border-box; min-height: 0; overflow: hidden; display: flex; flex-direction: column; height: min(32vh, 224px); padding: 0 8px 6px; }
+/* Together with the tabs this stays near 220px, so the project list above keeps its room. */
+.ai-git-pane { flex: 1; min-height: 0; overflow: auto; padding-bottom: 20px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); }
+.ai-git-empty { margin: 0; padding: 6px 10px; color: #5C5C66; font: 400 11.5px/16px var(--font-ui); }
+.ai-git-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ai-git-change { display: flex; align-items: center; gap: 8px; min-width: 0; height: 26px; padding: 0 8px; border-radius: 6px; font: 400 12.5px/16px var(--font-ui); transition: background-color var(--motion-fast); }
+.ai-git-commit { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 8px; border-radius: 6px; font: 400 12px/16px var(--font-ui); transition: background-color var(--motion-fast); }
+.ai-git-change:hover, .ai-git-commit:hover { background: rgba(255, 255, 255, 0.05); }
+.ai-git-file { flex: none; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #D4D4D8; transition: color var(--motion-fast); }
+.ai-git-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5A5A63; font-size: 11px; transition: color var(--motion-fast); }
+.ai-git-ftype { flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: 0 -2px; opacity: 0.9; transition: opacity var(--motion-fast); }
+.ai-git-change:hover .ai-git-ftype { opacity: 1; }
+.ai-git-ftype svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+.ai-git-change:hover .ai-git-file { color: #E4E4E7; }
+.ai-git-change:hover .ai-git-dir { color: #7A7A84; }
+.ai-git-change:not(:has(.ai-git-dir)) .ai-git-file { flex: 1; max-width: none; }
+.ai-git-status { flex: none; margin-left: auto; width: 12px; text-align: center; font: 500 11px/14px var(--font-mono); }
+.ai-git-status.is-M { color: #E2C08D; }
+.ai-git-status.is-A, .ai-git-status.is-U, .ai-git-status.is-R, .ai-git-status.is-C { color: #73C991; }
+.ai-git-status.is-D { color: #C74E39; }
+.ai-git-status.is-untracked, .ai-git-status.is-ignored { color: #6E6E77; }
+.ai-git-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9CA3AF; transition: color var(--motion-fast); }
+.ai-git-commit.is-head .ai-git-subject { color: #F4F4F5; font-weight: 500; }
+.ai-git-commit:hover .ai-git-subject { color: #F4F4F5; }
+.ai-git-graph { flex: none; display: block; overflow: visible; }
+.ai-git-graph-line { stroke-width: 1.75; fill: none; stroke-linecap: round; opacity: 0.9; }
+.ai-git-graph-ring { fill: #111113; stroke-width: 1.75; }
+.ai-git-badge { flex: 0 1 auto; min-width: 0; max-width: 72px; height: 16px; padding: 0 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.07); color: #A1A1AA; font: 500 10px/16px var(--font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-git-badge.is-current { background: rgba(91, 155, 248, 0.18); color: #B4CDF8; box-shadow: inset 0 0 0 1px rgba(91, 155, 248, 0.22); }
+.ai-git-remote { flex: none; display: inline-flex; align-items: center; color: #A1A1AA; transition: color var(--motion-fast); }
+.ai-git-commit:hover .ai-git-remote { color: #FAFAFA; }
 .ai-rail-foot { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 12px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
 .ai-rail-foot .ai-rail-item { height: 32px; min-height: 32px; padding: 0 10px; border: 0; border-radius: 0; background: none; color: #A1A1AA; font: 500 13px/18px var(--font-ui); }
 .ai-rail-foot .ai-rail-item .icon { color: #71717A; }
@@ -691,9 +796,11 @@ html[data-own-caption] .chrome { padding-right: 138px; }
 .composer textarea, .composer .composer-title { border: 0; background: none; padding: 0 2px; font: var(--type-body); color: #F4F4F5; width: 100%; }
 .composer textarea { min-height: 52px; }
 .composer.composer-line { flex-direction: column; align-items: stretch; border-radius: 999px; padding: 6px 8px 6px 10px; }
-.composer.composer-line:has(.attach-chips) { border-radius: 20px; padding-top: 10px; padding-bottom: 10px; }
+.composer.composer-line:has(.attach-chips),
+.composer.composer-line.is-multiline { border-radius: 20px; padding-top: 10px; padding-bottom: 10px; }
 .composer.composer-line .composer-bar { width: 100%; min-height: 32px; }
-.composer.composer-line textarea { flex: 1 1 auto; width: auto; min-width: 0; min-height: 24px; max-height: 120px; height: 24px; field-sizing: content; resize: none; line-height: 24px; padding: 0 8px; overflow-y: auto; }
+.composer.composer-line.is-multiline .composer-bar { align-items: flex-end; }
+.composer.composer-line textarea { flex: 1 1 auto; width: auto; min-width: 0; min-height: 24px; max-height: 200px; height: auto; field-sizing: content; resize: none; line-height: 24px; padding: 0 8px; overflow-y: auto; }
 .composer textarea::placeholder { color: #63636A; }
 .composer .composer-title { font: var(--type-ui-strong); }
 .composer textarea:focus-visible, .composer .composer-title:focus-visible { outline: none; }
@@ -1014,6 +1121,7 @@ html[data-own-caption] .chrome { padding-right: 138px; }
 
 /* File change summaries: small cards (Labeo chat replies, the agent session timeline). */
 .change-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface); overflow: hidden; max-width: 560px; }
+.change-card-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .change-card-head { display: flex; align-items: center; gap: 6px; padding: 6px var(--space-3); border-bottom: 1px solid var(--border-subtle); font: var(--type-ui); color: var(--text-secondary); }
 .change-files { list-style: none; margin: 0; padding: 2px 0; }
 .change-file { width: 100%; display: flex; align-items: center; gap: var(--space-2); border: 0; background: none; padding: 5px var(--space-3); text-align: left; cursor: pointer; font: var(--type-ui); min-width: 0; }
@@ -1125,7 +1233,80 @@ html[data-own-caption] .chrome { padding-right: 138px; }
 :root[data-theme="light"] .ai-rail-chat[aria-current="true"],
 :root[data-theme="light"] .ai-rail-chat[aria-current="true"]:hover,
 :root[data-theme="light"] .ai-rail-chat[aria-current="true"]:focus-visible { background: var(--bg-selected); color: var(--text-primary); }
-:root[data-theme="light"] .ai-rail-foot { border-top-color: var(--border-subtle); }
+:root[data-theme="light"] .ai-rail-foot,
+:root[data-theme="light"] .ai-git { border-top-color: var(--border-subtle); }
+:root[data-theme="light"] .ai-git-branch-btn,
+:root[data-theme="light"] .ai-git-pop-item,
+:root[data-theme="light"] .ai-git-file,
+:root[data-theme="light"] .ai-git-subject,
+:root[data-theme="light"] .ai-git-view[aria-pressed="true"],
+:root[data-theme="light"] .ai-git .ai-git-pop-input,
+:root[data-theme="light"] .ai-git .ai-git-msg-input,
+:root[data-theme="light"] .ai-git-msg-btn,
+:root[data-theme="light"] .ai-git-pr-dir,
+:root[data-theme="light"] .ai-git-pr-base,
+:root[data-theme="light"] .ai-git .ai-git-pr-input,
+:root[data-theme="light"] .ai-git .ai-git-pr-body,
+:root[data-theme="light"] .ai-git-pr-go { color: var(--text-primary); }
+:root[data-theme="light"] .ai-git-msg { border-color: transparent; background: var(--bg-hover); }
+:root[data-theme="light"] .ai-git-msg:focus-within { border-color: var(--border-subtle); }
+:root[data-theme="light"] .ai-git-msg-btn:disabled { color: color-mix(in srgb, var(--text-secondary) 50%, transparent); }
+:root[data-theme="light"] .ai-git-msg-btn:hover:not(:disabled) { background: var(--bg-hover); }
+:root[data-theme="light"] .ai-git-tool,
+:root[data-theme="light"] .ai-git-ab,
+:root[data-theme="light"] .ai-git-view,
+:root[data-theme="light"] .ai-git-empty,
+:root[data-theme="light"] .ai-git-chevron,
+:root[data-theme="light"] .ai-git-branch-icon,
+:root[data-theme="light"] .ai-git-pop-new-icon,
+:root[data-theme="light"] .ai-git-remote,
+:root[data-theme="light"] .ai-git-pop-item.is-new { color: var(--text-secondary); }
+:root[data-theme="light"] .ai-git-dir { color: color-mix(in srgb, var(--text-secondary) 65%, transparent); }
+:root[data-theme="light"] .ai-git-toggle:hover,
+:root[data-theme="light"] .ai-git-toggle:focus-visible,
+:root[data-theme="light"] .ai-git-branch-btn:hover,
+:root[data-theme="light"] .ai-git-branch-btn:focus-visible,
+:root[data-theme="light"] .ai-git-branch-btn[aria-expanded="true"],
+:root[data-theme="light"] .ai-git-tool:hover:not(:disabled),
+:root[data-theme="light"] .ai-git-tool:focus-visible:not(:disabled),
+:root[data-theme="light"] .ai-git-pop-item:hover:not(:disabled),
+:root[data-theme="light"] .ai-git-pop-item:focus-visible,
+:root[data-theme="light"] .ai-git-change:hover,
+:root[data-theme="light"] .ai-git-commit:hover { background: var(--bg-hover); color: var(--text-primary); }
+:root[data-theme="light"] .ai-git-view[aria-pressed="true"],
+:root[data-theme="light"] .ai-git-badge,
+:root[data-theme="light"] .ai-git-pop-new,
+:root[data-theme="light"] .ai-git-pr-base,
+:root[data-theme="light"] .ai-git .ai-git-pr-input,
+:root[data-theme="light"] .ai-git .ai-git-pr-body,
+:root[data-theme="light"] .ai-git-pr-go { background: var(--bg-selected); }
+:root[data-theme="light"] .ai-git-count,
+:root[data-theme="light"] .ai-git-badge { color: var(--text-secondary); }
+:root[data-theme="light"] .ai-git-badge.is-current { background: rgba(37, 99, 235, 0.1); color: #1D4ED8; }
+:root[data-theme="light"] .ai-git-pop-mark { color: #2563EB; }
+:root[data-theme="light"] .ai-git-pr-done a, :root[data-theme="light"] .ai-git-notice a { color: #2563EB; }
+:root[data-theme="light"] .ai-git-pr-draft { color: var(--text-secondary); }
+:root[data-theme="light"] .ai-git-pop { background: var(--bg-raised); border-color: var(--border-subtle); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06); }
+:root[data-theme="light"] .ai-git-pop-foot { border-top-color: var(--border-subtle); }
+:root[data-theme="light"] .ai-git-graph-ring { fill: var(--bg-surface); }
+:root[data-theme="light"] .ai-git-status.is-M { color: #9A7520; }
+:root[data-theme="light"] .ai-git-status.is-A { color: #2F8A55; }
+:root[data-theme="light"] .ai-git-status.is-D { color: #B54747; }
+:root[data-theme="light"] .ai-git-status.is-U { color: #7A5BC2; }
+:root[data-theme="light"] .ai-git-status.is-R, :root[data-theme="light"] .ai-git-status.is-C { color: #2F7FA6; }
+:root[data-theme="light"] .ai-git-error { background: var(--danger-soft); color: var(--danger-text); }
+:root[data-theme="light"] .ai-git-ftype { filter: brightness(0.7) saturate(1.15); }
+:root[data-theme="light"] .ai-git-view:hover,
+:root[data-theme="light"] .ai-git-view:focus-visible,
+:root[data-theme="light"] .ai-git-toggle:hover .ai-git-chevron,
+:root[data-theme="light"] .ai-git-toggle:focus-visible .ai-git-chevron,
+:root[data-theme="light"] .ai-git-commit.is-head .ai-git-subject,
+:root[data-theme="light"] .ai-git-commit:hover .ai-git-subject,
+:root[data-theme="light"] .ai-git-commit:hover .ai-git-remote,
+:root[data-theme="light"] .ai-git-change:hover .ai-git-file { color: var(--text-primary); }
+:root[data-theme="light"] .ai-git-subject,
+:root[data-theme="light"] .ai-git-change:hover .ai-git-dir { color: var(--text-secondary); }
+:root[data-theme="light"] .ai-git-badge.is-current { box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.2); }
 :root[data-theme="light"] .ai-rail-foot .ai-rail-item:hover .icon,
 :root[data-theme="light"] .ai-rail-foot .ai-rail-item:focus-visible .icon { color: var(--text-primary); }
 :root[data-theme="light"] .ai-rail-foot .ai-rail-item:active { background: var(--bg-selected); }
@@ -1218,7 +1399,80 @@ html[data-own-caption] .chrome { padding-right: 138px; }
   :root:not([data-theme="dark"]) .ai-rail-chat[aria-current="true"],
   :root:not([data-theme="dark"]) .ai-rail-chat[aria-current="true"]:hover,
   :root:not([data-theme="dark"]) .ai-rail-chat[aria-current="true"]:focus-visible { background: var(--bg-selected); color: var(--text-primary); }
-  :root:not([data-theme="dark"]) .ai-rail-foot { border-top-color: var(--border-subtle); }
+  :root:not([data-theme="dark"]) .ai-rail-foot,
+  :root:not([data-theme="dark"]) .ai-git { border-top-color: var(--border-subtle); }
+  :root:not([data-theme="dark"]) .ai-git-branch-btn,
+  :root:not([data-theme="dark"]) .ai-git-pop-item,
+  :root:not([data-theme="dark"]) .ai-git-file,
+  :root:not([data-theme="dark"]) .ai-git-subject,
+  :root:not([data-theme="dark"]) .ai-git-view[aria-pressed="true"],
+  :root:not([data-theme="dark"]) .ai-git .ai-git-pop-input,
+  :root:not([data-theme="dark"]) .ai-git .ai-git-msg-input,
+  :root:not([data-theme="dark"]) .ai-git-msg-btn,
+  :root:not([data-theme="dark"]) .ai-git-pr-dir,
+  :root:not([data-theme="dark"]) .ai-git-pr-base,
+  :root:not([data-theme="dark"]) .ai-git .ai-git-pr-input,
+  :root:not([data-theme="dark"]) .ai-git .ai-git-pr-body,
+  :root:not([data-theme="dark"]) .ai-git-pr-go { color: var(--text-primary); }
+  :root:not([data-theme="dark"]) .ai-git-msg { border-color: transparent; background: var(--bg-hover); }
+  :root:not([data-theme="dark"]) .ai-git-msg:focus-within { border-color: var(--border-subtle); }
+  :root:not([data-theme="dark"]) .ai-git-msg-btn:disabled { color: color-mix(in srgb, var(--text-secondary) 50%, transparent); }
+  :root:not([data-theme="dark"]) .ai-git-msg-btn:hover:not(:disabled) { background: var(--bg-hover); }
+  :root:not([data-theme="dark"]) .ai-git-tool,
+  :root:not([data-theme="dark"]) .ai-git-ab,
+  :root:not([data-theme="dark"]) .ai-git-view,
+  :root:not([data-theme="dark"]) .ai-git-empty,
+  :root:not([data-theme="dark"]) .ai-git-chevron,
+  :root:not([data-theme="dark"]) .ai-git-branch-icon,
+  :root:not([data-theme="dark"]) .ai-git-pop-new-icon,
+  :root:not([data-theme="dark"]) .ai-git-remote,
+  :root:not([data-theme="dark"]) .ai-git-pop-item.is-new { color: var(--text-secondary); }
+  :root:not([data-theme="dark"]) .ai-git-dir { color: color-mix(in srgb, var(--text-secondary) 65%, transparent); }
+  :root:not([data-theme="dark"]) .ai-git-toggle:hover,
+  :root:not([data-theme="dark"]) .ai-git-toggle:focus-visible,
+  :root:not([data-theme="dark"]) .ai-git-branch-btn:hover,
+  :root:not([data-theme="dark"]) .ai-git-branch-btn:focus-visible,
+  :root:not([data-theme="dark"]) .ai-git-branch-btn[aria-expanded="true"],
+  :root:not([data-theme="dark"]) .ai-git-tool:hover:not(:disabled),
+  :root:not([data-theme="dark"]) .ai-git-tool:focus-visible:not(:disabled),
+  :root:not([data-theme="dark"]) .ai-git-pop-item:hover:not(:disabled),
+  :root:not([data-theme="dark"]) .ai-git-pop-item:focus-visible,
+  :root:not([data-theme="dark"]) .ai-git-change:hover,
+  :root:not([data-theme="dark"]) .ai-git-commit:hover { background: var(--bg-hover); color: var(--text-primary); }
+  :root:not([data-theme="dark"]) .ai-git-view[aria-pressed="true"],
+  :root:not([data-theme="dark"]) .ai-git-badge,
+  :root:not([data-theme="dark"]) .ai-git-pop-new,
+  :root:not([data-theme="dark"]) .ai-git-pr-base,
+  :root:not([data-theme="dark"]) .ai-git .ai-git-pr-input,
+  :root:not([data-theme="dark"]) .ai-git .ai-git-pr-body,
+  :root:not([data-theme="dark"]) .ai-git-pr-go { background: var(--bg-selected); }
+  :root:not([data-theme="dark"]) .ai-git-count,
+  :root:not([data-theme="dark"]) .ai-git-badge { color: var(--text-secondary); }
+  :root:not([data-theme="dark"]) .ai-git-badge.is-current { background: rgba(37, 99, 235, 0.1); color: #1D4ED8; }
+  :root:not([data-theme="dark"]) .ai-git-pop-mark { color: #2563EB; }
+  :root:not([data-theme="dark"]) .ai-git-pr-done a, :root:not([data-theme="dark"]) .ai-git-notice a { color: #2563EB; }
+  :root:not([data-theme="dark"]) .ai-git-pr-draft { color: var(--text-secondary); }
+  :root:not([data-theme="dark"]) .ai-git-pop { background: var(--bg-raised); border-color: var(--border-subtle); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06); }
+  :root:not([data-theme="dark"]) .ai-git-pop-foot { border-top-color: var(--border-subtle); }
+  :root:not([data-theme="dark"]) .ai-git-graph-ring { fill: var(--bg-surface); }
+  :root:not([data-theme="dark"]) .ai-git-status.is-M { color: #9A7520; }
+  :root:not([data-theme="dark"]) .ai-git-status.is-A { color: #2F8A55; }
+  :root:not([data-theme="dark"]) .ai-git-status.is-D { color: #B54747; }
+  :root:not([data-theme="dark"]) .ai-git-status.is-U { color: #7A5BC2; }
+  :root:not([data-theme="dark"]) .ai-git-status.is-R, :root:not([data-theme="dark"]) .ai-git-status.is-C { color: #2F7FA6; }
+  :root:not([data-theme="dark"]) .ai-git-error { background: var(--danger-soft); color: var(--danger-text); }
+  :root:not([data-theme="dark"]) .ai-git-ftype { filter: brightness(0.7) saturate(1.15); }
+  :root:not([data-theme="dark"]) .ai-git-view:hover,
+  :root:not([data-theme="dark"]) .ai-git-view:focus-visible,
+  :root:not([data-theme="dark"]) .ai-git-toggle:hover .ai-git-chevron,
+  :root:not([data-theme="dark"]) .ai-git-toggle:focus-visible .ai-git-chevron,
+  :root:not([data-theme="dark"]) .ai-git-commit.is-head .ai-git-subject,
+  :root:not([data-theme="dark"]) .ai-git-commit:hover .ai-git-subject,
+  :root:not([data-theme="dark"]) .ai-git-commit:hover .ai-git-remote,
+  :root:not([data-theme="dark"]) .ai-git-change:hover .ai-git-file { color: var(--text-primary); }
+  :root:not([data-theme="dark"]) .ai-git-subject,
+  :root:not([data-theme="dark"]) .ai-git-change:hover .ai-git-dir { color: var(--text-secondary); }
+  :root:not([data-theme="dark"]) .ai-git-badge.is-current { box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.2); }
   :root:not([data-theme="dark"]) .ai-rail-foot .ai-rail-item:hover .icon,
   :root:not([data-theme="dark"]) .ai-rail-foot .ai-rail-item:focus-visible .icon { color: var(--text-primary); }
   :root:not([data-theme="dark"]) .ai-rail-foot .ai-rail-item:active { background: var(--bg-selected); }
