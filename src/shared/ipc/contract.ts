@@ -177,6 +177,8 @@ export const requestSchemas = {
   'git:fetch': z.object({ projectId: id }).strict(),
   'git:pull': z.object({ projectId: id }).strict(),
   'git:push': z.object({ projectId: id }).strict(),
+  /** Stages everything (`git add -A`), then commits with `message`. */
+  'git:commit': z.object({ projectId: id, message: text(65_536).pipe(z.string().trim().min(1)) }).strict(),
 } as const;
 
 export type Channel = keyof typeof requestSchemas;
@@ -264,6 +266,7 @@ export interface Responses {
   'git:fetch': GitOpResult;
   'git:pull': GitOpResult;
   'git:push': GitOpResult;
+  'git:commit': GitOpResult;
 }
 
 /** What main returns for every invoke. `invalid-request` never reaches a handler. */

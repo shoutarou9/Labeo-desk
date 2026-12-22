@@ -4,15 +4,16 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type K
 import { call } from '../../api';
 import { t } from '../../../shared/copy/catalogue';
 import type { GitChange, GitCommit, GitOpResult, GitOverview } from '../../../shared/git-overview';
+import type { GitHubPullRequest } from '../../../shared/github';
 import { themeIcons } from 'seti-file-icons';
 import { Icon, LucideIcon } from '../../design-system/icons';
 
 type RepoOverview = Extract<GitOverview, { kind: 'repo' }>;
-type Op = 'refresh' | 'fetch' | 'pull' | 'push' | 'checkout' | 'create';
+type Op = 'refresh' | 'fetch' | 'pull' | 'push' | 'checkout' | 'create' | 'commit' | 'pr';
 type Tab = 'changes' | 'graph';
 
 const ROW = 24;
-const COL = 11;
+const COL = 14;
 /** Lane colours, in order (blue, yellow, pink, green, purple, cyan, orange). */
 export const LANE_COLORS = ['#5B9BF8', '#D9B86A', '#E07AAE', '#5FCB8A', '#9D8CF0', '#4FC3D6', '#E3925A'] as const;
 const laneColor = (i: number) => LANE_COLORS[i % LANE_COLORS.length]!;
@@ -100,10 +101,10 @@ function GraphCell({ row, width, head }: { row: GraphRow; width: number; head: b
       {paths.map((p, i) => <path key={i} d={p.d} stroke={laneColor(p.lane)} className="ai-git-graph-line" />)}
       {head ? (
         <>
-          <circle cx={dot} cy={mid} r={3.75} stroke={color} className="ai-git-graph-ring" />
-          <circle cx={dot} cy={mid} r={1.6} fill={color} />
+          <circle cx={dot} cy={mid} r={5.2} stroke={color} className="ai-git-graph-ring" />
+          <circle cx={dot} cy={mid} r={2.3} fill={color} />
         </>
-      ) : <circle cx={dot} cy={mid} r={2.5} fill={color} />}
+      ) : <circle cx={dot} cy={mid} r={3.6} fill={color} />}
     </svg>
   );
 }
@@ -134,9 +135,17 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
   const [picker, setPicker] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newBranch, setNewBranch] = useState('');
+  const [message, setMessage] = useState('');
+  const [prOpen, setPrOpen] = useState(false);
+  const [prBase, setPrBase] = useState('main');
+  const [prTitle, setPrTitle] = useState('');
+  const [prBody, setPrBody] = useState('');
+  const [prDraft, setPrDraft] = useState(false);
+  const [createdPr, setCreatedPr] = useState<GitHubPullRequest | null>(null);
   const seq = useRef(0);
   const popRef = useRef<HTMLDivElement>(null);
   const branchRef = useRef<HTMLButtonElement>(null);
+  const prBtnRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
 
   const closePicker = useCallback((refocus: boolean) => {
@@ -144,6 +153,11 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
     setCreating(false);
     setNewBranch('');
     if (refocus) branchRef.current?.focus();
+  }, []);
+
+  const closePr = useCallback((refocus: boolean) => {
+    setPrOpen(false);
+    if (refocus) prBtnRef.current?.focus();
   }, []);
 
   const load = useCallback(async (id: string | null) => {
@@ -163,48 +177,56 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
   useEffect(() => {
     setOpen(false);
     closePicker(false);
+    closePr(false);
+    setCreatedPr(null);
     setError(null);
     void load(projectId);
-  }, [projectId, load, closePicker]);
+  }, [projectId, load, closePicker, closePr]);
 
   useEffect(() => {
     if (open && projectId) void load(projectId);
   }, [open, projectId, load]);
 
   useEffect(() => {
-    if (!picker) return undefined;
+    if (!picker && !prOpen) return undefined;
     const down = (e: MouseEvent) => {
       const el = e.target as Node;
-      if (popRef.current?.contains(el) || branchRef.current?.contains(el)) return;
+      if (popRef.current?.contains(el) || branchRef.current?.contains(el) || prBtnRef.current?.contains(el)) return;
       closePicker(false);
+      closePr(false);
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
-      closePicker(true);
+      if (prOpen) closePr(true);
+      else closePicker(true);
     };
     document.addEventListener('mousedown', down, true);
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('mousedown', down, true); document.removeEventListener('keydown', key); };
-  }, [picker, closePicker]);
+  }, [picker, prOpen, closePicker, closePr]);
 
-  const run = async (op: Op, send: (projectId: string) => Promise<GitOpResult>) => {
-    if (!projectId || busy) return;
+  /** Resolves true when the operation succeeded and is still the latest one. */
+  const run = async (op: Op, send: (projectId: string) => Promise<GitOpResult>): Promise<boolean> => {
+    if (!projectId || busy) return false;
     const n = ++seq.current;
     setBusy(op);
     setError(null);
     try {
       const r = await send(projectId);
-      if (n !== seq.current) return;
+      if (n !== seq.current) return false;
       if (r.ok) {
         setOverview(r.overview.kind === 'repo' ? r.overview : null);
         if (op === 'checkout' || op === 'create') closePicker(true);
-      } else setError(r.error);
+        return true;
+      }
+      setError(r.error);
     } catch {
       if (n === seq.current) setError(t('common.error'));
     } finally {
       if (n === seq.current) setBusy(null);
     }
+    return false;
   };
 
   if (!overview) return null;
@@ -218,6 +240,14 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
     const name = newBranch.trim();
     if (name) void run('create', (id) => call('git:create-branch', { projectId: id, branch: name }));
   };
+  const commit = async () => {
+    const msg = message.trim();
+    if (!msg) return;
+    if (await run('commit', (id) => call('git:commit', { projectId: id, message: msg }))) {
+      setMessage('');
+      void load(projectId);
+    }
+  };
   const cancelCreate = (e: ReactKeyboardEvent) => {
     if (e.key !== 'Escape') return;
     // Escape here only leaves the input; a second Escape closes the popover.
@@ -225,6 +255,50 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
     e.nativeEvent.stopImmediatePropagation();
     setCreating(false);
     setNewBranch('');
+  };
+  const canPr = overview.githubRepo !== null && overview.branch !== overview.defaultBranch;
+  const prWhy = !overview.githubRepo ? t('ws.gitPrNoGithub') : overview.branch === overview.defaultBranch ? t('ws.gitPrOnDefault') : t('ws.gitPr');
+  const openPr = () => {
+    if (!canPr) return;
+    if (prOpen) { closePr(false); return; }
+    closePicker(false);
+    const base = overview.defaultBranch ?? 'main';
+    setPrBase(base === overview.branch ? (overview.branches.find((b) => b !== overview.branch) ?? base) : base);
+    setPrTitle(overview.commits[0]?.subject || overview.branch);
+    setPrBody('');
+    setPrDraft(false);
+    setCreatedPr(null);
+    setPrOpen(true);
+  };
+  const submitPr = async (e: FormEvent) => {
+    e.preventDefault();
+    const title = prTitle.trim();
+    if (!projectId || busy || !overview.githubRepo || !title || prBase === overview.branch) return;
+    const n = ++seq.current;
+    setBusy('pr');
+    setError(null);
+    try {
+      let current = overview;
+      if (current.upstream === null || current.ahead > 0) {
+        const pushed = await call('git:push', { projectId });
+        if (n !== seq.current) return;
+        if (!pushed.ok) { setError(pushed.error); return; }
+        if (pushed.overview.kind === 'repo') { current = pushed.overview; setOverview(current); }
+      }
+      const gh = current.githubRepo ?? overview.githubRepo;
+      if (!gh) { setError(t('ws.gitPrNoGithub')); return; }
+      const pr = await call('github:create-pull-request', {
+        owner: gh.owner, repo: gh.repo, title, head: current.branch, base: prBase,
+        ...(prBody.trim() ? { body: prBody.trim() } : {}),
+        ...(prDraft ? { draft: true } : {}),
+      });
+      if (n !== seq.current) return;
+      setCreatedPr(pr);
+    } catch {
+      if (n === seq.current) setError(t('ws.gitPrFailed'));
+    } finally {
+      if (n === seq.current) setBusy(null);
+    }
   };
 
   return (
@@ -276,6 +350,56 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
             )}
           </div>
         </div>
+      ) : prOpen ? (
+        <div ref={popRef} className="ai-git-pop" role="dialog" aria-label={t('ws.gitPr')} data-testid="ai-git-pr-pop">
+          {createdPr ? (
+            <p className="ai-git-pr-done" data-testid="ai-git-pr-done">
+              {/^https:\/\//i.test(createdPr.htmlUrl) ? (
+                <a href={createdPr.htmlUrl} target="_blank" rel="noreferrer">{t('ws.gitPrCreated', { n: String(createdPr.number) })}</a>
+              ) : t('ws.gitPrCreated', { n: String(createdPr.number) })}
+            </p>
+          ) : (
+            <form className="ai-git-pr" onSubmit={(e) => void submitPr(e)}>
+              <div className="ai-git-pr-dir">
+                <span className="ai-git-pr-head" title={overview.branch}>{overview.branch}</span>
+                <span aria-hidden="true">→</span>
+                <select className="ai-git-pr-base" value={prBase} aria-label={t('ws.gitPrBase')} onChange={(e) => setPrBase(e.target.value)} disabled={busy !== null} data-testid="ai-git-pr-base">
+                  {[...new Set([prBase, ...overview.branches])].filter((b) => b !== overview.branch).map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </div>
+              <input
+                type="text"
+                className="ai-git-pr-input"
+                value={prTitle}
+                placeholder={t('ws.gitPrTitle')}
+                aria-label={t('ws.gitPrTitle')}
+                onChange={(e) => setPrTitle(e.target.value)}
+                disabled={busy !== null}
+                autoFocus
+                spellCheck={false}
+                data-testid="ai-git-pr-title"
+              />
+              <textarea
+                className="ai-git-pr-body"
+                value={prBody}
+                placeholder={t('ws.gitPrBody')}
+                aria-label={t('ws.gitPrBody')}
+                rows={3}
+                onChange={(e) => setPrBody(e.target.value)}
+                disabled={busy !== null}
+                data-testid="ai-git-pr-body"
+              />
+              <label className="ai-git-pr-draft">
+                <input type="checkbox" checked={prDraft} onChange={(e) => setPrDraft(e.target.checked)} disabled={busy !== null} data-testid="ai-git-pr-draft" />
+                {t('ws.gitPrDraft')}
+              </label>
+              <button type="submit" className="ai-git-pr-go" disabled={busy !== null || !prTitle.trim() || prBase === overview.branch} data-testid="ai-git-pr-create">
+                {busy === 'pr' ? <LucideIcon name="loader" size={12} className="is-spin" /> : null}
+                {t('ws.gitCreatePr')}
+              </button>
+            </form>
+          )}
+        </div>
       ) : null}
       <div className="ai-git-head">
         <button type="button" className="ai-git-toggle" aria-expanded={open} aria-controls={panelId} aria-label={t('ws.gitPanel')} title={t('ws.gitPanel')} onClick={() => setOpen((o) => !o)} data-testid="ai-git-toggle">
@@ -288,7 +412,7 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
           aria-haspopup="dialog"
           aria-expanded={picker}
           title={t('ws.gitSwitchBranch', { branch: overview.branch })}
-          onClick={() => (picker ? closePicker(false) : setPicker(true))}
+          onClick={() => { if (picker) closePicker(false); else { closePr(false); setPicker(true); } }}
           data-testid="ai-git-branch-btn"
         >
           <LucideIcon name="gitBranch" size={12} strokeWidth={1.75} className="ai-git-branch-icon" />
@@ -304,6 +428,22 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
           <ToolButton op="pull" busy={busy} icon="arrowDownToLine" label={t('ws.gitPull')} onClick={() => void run('pull', (id) => call('git:pull', { projectId: id }))} testId="ai-git-pull" />
           <ToolButton op="push" busy={busy} icon="arrowUpFromLine" label={t('ws.gitPush')} onClick={() => void run('push', (id) => call('git:push', { projectId: id }))} testId="ai-git-push" />
           <ToolButton op="refresh" busy={busy} icon="rotateCw" label={t('ws.gitRefresh')} onClick={() => void load(projectId)} testId="ai-git-refresh" />
+          <span title={prWhy}>
+            <button
+              ref={prBtnRef}
+              type="button"
+              className="ai-git-tool"
+              aria-label={t('ws.gitPr')}
+              aria-haspopup="dialog"
+              aria-expanded={prOpen}
+              title={prWhy}
+              disabled={!canPr || busy !== null}
+              onClick={openPr}
+              data-testid="ai-git-pr"
+            >
+              <LucideIcon name={busy === 'pr' ? 'loader' : 'gitPullRequest'} size={12} strokeWidth={1.75} {...(busy === 'pr' ? { className: 'is-spin' } : {})} />
+            </button>
+          </span>
         </span>
         <span className="ai-git-views">
           {(['changes', 'graph'] as const).map((k) => {
@@ -323,9 +463,40 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
             <LucideIcon name="x" size={12} strokeWidth={1.75} />
           </button>
         </div>
+      ) : createdPr && !prOpen && /^https:\/\//i.test(createdPr.htmlUrl) ? (
+        <div className="ai-git-notice" data-testid="ai-git-pr-notice">
+          <a href={createdPr.htmlUrl} target="_blank" rel="noreferrer">{t('ws.gitPrCreated', { n: String(createdPr.number) })}</a>
+        </div>
       ) : null}
       <div id={panelId} className={`ai-git-body${open ? ' is-open' : ''}`} inert={!open} data-testid="ai-git-body">
         <div className="ai-git-inner">
+          {tab === 'changes' && count > 0 ? (
+            <form className="ai-git-msg" onSubmit={(e) => { e.preventDefault(); void commit(); }} data-testid="ai-git-commit-form">
+              <input
+                type="text"
+                className="ai-git-msg-input"
+                value={message}
+                placeholder={t('ws.gitCommitPlaceholder')}
+                aria-label={t('ws.gitCommitPlaceholder')}
+                onChange={(e) => setMessage(e.target.value)}
+                // Only Ctrl+Enter commits; a bare Enter must not commit by accident.
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (e.ctrlKey || e.metaKey) void commit(); } }}
+                spellCheck={false}
+                data-testid="ai-git-commit-input"
+              />
+              <button
+                type="submit"
+                className="ai-git-msg-btn"
+                aria-label={t('ws.gitCommit')}
+                title={t('ws.gitCommit')}
+                disabled={busy !== null || !message.trim()}
+                aria-busy={busy === 'commit' || undefined}
+                data-testid="ai-git-commit-btn"
+              >
+                <LucideIcon name={busy === 'commit' ? 'loader' : 'cornerDownLeft'} size={13} strokeWidth={1.75} {...(busy === 'commit' ? { className: 'is-spin' } : {})} />
+              </button>
+            </form>
+          ) : null}
           <div className="ai-git-pane" data-testid={`ai-git-pane-${tab}`}>
             {tab === 'changes' ? (
               count === 0 ? <p className="ai-git-empty">{t('ws.gitNoChanges')}</p> : (

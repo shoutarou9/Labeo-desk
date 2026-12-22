@@ -1,4 +1,4 @@
-// Git overview and the panel's operations (checkout, new branch, fetch, pull, push) for the sidebar.
+// Git overview and the panel's operations (checkout, new branch, fetch, pull, push, commit) for the sidebar.
 import type { GitChange, GitChangeStatus, GitCommit, GitOpResult, GitOverview } from '../../shared/git-overview';
 import { git, type GitResult } from './git';
 
@@ -57,6 +57,13 @@ function parseLog(stdout: string): GitCommit[] {
   return commits;
 }
 
+/** GitHub `owner`/`repo` from an origin URL (HTTPS or SSH). Trailing `.git` is dropped. */
+export function parseGitHubRemote(url: string): { owner: string; repo: string } | null {
+  const s = url.trim().replace(/\/+$/, '');
+  const m = s.match(/^(?:https?:\/\/(?:[^@/]+@)?(?:www\.)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([^/]+)\/([^/]+?)(?:\.git)?$/i);
+  return m?.[1] && m[2] ? { owner: m[1], repo: m[2] } : null;
+}
+
 /** A short, readable message from a failed git run: the first `fatal:`/`error:` line, else the first line. */
 export function gitError(r: GitResult): string {
   const lines = `${r.stderr}\n${r.stdout}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -83,13 +90,15 @@ export async function gitOverview(cwd: string | null | undefined): Promise<GitOv
   const root = await toplevel(cwd);
   if (!root) return { kind: 'unavailable' };
 
-  const [branchR, porcelainR, logR, abR, branchesR, upstreamR] = await Promise.all([
+  const [branchR, porcelainR, logR, abR, branchesR, upstreamR, originR, headR] = await Promise.all([
     git(root, ['branch', '--show-current']),
     git(root, ['status', '--porcelain=v1']),
     git(root, ['log', 'HEAD', '--branches', '--remotes', '--topo-order', '-n', '30', '--pretty=format:%h%x00%p%x00%s%x00%D']),
     git(root, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']),
     git(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']),
     git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']),
+    git(root, ['remote', 'get-url', 'origin']),
+    git(root, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']),
   ]);
 
   let branch = branchR.code === 0 ? branchR.stdout.trim() : '';
@@ -106,15 +115,21 @@ export async function gitOverview(cwd: string | null | undefined): Promise<GitOv
     behind = Number.parseInt(b, 10) || 0;
   }
 
+  const branches = branchesR.code === 0 ? branchesR.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
+  const originHead = headR.code === 0 ? headR.stdout.trim().replace(/^origin\//, '') : '';
+  const defaultBranch = originHead || (branches.includes('main') ? 'main' : branches.includes('master') ? 'master' : null);
+
   return {
     kind: 'repo',
     branch,
-    branches: branchesR.code === 0 ? branchesR.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [],
+    branches,
     upstream: upstreamR.code === 0 && upstreamR.stdout.trim() ? upstreamR.stdout.trim() : null,
     ahead,
     behind,
     changes: porcelainR.code === 0 ? parsePorcelain(porcelainR.stdout) : [],
     commits: logR.code === 0 ? parseLog(logR.stdout) : [],
+    githubRepo: originR.code === 0 ? parseGitHubRemote(originR.stdout) : null,
+    defaultBranch,
   };
 }
 
@@ -159,4 +174,10 @@ export const gitPush = (cwd: string) => op(cwd, async (root) => {
   const cur = (await git(root, ['branch', '--show-current'])).stdout.trim();
   if (!cur) return 'Detached HEAD: switch to a branch before pushing';
   return git(root, ['push', '-u', 'origin', cur]);
+});
+
+export const gitCommit = (cwd: string, message: string) => op(cwd, async (root) => {
+  if (!message.trim()) return 'Empty commit message';
+  const add = await git(root, ['add', '-A']);
+  return add.code !== 0 ? add : git(root, ['commit', '-m', message]);
 });

@@ -29,6 +29,10 @@ export type GitOverview =
       readonly behind: number;
       readonly changes: readonly GitChange[];
       readonly commits: readonly GitCommit[];
+      /** GitHub `owner`/`repo` from `origin`, or null when origin is missing or not GitHub. */
+      readonly githubRepo: { readonly owner: string; readonly repo: string } | null;
+      /** Default branch name (`origin/HEAD`, else local `main`/`master`), or null. */
+      readonly defaultBranch: string | null;
     };
 
 /** Result of a git write operation from the panel. */

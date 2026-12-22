@@ -23,7 +23,7 @@ const rail = {
 };
 
 const repo = (over: Partial<Extract<GitOverview, { kind: 'repo' }>> = {}): GitOverview => ({
-  kind: 'repo', branch: 'main', branches: ['main'], upstream: null, ahead: 0, behind: 0, changes: [], commits: [], ...over,
+  kind: 'repo', branch: 'main', branches: ['main'], upstream: null, ahead: 0, behind: 0, changes: [], commits: [], githubRepo: null, defaultBranch: 'main', ...over,
 });
 
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -188,5 +188,100 @@ describe('GitPanel in AiRail', () => {
     expect(screen.getByTestId('ai-git-pull').hasAttribute('disabled')).toBe(false);
     fireEvent.click(screen.getByTestId('ai-git-error-close'));
     expect(screen.queryByTestId('ai-git-error')).toBeNull();
+  });
+
+  it('shows the commit box only in Changes with changes; commits on click and Ctrl+Enter, shows errors', async () => {
+    const api = installFakeApi();
+    const changes = [{ path: 'a.ts', status: 'M' as const, staged: false }];
+    api.respond('git:overview', repo({ changes }));
+    api.respond('git:commit', (req) => (req.message === 'bad' ? { ok: false, error: 'nothing to commit' } : { ok: true, overview: repo({ changes }) }));
+    render(<AiRail {...rail} />);
+    await screen.findByTestId('ai-git-panel');
+    fireEvent.click(screen.getByTestId('ai-git-toggle'));
+    expect(screen.queryByTestId('ai-git-commit-form')).toBeNull(); // Graph view
+    fireEvent.click(screen.getByTestId('ai-git-view-changes'));
+
+    const input = screen.getByLabelText<HTMLInputElement>('Commit message');
+    expect(input.getAttribute('placeholder')).toBe('Commit message');
+    const btn = screen.getByRole('button', { name: 'Commit (Ctrl+Enter)' });
+    expect(btn.getAttribute('title')).toBe('Commit (Ctrl+Enter)');
+    expect(btn.hasAttribute('disabled')).toBe(true);
+
+    fireEvent.change(input, { target: { value: 'bad' } });
+    await waitFor(() => expect(btn.hasAttribute('disabled')).toBe(false));
+    fireEvent.keyDown(input, { key: 'Enter' }); // a bare Enter does not commit
+    expect(api.calls.some((c) => c.channel === 'git:commit')).toBe(false);
+    fireEvent.click(btn);
+    expect((await screen.findByTestId('ai-git-error')).textContent).toContain('nothing to commit');
+    expect(input.value).toBe('bad');
+
+    const before = api.calls.filter((c) => c.channel === 'git:overview').length;
+    fireEvent.change(input, { target: { value: ' fix: thing ' } });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(input.value).toBe(''));
+    await waitFor(() => expect(api.calls.filter((c) => c.channel === 'git:overview').length).toBeGreaterThan(before));
+    expect(api.calls.filter((c) => c.channel === 'git:commit').at(-1)?.req).toEqual({ projectId: 'p1', message: 'fix: thing' });
+    expect(screen.queryByTestId('ai-git-error')).toBeNull();
+  });
+
+  it('opens the PR popover, keeps it exclusive with the branch picker, and creates a PR after pushing', async () => {
+    const api = installFakeApi();
+    const feature = repo({
+      branch: 'feat/x', branches: ['feat/x', 'main'], githubRepo: { owner: 'acme', repo: 'shop' }, defaultBranch: 'main',
+      commits: [{ hash: 'abc', parents: [], subject: 'hello', labels: ['HEAD', 'feat/x'] }],
+    });
+    api.respond('git:overview', feature);
+    api.respond('git:push', { ok: true, overview: repo({
+      branch: 'feat/x', branches: ['feat/x', 'main'], githubRepo: { owner: 'acme', repo: 'shop' }, defaultBranch: 'main',
+      commits: [{ hash: 'abc', parents: [], subject: 'hello', labels: ['HEAD', 'feat/x'] }],
+      upstream: 'origin/feat/x', ahead: 0,
+    }) });
+    api.respond('github:create-pull-request', { number: 12, title: 'hello', htmlUrl: 'https://github.com/acme/shop/pull/12', state: 'open' });
+    render(<AiRail {...rail} />);
+    const prBtn = await screen.findByTestId('ai-git-pr');
+    expect(prBtn.hasAttribute('disabled')).toBe(false);
+
+    fireEvent.click(prBtn);
+    expect(screen.getByTestId('ai-git-pr-pop')).toBeTruthy();
+    expect(screen.getByTestId('ai-git-pr-title')).toHaveProperty('value', 'hello');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('ai-git-pr-pop')).toBeNull();
+
+    fireEvent.click(prBtn);
+    fireEvent.click(screen.getByTestId('ai-git-branch-btn'));
+    expect(screen.queryByTestId('ai-git-pr-pop')).toBeNull();
+    expect(screen.getByTestId('ai-git-picker')).toBeTruthy();
+    fireEvent.click(prBtn);
+    expect(screen.queryByTestId('ai-git-picker')).toBeNull();
+    expect(screen.getByTestId('ai-git-pr-pop')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('ai-git-pr-body'), { target: { value: 'please review' } });
+    fireEvent.click(screen.getByTestId('ai-git-pr-draft'));
+    fireEvent.click(screen.getByTestId('ai-git-pr-create'));
+    await waitFor(() => expect(api.calls.some((c) => c.channel === 'github:create-pull-request')).toBe(true));
+    expect(api.calls.find((c) => c.channel === 'git:push')?.req).toEqual({ projectId: 'p1' });
+    expect(api.calls.find((c) => c.channel === 'github:create-pull-request')?.req).toEqual({
+      owner: 'acme', repo: 'shop', title: 'hello', head: 'feat/x', base: 'main', body: 'please review', draft: true,
+    });
+    const link = await screen.findByRole('link', { name: 'PR #12' });
+    expect(link.getAttribute('href')).toBe('https://github.com/acme/shop/pull/12');
+    expect(link.getAttribute('target')).toBe('_blank');
+  });
+
+  it('disables Create PR on the default branch and without a GitHub remote', async () => {
+    const api = installFakeApi();
+    api.respond('git:overview', repo({ githubRepo: { owner: 'acme', repo: 'shop' }, defaultBranch: 'main' }));
+    render(<AiRail {...rail} />);
+    const onDefault = await screen.findByTestId('ai-git-pr');
+    expect(onDefault.hasAttribute('disabled')).toBe(true);
+    expect(onDefault.getAttribute('title')).toBe('Already on the default branch');
+
+    cleanup();
+    const api2 = installFakeApi();
+    api2.respond('git:overview', repo({ branch: 'feat/x', branches: ['feat/x', 'main'], githubRepo: null, defaultBranch: 'main' }));
+    render(<AiRail {...rail} />);
+    const noRemote = await screen.findByTestId('ai-git-pr');
+    expect(noRemote.hasAttribute('disabled')).toBe(true);
+    expect(noRemote.getAttribute('title')).toBe('No GitHub remote');
   });
 });

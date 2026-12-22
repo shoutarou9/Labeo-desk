@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { gitCheckout, gitCreateBranch, gitFetch, gitOverview, gitPull, gitPush, parseDecorations, parsePorcelain } from './overview';
+import { gitCheckout, gitCommit, gitCreateBranch, gitFetch, gitOverview, gitPull, gitPush, parseDecorations, parseGitHubRemote, parsePorcelain } from './overview';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'labeo-git-overview-'));
 
@@ -28,6 +28,19 @@ describe('parsePorcelain', () => {
       { path: 'renamed.txt', status: 'R', staged: true },
       { path: 'conflict.txt', status: 'U', staged: true },
     ]);
+  });
+});
+
+describe('parseGitHubRemote', () => {
+  it('reads owner/repo from HTTPS and SSH origin URLs and strips .git', () => {
+    expect(parseGitHubRemote('https://github.com/acme/shop.git')).toEqual({ owner: 'acme', repo: 'shop' });
+    expect(parseGitHubRemote('https://github.com/acme/shop')).toEqual({ owner: 'acme', repo: 'shop' });
+    expect(parseGitHubRemote('http://github.com/acme/shop.git/')).toEqual({ owner: 'acme', repo: 'shop' });
+    expect(parseGitHubRemote('git@github.com:acme/shop.git')).toEqual({ owner: 'acme', repo: 'shop' });
+    expect(parseGitHubRemote('git@github.com:acme/shop')).toEqual({ owner: 'acme', repo: 'shop' });
+    expect(parseGitHubRemote('ssh://git@github.com/acme/shop.git')).toEqual({ owner: 'acme', repo: 'shop' });
+    expect(parseGitHubRemote('https://gitlab.com/acme/shop.git')).toBeNull();
+    expect(parseGitHubRemote('D:\\repos\\shop.git')).toBeNull();
   });
 });
 
@@ -78,6 +91,8 @@ describe('gitOverview', () => {
     expect(overview.commits[0]?.labels).toContain('main');
     expect(overview.branches).toEqual(['main']);
     expect(overview.upstream).toBeNull();
+    expect(overview.githubRepo).toBeNull();
+    expect(overview.defaultBranch).toBe('main');
   });
 
   it('switches and creates branches, pushes to origin, fetches and pulls; failures come back as text', async () => {
@@ -119,5 +134,29 @@ describe('gitOverview', () => {
     expect(await gitCreateBranch(root, '-x')).toEqual({ ok: false, error: 'Invalid branch name' });
     expect(await gitCreateBranch(root, 'bad..name')).toEqual({ ok: false, error: 'Invalid branch name' });
     expect(await gitFetch(fs.mkdtempSync(path.join(tmp, 'plain-')))).toEqual({ ok: false, error: 'Not a git repository' });
+  });
+
+  it('commits every change (tracked and untracked); nothing to commit and an empty message fail as text', async () => {
+    const root = fs.mkdtempSync(path.join(tmp, 'commit-'));
+    const g = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    g('init', '-q', '-b', 'main');
+    g('config', 'user.name', 't');
+    g('config', 'user.email', 't@example.invalid');
+    fs.writeFileSync(path.join(root, 'a.txt'), 'one\n');
+    g('add', 'a.txt');
+    g('commit', '-q', '-m', 'first');
+    fs.writeFileSync(path.join(root, 'a.txt'), 'two\n');
+    fs.writeFileSync(path.join(root, 'b.txt'), 'new\n');
+
+    const done = await gitCommit(root, 'second');
+    expect(done.ok).toBe(true);
+    if (done.ok && done.overview.kind === 'repo') {
+      expect(done.overview.changes).toEqual([]);
+      expect(done.overview.commits[0]?.subject).toBe('second');
+    }
+    expect(g('show', '--name-only', '--pretty=format:', 'HEAD').split('\n').sort()).toEqual(['a.txt', 'b.txt']);
+
+    expect((await gitCommit(root, 'again')).ok).toBe(false);
+    expect(await gitCommit(root, '   ')).toEqual({ ok: false, error: 'Empty commit message' });
   });
 });

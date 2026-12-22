@@ -9,7 +9,7 @@ import type { AgentId, DecisionId, NotificationId, ProjectId, RuleSetId, TaskId 
 import type { composeHeadless } from './headless';
 import type { Integrations } from './integrations';
 import { isLooseRoot, recentWithoutLoose } from '../infra/db/recent-folders-store';
-import { gitCheckout, gitCreateBranch, gitFetch, gitOverview, gitPull, gitPush, type GitOpResult } from '../infra/git/overview';
+import { gitCheckout, gitCommit, gitCreateBranch, gitFetch, gitOverview, gitPull, gitPush, type GitOpResult } from '../infra/git/overview';
 import { summarizeUsage } from '../core/usage/usage-stats';
 
 export interface UiPorts {
@@ -198,5 +198,6 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'git:fetch': (r) => gitOp(r.projectId, gitFetch),
     'git:pull': (r) => gitOp(r.projectId, gitPull),
     'git:push': (r) => gitOp(r.projectId, gitPush),
+    'git:commit': (r) => gitOp(r.projectId, (root) => gitCommit(root, r.message)),
   };
 }

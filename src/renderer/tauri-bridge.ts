@@ -41,16 +41,12 @@ export function menuShortcut(e: { readonly key: string; readonly ctrlKey: boolea
   else if (e.ctrlKey && e.shiftKey && key === 'i') id = 'view.dev-tools';
   else if (e.ctrlKey && e.shiftKey && key === '+') id = 'view.zoom-in';
   else if (e.ctrlKey && !e.shiftKey) {
+    // Edit (Ctrl+C/V/X/A/Z/Y): leave to the WebView. Intercepting them preventDefaults
+    // and runs execCommand after an async round-trip, which breaks clipboard.
     if (key === 'n') id = 'file.new-chat';
     else if (key === 'o') id = 'file.open-folder';
     else if (key === 'w') id = 'file.close-chat';
     else if (key === ',') id = 'file.settings';
-    else if (key === 'z') id = 'edit.undo';
-    else if (key === 'y') id = 'edit.redo';
-    else if (key === 'x') id = 'edit.cut';
-    else if (key === 'c') id = 'edit.copy';
-    else if (key === 'v') id = 'edit.paste';
-    else if (key === 'a') id = 'edit.select-all';
     else if (key === 'r') id = 'view.reload';
     else if (key === '0') id = 'view.reset-zoom';
     else if (key === '=' || key === 'add') id = 'view.zoom-in';
