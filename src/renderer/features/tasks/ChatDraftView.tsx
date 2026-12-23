@@ -10,7 +10,7 @@ import { implementationAgent } from '../../../shared/routing/implementation-agen
 import { ModelMenu, type ModelChoice } from './ModelPicker';
 import { Icon, ProjectTile } from '../../design-system/icons';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
-import { useChatNav } from '../../design-system/ChatLayout';
+import { TerminalToggle, useChatNav } from '../../design-system/ChatLayout';
 import { useComposerTextarea } from './composer-textarea';
 
 
@@ -107,6 +107,9 @@ export function ChatDraftView({
           <ProjectTile name={project.loose ? t('ws.noFolder') : project.name} size={14} />
           <span data-testid="draft-project-name">{project.loose ? t('ws.noFolder') : project.name}</span>
         </span>
+        <div className="topbar-controls" role="toolbar" aria-label="Chat controls">
+          <TerminalToggle />
+        </div>
       </header>
       <div className="chat-empty" data-testid="chat-empty">
         <p className="chat-prompt">{t('ws.chatPrompt')}</p>

@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 aes-gcm = "0.10"
 keyring = "4.2"
+portable-pty = "0.9.0"
 rfd = { version = "0.15", features = ["common-controls-v6"] }
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 serde = "1"

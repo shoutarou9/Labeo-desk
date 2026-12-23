@@ -212,6 +212,31 @@ button.section-head:hover { background: var(--bg-hover); color: var(--text-prima
 .app-page { flex: 1; }
 .workspace { display: grid; grid-template-columns: var(--ai-rail-w, 256px) minmax(0, 1fr); flex: 1; min-height: 0; }
 .workspace.chat-hidden { grid-template-columns: var(--ai-rail-w, 256px) 0; }
+.chat-stack { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.chat-stack > .chat-sidebar { flex: 1; min-height: 0; }
+.terminal-panel { position: relative; display: flex; flex-direction: column; flex: none; height: var(--terminal-h, 240px); min-height: 140px; background: #111113; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.terminal-panel[hidden] { display: none; }
+.terminal-sash { position: absolute; top: -2px; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 2; touch-action: none; }
+.terminal-toolbar { display: flex; align-items: center; gap: 4px; height: 31px; padding: 0 6px; color: #A1A1AA; flex: none; background: #111113; }
+.terminal-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; }
+.terminal-tab { display: inline-flex; align-items: center; gap: 5px; max-width: 160px; height: 22px; padding: 0 4px 0 7px; border: 0; border-radius: 6px; background: none; color: #71717A; font: 400 12px/16px var(--font-ui); cursor: pointer; }
+.terminal-tab:hover { color: #A1A1AA; }
+.terminal-tab.is-active { background: rgba(255, 255, 255, 0.08); color: #F4F4F5; }
+.terminal-tab.is-compact { gap: 3px; max-width: none; padding: 0 3px 0 5px; }
+.terminal-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-tab-n { flex: none; color: #52525B; font-size: 10px; }
+.terminal-tab.is-active .terminal-tab-n { color: #A1A1AA; }
+.terminal-tab.is-compact .terminal-tab-n { color: inherit; font-size: 11px; }
+.terminal-tab-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; opacity: 0; }
+.terminal-tab:hover .terminal-tab-x, .terminal-tab:focus-within .terminal-tab-x { opacity: 1; }
+.terminal-tab-x:hover, .terminal-tab-x:focus-visible { background: rgba(255, 255, 255, 0.1); outline: none; }
+.terminal-tool { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: #A1A1AA; cursor: pointer; }
+.terminal-tool:hover, .terminal-tool:focus-visible { background: rgba(255, 255, 255, 0.08); color: #FAFAFA; outline: none; }
+.terminal-body { position: relative; flex: 1; min-height: 0; padding: 0 6px 6px; background: #111113; }
+.terminal-pane { position: absolute; inset: 0 6px 6px; }
+.terminal-pane.is-hidden { display: none; }
+.terminal-xterm, .terminal-xterm .xterm, .terminal-xterm .xterm-viewport, .terminal-xterm .xterm-screen { height: 100%; background: #111113 !important; }
+.terminal-fallback { margin: 0; color: #71717A; font: 400 12px/18px var(--font-ui); }
 .ai-rail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid rgba(255, 255, 255, 0.06); background: #111113; }
 .ai-rail-brand { display: flex; align-items: center; gap: 4px; padding: 10px 12px 4px; flex: none; -webkit-app-region: drag; }
 .ai-rail-brand-btn { -webkit-app-region: no-drag; display: inline-flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 0; border-radius: 0; background: none; color: var(--text-primary); cursor: pointer; }
@@ -1311,6 +1336,12 @@ html[data-own-caption] .chrome { padding-right: 138px; }
 :root[data-theme="light"] .ai-rail-foot .ai-rail-item:focus-visible .icon { color: var(--text-primary); }
 :root[data-theme="light"] .ai-rail-foot .ai-rail-item:active { background: var(--bg-selected); }
 :root[data-theme="light"] .app-main.chat-sidebar { background: var(--bg-canvas); }
+:root[data-theme="light"] .terminal-panel,
+:root[data-theme="light"] .terminal-toolbar,
+:root[data-theme="light"] .terminal-body { background: var(--bg-canvas); }
+:root[data-theme="light"] .terminal-panel { border-top-color: var(--border-subtle); }
+:root[data-theme="light"] .terminal-tab { color: var(--text-secondary); }
+:root[data-theme="light"] .terminal-tab.is-active { background: var(--bg-hover); color: var(--text-primary); }
 :root[data-theme="light"] .settings-nav-item.on { background: var(--bg-selected); }
 :root[data-theme="light"] .composer { background: var(--bg-raised); border-color: var(--border-subtle); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
 :root[data-theme="light"] .composer:focus-within { border-color: var(--border-strong); }

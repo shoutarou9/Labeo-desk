@@ -15,6 +15,19 @@ import { belowEnd, Menu, type MenuItem } from './Menu';
 export const ChatNavContext = createContext<ReactNode>(null);
 export const useChatNav = (): ReactNode => useContext(ChatNavContext);
 
+/** App shell: open/close the in-app terminal. Null outside the shell (tests). */
+export const TerminalChromeContext = createContext<{ open: boolean; toggle: () => void } | null>(null);
+
+export function TerminalToggle() {
+  const terminal = useContext(TerminalChromeContext);
+  if (!terminal) return null;
+  return (
+    <Button variant="ghost" size="icon" aria-pressed={terminal.open} aria-label={t('terminal.toggle')} title={t('terminal.toggle')} onClick={terminal.toggle} data-testid="terminal-toggle">
+      <Icon name="terminal" size={16} />
+    </Button>
+  );
+}
+
 /** The centred, fixed-width content column. */
 export function ChatColumn({ className = '', children }: { className?: string; children: ReactNode }) {
   return <div className={`chat-column${className ? ` ${className}` : ''}`} data-chat-column="">{children}</div>;
@@ -41,6 +54,7 @@ export function ChatHeader({ title, titleId, titleTestId, lead, meta, status, co
       {status}
       <div className="topbar-controls" role="toolbar" aria-label="Chat controls">
         {controls}
+        <TerminalToggle />
         {moreItems.length > 0 ? <Button variant="ghost" size="icon" ref={moreBtn} aria-haspopup="menu" aria-label={t('ws.more')} title={t('ws.more')} onClick={() => moreBtn.current && setMore(belowEnd(moreBtn.current))} data-testid="ctl-more"><Icon name="more" /></Button> : null}
       </div>
       {more && moreItems.length > 0 ? <Menu items={[...moreItems]} at={more} label={t('ws.more')} onClose={() => setMore(null)} testId="more-menu" align="end" within={moreBtn.current?.closest('.chat-layout, .task-view')} /> : null}

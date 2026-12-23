@@ -57,7 +57,8 @@ describe('layout', () => {
     expect(screen.queryByTestId('window-chrome')).toBeNull();
     expect(screen.queryByTestId('sidebar')).toBeNull();
     const ws = screen.getByTestId('workspace');
-    expect([...ws.children].map((el) => el.getAttribute('data-testid'))).toEqual(['ai-rail', 'chat-sidebar']);
+    expect([...ws.children].map((el) => el.getAttribute('data-testid'))).toEqual(['ai-rail', 'chat-stack']);
+    expect(within(screen.getByTestId('chat-stack')).getByTestId('chat-sidebar')).toBeTruthy();
     const rail = screen.getByTestId('ai-rail');
     expect(within(rail).getByTestId('nav-home').textContent).toContain('Labeo Desk');
     expect(rail.lastElementChild?.contains(within(rail).getByTestId('nav-settings'))).toBe(true);
@@ -90,6 +91,20 @@ describe('layout', () => {
     fireEvent.click(within(rail).getByTestId('ai-rail-new'));
     expect(await screen.findByTestId('labeo-chat')).toBeTruthy();
     expect(screen.getByTestId('chat-switch').textContent).toContain('shop');
+  });
+
+  it('the header button and Ctrl+` open and hide the terminal; the session stays mounted', async () => {
+    await boot();
+    expect(screen.queryByTestId('terminal-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('terminal-toggle'));
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(false);
+    expect(screen.getByTestId('terminal-folder').textContent).toBe('shop');
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true });
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(true);
+    fireEvent.click(screen.getByTestId('terminal-toggle'));
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(false);
+    fireEvent.click(screen.getByTestId('terminal-close'));
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(true);
   });
 
   it('Ctrl+B hides and shows the chat; it stays mounted; the choice is saved', async () => {
