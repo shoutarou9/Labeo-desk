@@ -5,7 +5,8 @@
 // Keyboard: Enter / Space / ArrowDown open it, Up / Down move, Enter in the search opens the first match, Esc clears the
 // search (then closes), F2 renames the focused chat, Delete asks to delete it. Each chat row shows a "…" button on hover
 // and keyboard focus with Rename and Delete chat; deleting asks first in a dialog the app shell owns.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { t } from '../../../shared/copy/catalogue';
 import { Icon, LucideIcon } from '../../design-system/icons';
 import { Menu, belowEnd } from '../../design-system/Menu';
@@ -48,7 +49,7 @@ function RenameField({ value, onDone }: { value: string; onDone: (title: string 
   );
 }
 
-export function ChatSwitcher({ tree, unreadByTask, projectName, title, currentId, now, onOpen, onNew, onAddProject, onRename, onDelete }: {
+export function ChatSwitcher({ tree, unreadByTask, projectName, title, currentId, now, onOpen, onNew, onAddProject, onRename, onDelete, listenSearch = true }: {
   tree: readonly TreeProject[];
   /** Unread notifications per agent chat (task): such a chat's row is emphasised. */
   unreadByTask: Readonly<Record<string, number>>;
@@ -63,6 +64,8 @@ export function ChatSwitcher({ tree, unreadByTask, projectName, title, currentId
   onRename: (chat: TreeChat, title: string) => void;
   /** Asks to delete the chat (the app shell shows the confirmation dialog). */
   onDelete: (chat: TreeChat) => void;
+  /** Ctrl+K: only the active pane's dropdown should open. */
+  listenSearch?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [more, setMore] = useState<ReadonlySet<string>>(new Set());
@@ -76,20 +79,37 @@ export function ChatSwitcher({ tree, unreadByTask, projectName, title, currentId
   const search = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const rect = button.current?.getBoundingClientRect();
+      if (!rect) return;
+      const w = list.current?.offsetWidth || 360;
+      const pad = 8;
+      const left = Math.min(Math.max(pad, rect.left), Math.max(pad, window.innerWidth - pad - w));
+      setPos({ top: rect.bottom + 4, left });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
-    const away = (e: MouseEvent) => { const el = e.target as Element; if (!root.current?.contains(el) && !el.closest?.('.switch-row-menu')) setOpen(false); };
+    const away = (e: MouseEvent) => { const el = e.target as Element; if (!root.current?.contains(el) && !list.current?.contains(el) && !el.closest?.('.switch-row-menu')) setOpen(false); };
     window.addEventListener('mousedown', away);
     // Focus the search field (Ctrl+K), else the open chat (or the first row) so arrows work at once.
     setTimeout(() => (focusSearch ? search.current : list.current?.querySelector<HTMLElement>('[aria-current="true"]') ?? list.current?.querySelector<HTMLElement>('.switch-item'))?.focus(), 0);
     return () => window.removeEventListener('mousedown', away);
   }, [open, focusSearch]);
   useEffect(() => {
+    if (!listenSearch) return;
     const onSearch = () => { setFocusSearch(true); setOpen(true); setTimeout(() => { search.current?.focus(); search.current?.select(); }, 0); };
     window.addEventListener(OPEN_CHAT_SEARCH, onSearch);
     return () => window.removeEventListener(OPEN_CHAT_SEARCH, onSearch);
-  }, []);
+  }, [listenSearch]);
 
   const close = (refocus = true) => { setOpen(false); setRenaming(null); setRowMenu(null); setQuery(''); setFocusSearch(false); if (refocus) button.current?.focus(); };
   const shownTree = filterTree(tree, query);
@@ -141,8 +161,8 @@ export function ChatSwitcher({ tree, unreadByTask, projectName, title, currentId
         {waitingElsewhere ? <WaitingDot /> : null}
         <LucideIcon name="chevronDown" size={14} className="chat-switch-chev" />
       </button>
-      {open ? (
-        <div className="chat-switch-pop" ref={list} role="dialog" aria-label={t('ws.sidebar')} onKeyDown={onListKey} data-testid="chat-switch-menu">
+      {open ? createPortal(
+        <div className="chat-switch-pop" ref={list} role="dialog" aria-label={t('ws.sidebar')} onKeyDown={onListKey} style={{ top: pos.top, left: pos.left }} data-testid="chat-switch-menu">
           <label className="switch-search">
             <Icon name="search" size={13} />
             <input ref={search} type="search" className="switch-search-input" value={query} placeholder={t('ws.search')} aria-label={t('ws.search')}
@@ -178,7 +198,8 @@ export function ChatSwitcher({ tree, unreadByTask, projectName, title, currentId
           <button type="button" className="switch-item switch-add" onClick={() => pick(onAddProject)} data-testid="switch-add-project">
             <Icon name="plus" size={13} /><span>{t('ws.addProject')}</span>
           </button>
-        </div>
+        </div>,
+        document.body,
       ) : null}
       {rowMenu ? (
         <Menu className="switch-row-menu" label={t('ws.chatActions', { title: rowMenu.chat.title })} at={rowMenu.at} align="end" testId="switch-row-menu"

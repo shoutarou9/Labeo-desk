@@ -53,7 +53,6 @@ describe('Labeo chat view', () => {
     expect(screen.getByTestId('labeo-composer')).toBeTruthy();
     for (const id of ['goal-question', 'goal-skip', 'goal-add', 'goal-bar', 'goal-dock']) expect(screen.queryByTestId(id)).toBeNull();
     const empty = screen.getByTestId('labeo-empty');
-    expect(within(empty).queryByTestId('labeo-avatar')).toBeNull();
     await waitFor(() => expect(within(empty).getByTestId('labeo-empty-title').textContent).toBe('Hand over the work.'));
     expect(empty.textContent).not.toMatch(/[぀-ヿ一-鿿]/u);
     expect(screen.queryAllByTestId('labeo-suggestion')).toHaveLength(0);

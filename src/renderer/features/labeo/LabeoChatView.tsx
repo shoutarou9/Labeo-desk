@@ -19,7 +19,6 @@ import { agentReady } from '../tasks/agent-ready';
 import { useComposerTextarea } from '../tasks/composer-textarea';
 import { useActivity } from '../tasks/hooks';
 import { ThinkingRow, workingLine } from '../tasks/TaskDetailView';
-import { LabeoAvatar } from '../avatar/LabeoAvatar';
 import { Markdown, renderInline } from '../../design-system/Markdown';
 import { useLabeoChat, useLocale } from './hooks';
 import { ModelMenu, useModelLabel, type ModelChoice } from '../tasks/ModelPicker';
@@ -387,7 +386,6 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
     <ChatLayout className={empty ? 'labeo-view is-empty' : 'labeo-view'} testId="labeo-chat" label={view?.title ?? L('labeo.title')}
       header={<>
         <ChatHeader
-          lead={empty ? undefined : <LabeoAvatar size={18} />}
           title={view?.title ?? L('labeo.newChat')} titleTestId="labeo-title"
           meta={headAgent ? <span className="topbar-agent meta" data-testid="labeo-head-agent"><AgentMark mark={headAgent.mark} size={12} /><span>{headAgent.name}</span></span> : null}
           status={view && status !== 'idle' ? <span className={`tm-status st-${status}`} data-testid="labeo-status" data-status={status}><span className="tm-dot" aria-hidden="true" />{L(STATUS_COPY[status])}</span> : null}

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The composer during and between turns: a "Thinking…" row with the agent's mark (then the latest step, in place),
+// The composer during and between turns: a "Thinking…" row with a status dot (then the latest step, in place),
 // Stop in place of Send while running, and the model menu (per chat; new chats start with the agent's last pick).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -69,8 +69,8 @@ describe('working indicator', () => {
     await show(chat('running'), [line(1, 'message', 'hai', 'user')]);
     const row = await screen.findByTestId('thinking');
     expect(row.textContent).toBe('Thinking…');
-    expect(row.querySelector('[data-testid="agent-mark"]')).toBeNull(); // only Labeo's character
-    expect(within(row).getByTestId('labeo-avatar')).toBeTruthy();
+    expect(row.querySelector('[data-testid="agent-mark"]')).toBeNull();
+    expect(row.querySelector('.status-dot')).toBeTruthy();
     expect(screen.queryByTestId('follow-up-send')).toBeNull();
     fireEvent.click(screen.getByTestId('composer-stop'));
     await waitFor(() => expect(api.calls.find((c) => c.channel === 'tasks:stop')?.req).toEqual({ taskId: 't1' }));
@@ -99,44 +99,33 @@ describe('working indicator', () => {
   });
 });
 
-describe('Labeo character in the Thinking… row', () => {
-  it('shows only while the agent is thinking, at 28px, in the accent colour, with no agent mark', async () => {
+describe('Thinking… row', () => {
+  it('shows a dot and the line only while the agent is thinking, with no agent mark', async () => {
     await show(chat('running'), [line(1, 'message', 'hai', 'user')]);
     const row = await screen.findByTestId('thinking');
-    const avatar = within(row).getByTestId('labeo-avatar');
-    expect(avatar.style.width).toBe('28px');
-    expect(avatar.style.height).toBe('28px');
-    expect(avatar.getAttribute('aria-hidden')).toBe('true');
-    expect(avatar.getAttribute('data-motion')).toBe('live');
-    expect(avatar.style.color).toBe('var(--accent-solid)'); // the app's green accent
-    expect(avatar.querySelector('[data-avatar-scene]')).toBeTruthy(); // the live, animated renderer
+    expect(row.querySelector('.status-dot')).toBeTruthy();
     expect(row.querySelector('[data-testid="agent-mark"]')).toBeNull();
-    expect(row.firstElementChild).toBe(avatar); // avatar first, then the text
     expect(row.textContent).toBe('Thinking…');
     cleanup();
     await show(chat('review'), [line(1, 'message', 'hai', 'user'), line(2, 'message', 'Done it.')]);
-    expect(screen.queryByTestId('labeo-avatar')).toBeNull();
+    expect(screen.queryByTestId('thinking')).toBeNull();
   });
 
   it('fades out once the reply starts streaming, then goes, and the message shows', async () => {
     await show(chat('running'), [line(1, 'message', 'hai', 'user')]);
-    await screen.findByTestId('labeo-avatar');
+    await screen.findByTestId('thinking');
     act(() => api.pushActivity(line(2, 'message', 'Here is the fix')));
     await waitFor(() => expect(screen.getByTestId('thinking').getAttribute('data-leaving')).toBe('true'));
     expect(screen.getByTestId('thinking').className).toContain('leaving');
     expect(screen.getByTestId('thinking').getAttribute('role')).toBeNull(); // no longer announced
-    await waitFor(() => expect(screen.queryByTestId('labeo-avatar')).toBeNull(), { timeout: 1000 });
-    expect(screen.queryByTestId('thinking')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('thinking')).toBeNull(), { timeout: 1000 });
     expect(screen.getByText('Here is the fix')).toBeTruthy();
   });
 
-  it('under prefers-reduced-motion: a still character with no animation, and no fade', async () => {
+  it('under prefers-reduced-motion: no fade', async () => {
     setReducedMotion(true);
     await show(chat('running'), [line(1, 'message', 'hai', 'user')]);
-    const avatar = await screen.findByTestId('labeo-avatar');
-    expect(avatar.getAttribute('data-motion')).toBe('still');
-    expect(avatar.querySelector('svg')).toBeTruthy(); // one static SVG pose
-    expect(avatar.querySelector('[data-avatar-scene], canvas')).toBeNull(); // no live, animated renderer
+    await screen.findByTestId('thinking');
     act(() => api.pushActivity(line(2, 'message', 'Here is the fix')));
     await waitFor(() => expect(screen.queryByTestId('thinking')).toBeNull());
   });

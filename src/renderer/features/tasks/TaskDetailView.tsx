@@ -2,7 +2,7 @@ import { Button } from '../../design-system/Button';
 // The open task (Rev 16 layout): a thin top bar (title, project, branch, +/−, status, run controls), the timeline
 // with decisions, failure and result inline, and the composer pinned at the bottom. Behaviour is M6/M7's: the same
 // commands, the same controls from core, the same focus when a toast or the inbox opens a decision or result.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { ActivityStore } from './activity-store';
 import type { TaskDetail, RunView } from '../../../core/types/task-view';
 import type { ActivityEntry } from '../../../core/types/events';
@@ -23,8 +23,19 @@ import { ReviewBar } from './Approvals';
 import { useDeleteChat } from './use-delete-chat';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
 import { useComposerTextarea } from './composer-textarea';
-import { LabeoAvatar, usePrefersReducedMotion } from '../avatar/LabeoAvatar';
 const PURPOSE: Record<RunView['purpose'], string> = { first: 'First run', retry: 'Retry', 'follow-up': 'Follow-up', answer: 'With your answer', recover: 'After a restart' };
+
+const REDUCED = '(prefers-reduced-motion: reduce)';
+function subscribeReduced(onChange: () => void): () => void {
+  if (typeof matchMedia === 'undefined') return () => {};
+  const mql = matchMedia(REDUCED);
+  mql.addEventListener('change', onChange);
+  return () => mql.removeEventListener('change', onChange);
+}
+const readReduced = (): boolean => typeof matchMedia !== 'undefined' && matchMedia(REDUCED).matches;
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeReduced, readReduced, () => false);
+}
 const GROUP_CLASS = (g: string) => `status-pill group-${g}`;
 
 function TopBar({ d, onDone, runsShown, onToggleRuns, onDeleted }: { d: TaskDetail; onDone: () => void; runsShown: boolean; onToggleRuns: () => void; onDeleted: (taskId: string) => void }) {
@@ -92,7 +103,7 @@ export function workingLine(status: string, latest: ActivityEntry | undefined): 
 export const THINKING_FADE_MS = 150;
 
 /**
- * The live "Thinking…" row: Labeo's character and the line, aligned with the agent label above replies. When the reply starts streaming
+ * The live "Thinking…" row: a simple dot and the line, aligned with the agent label above replies. When the reply starts streaming
  * (`working` turns null) it fades out over THINKING_FADE_MS, then goes; under reduced motion it goes at once.
  */
 export function ThinkingRow({ working }: { working: string | null }) {
@@ -109,7 +120,7 @@ export function ThinkingRow({ working }: { working: string | null }) {
   if (text === null) return null;
   return (
     <div className={`tl-agent-head thinking${leaving ? ' leaving' : ''}`} role={leaving ? undefined : 'status'} aria-live={leaving ? undefined : 'polite'} aria-hidden={leaving || undefined} data-testid="thinking" data-leaving={leaving || undefined}>
-      <LabeoAvatar size={28} lookAround={!leaving} /><span className="thinking-text">{text || t('ws.thinking')}</span>
+      <span className="status-working" aria-hidden="true"><span className="status-dot" /></span><span className="thinking-text">{text || t('ws.thinking')}</span>
     </div>
   );
 }

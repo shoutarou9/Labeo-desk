@@ -1,7 +1,7 @@
 // The left rail: the app mark, then each opened folder with that folder's chats (newest first).
 // One folder is expanded at a time, and that expansion follows the active folder.
 // Settings stays at the bottom. Agents are not listed here.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { UpdateStatus } from '../../../shared/ipc/contract';
 import { t } from '../../../shared/copy/catalogue';
 import { belowEnd, Menu } from '../../design-system/Menu';
@@ -39,7 +39,7 @@ export interface RailFolder {
 /** Chats shown under a folder before "More". */
 const PREVIEW = 5;
 
-export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOpenFolder, onPickFolder, onCloseFolder, onOpenChat, onDeleteChat, onNewChat, onHome, onSettings, onOpenSettings = () => {} }: {
+export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOpenFolder, onPickFolder, onCloseFolder, onOpenChat, onChatPointerDown, onDeleteChat, onNewChat, onHome, onSettings, onOpenSettings = () => {} }: {
   /** Project folders the user has added to this sidebar, in order. */
   folders: readonly RailFolder[];
   /** The same project → chat tree the chat switcher uses. Chats are newest first. */
@@ -51,7 +51,8 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
   onOpenFolder: () => void;
   onPickFolder: (id: string) => void;
   onCloseFolder: (id: string) => void;
-  onOpenChat: (chat: TreeChat) => void;
+  onOpenChat: (chat: TreeChat, opts?: { beside?: boolean }) => void;
+  onChatPointerDown?: (chat: TreeChat, e: PointerEvent) => void;
   /** Deletes the chat. The same remove the header menu used to run. */
   onDeleteChat: (chat: TreeChat) => void;
   /** Starts a new chat in the given folder. */
@@ -173,7 +174,9 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
                         current={c.id === currentChatId}
                         now={now}
                         menuOpen={menu?.kind === 'chat' && menu.chat.id === c.id}
-                        onOpen={() => onOpenChat(c)}
+                        onOpen={(beside) => onOpenChat(c, beside ? { beside: true } : undefined)}
+                        onPointerDown={(e) => onChatPointerDown?.(c, e)}
+                        onOpenBeside={() => onOpenChat(c, { beside: true })}
                         onOpenMenu={(el) => setMenu({ kind: 'chat', chat: c, at: belowEnd(el) })}
                       />
                     ))}
@@ -303,8 +306,8 @@ function FileRow({ name, current, expanded, selected, menuOpen, onPick, onNew, o
   );
 }
 
-function ChatRow({ chat, current, now, menuOpen, onOpen, onOpenMenu }: {
-  chat: TreeChat; current: boolean; now: number; menuOpen: boolean; onOpen: () => void; onOpenMenu: (anchor: HTMLElement) => void;
+function ChatRow({ chat, current, now, menuOpen, onOpen, onPointerDown, onOpenBeside, onOpenMenu }: {
+  chat: TreeChat; current: boolean; now: number; menuOpen: boolean; onOpen: (beside: boolean) => void; onPointerDown: (e: PointerEvent<HTMLButtonElement>) => void; onOpenBeside: () => void; onOpenMenu: (anchor: HTMLElement) => void;
 }) {
   const waiting = chat.waiting > 0;
   return (
@@ -314,7 +317,8 @@ function ChatRow({ chat, current, now, menuOpen, onOpen, onOpenMenu }: {
         className="ai-rail-chat"
         aria-current={current ? 'true' : undefined}
         title={chat.title}
-        onClick={onOpen}
+        onClick={(e) => onOpen(e.shiftKey)}
+        onPointerDown={onPointerDown}
         data-testid="ai-rail-chat"
         data-kind={chat.kind}
         data-id={chat.id}
@@ -322,6 +326,16 @@ function ChatRow({ chat, current, now, menuOpen, onOpen, onOpenMenu }: {
         <span className="ai-rail-chat-title">{chat.title}</span>
         {waiting ? <span className="tree-dot waiting" data-testid="dot-waiting" role="img" title={t('tasks.needsYou')} aria-label={t('tasks.needsYou')} /> : null}
         <span className="ai-rail-chat-age">{ago(chat.updatedAt, now)}</span>
+      </button>
+      <button
+        type="button"
+        className="ai-rail-chat-beside"
+        aria-label={t('split.beside')}
+        title={t('split.beside')}
+        onClick={onOpenBeside}
+        data-testid="ai-rail-chat-beside"
+      >
+        <LucideIcon name="columns2" size={13} strokeWidth={1.75} />
       </button>
       <button
         type="button"

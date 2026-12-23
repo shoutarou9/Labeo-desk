@@ -118,6 +118,31 @@ describe('layout', () => {
     expect(side.hidden).toBe(false);
   });
 
+  it('the header button and Ctrl+Shift+P open and close the preview pane', async () => {
+    await boot();
+    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('preview-toggle'));
+    expect(screen.getByTestId('preview-panel')).toBeTruthy();
+    expect([...screen.getByTestId('workspace').children].map((el) => el.getAttribute('data-testid'))).toEqual(['ai-rail', 'chat-stack', 'preview-sash', 'preview-panel']);
+    expect(screen.getByTestId('terminal-toggle')).toBeTruthy();
+    expect(screen.getByTestId('preview-toggle')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByTestId('preview-panel')).toBeNull();
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true });
+    expect(screen.getByTestId('preview-panel')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('preview-close'));
+    expect(screen.queryByTestId('preview-panel')).toBeNull();
+  });
+
+  it('keeps the terminal and the preview open together', async () => {
+    await boot();
+    fireEvent.click(screen.getByTestId('terminal-toggle'));
+    fireEvent.click(screen.getByTestId('preview-toggle'));
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(false);
+    expect(screen.getByTestId('preview-panel')).toBeTruthy();
+    expect(screen.getByTestId('preview-frame').tagName).toBe('IFRAME');
+  });
+
   it('Open folder adds any folder on this PC, one after another, and a click switches to it', async () => {
     const ready = { availability: { status: 'ready' }, auth: { mode: 'api-key' }, models: [] };
     await boot({
@@ -227,6 +252,168 @@ describe('layout', () => {
     await waitFor(() => expect(expanded(folders()[1]!)).toBe('true'));
     expect(expanded(folders()[0]!)).toBe('false');
     expect(within(folders()[1]!).getByTestId('ai-rail-chat').getAttribute('aria-current')).toBe('true');
+  });
+});
+
+describe('split sessions', () => {
+  const labeo = [{ id: 'L1', projectId: 'p1', title: 'Landing page', updatedAt: T2, childTaskIds: [], needsYou: true }];
+
+  it('keeps a single pane free of split chrome, then Ctrl+\\ and the header button add a pane', async () => {
+    await boot({ labeo });
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(1);
+    expect(screen.queryByTestId('pane-close')).toBeNull();
+    expect(screen.queryByTestId('session-sash')).toBeNull();
+    expect(screen.getByTestId('split-toggle')).toBeTruthy();
+    fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true });
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(2);
+    expect(screen.getAllByTestId('pane-close')).toHaveLength(2);
+    expect(screen.getByTestId('session-sash')).toBeTruthy();
+    fireEvent.click(screen.getAllByTestId('pane-close')[1]!);
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(1);
+    expect(screen.queryByTestId('pane-close')).toBeNull();
+  });
+
+  it('Shift+click and Open beside put a chat in a new pane; a normal click stays in the active pane', async () => {
+    await boot({ labeo });
+    const rail = screen.getByTestId('ai-rail');
+    fireEvent.click(within(rail).getAllByTestId('ai-rail-chat-beside')[0]!);
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(2);
+    expect(within(screen.getAllByTestId('session-pane')[1]!).getByTestId('labeo-chat')).toBeTruthy();
+    fireEvent.click(within(rail).getAllByTestId('ai-rail-chat')[1]!);
+    await within(screen.getAllByTestId('session-pane')[1]!).findByTestId('task-detail');
+    fireEvent.click(within(rail).getAllByTestId('ai-rail-chat')[0]!, { shiftKey: true });
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(3);
+    fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true });
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(4);
+    fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true });
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(4);
+  });
+
+  it('Settings hides the split and restores the same panes afterwards; the terminal still spans the bottom', async () => {
+    await boot({ labeo });
+    fireEvent.click(screen.getByTestId('split-toggle'));
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(2);
+    fireEvent.click(screen.getByTestId('terminal-toggle'));
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(false);
+    fireEvent.click(screen.getByTestId('nav-settings'));
+    expect(await screen.findByTestId('settings')).toBeTruthy();
+    expect(screen.queryByTestId('session-panes')).toBeNull();
+    fireEvent.click(screen.getByTestId('settings-back'));
+    expect(await screen.findByTestId('workspace')).toBeTruthy();
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(2);
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(false);
+  });
+
+  it('puts window controls on the workspace bar when split, and can still close after opening and closing again', async () => {
+    await boot({ labeo });
+    expect(screen.queryByTestId('workspace-bar')).toBeNull();
+    fireEvent.click(screen.getByTestId('split-toggle'));
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(2);
+    expect(screen.getByTestId('workspace-bar')).toBeTruthy();
+    expect(screen.getAllByTestId('split-toggle')).toHaveLength(1);
+    expect(screen.getAllByTestId('terminal-toggle')).toHaveLength(1);
+    expect(screen.getAllByTestId('preview-toggle')).toHaveLength(1);
+    expect(within(screen.getByTestId('workspace-bar')).getByTestId('split-toggle')).toBeTruthy();
+    for (const pane of screen.getAllByTestId('session-pane')) {
+      expect(within(pane).queryByTestId('split-toggle')).toBeNull();
+      expect(within(pane).queryByTestId('terminal-toggle')).toBeNull();
+      expect(within(pane).queryByTestId('preview-toggle')).toBeNull();
+    }
+    expect(screen.getAllByTestId('pane-close')).toHaveLength(2);
+    fireEvent.click(screen.getAllByTestId('pane-close')[0]!);
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('split-toggle'));
+    fireEvent.click(screen.getByTestId('split-toggle'));
+    fireEvent.click(screen.getByTestId('split-toggle'));
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(4);
+    fireEvent.click(screen.getAllByTestId('pane-close')[3]!);
+    fireEvent.click(screen.getAllByTestId('pane-close')[2]!);
+    fireEvent.click(screen.getAllByTestId('pane-close')[1]!);
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(1);
+    expect(screen.queryByTestId('pane-close')).toBeNull();
+    fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true });
+    fireEvent.click(screen.getAllByTestId('pane-close')[1]!);
+    expect(screen.getAllByTestId('session-pane')).toHaveLength(1);
+    expect(screen.queryByTestId('workspace-bar')).toBeNull();
+    expect(screen.getByTestId('split-toggle')).toBeTruthy();
+  });
+
+  it('shows a half-pane or full-pane drop hint, and hides it off-pane or on the same chat', async () => {
+    const labeo = [{ id: 'L1', projectId: 'p1', title: 'Landing page', updatedAt: T2, childTaskIds: [], needsYou: true }];
+    await boot({ labeo });
+    fireEvent.click(within(screen.getByTestId('ai-rail')).getAllByTestId('ai-rail-chat')[0]!);
+    await screen.findByTestId('labeo-chat');
+    fireEvent.click(screen.getByTestId('split-toggle'));
+    const panesEl = screen.getByTestId('session-panes');
+    const [left, right] = screen.getAllByTestId('session-pane') as HTMLElement[];
+    const box = (el: HTMLElement, x: number, y: number, w: number, h: number) => {
+      el.getBoundingClientRect = () => ({ left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, x, y, toJSON() { return {}; } });
+    };
+    box(panesEl, 200, 40, 800, 760);
+    box(left!, 200, 40, 400, 760);
+    box(right!, 600, 40, 400, 760);
+    const hit = document.elementFromPoint.bind(document);
+    document.elementFromPoint = (x, y) => (x >= 600 && x <= 1000 && y >= 40 && y <= 800 ? right! : x >= 200 && x < 600 && y >= 40 && y <= 800 ? left! : screen.getByTestId('ai-rail'));
+    const chat = within(screen.getByTestId('ai-rail')).getAllByTestId('ai-rail-chat')[0]!;
+    fireEvent.pointerDown(chat, { button: 0, clientX: 40, clientY: 80 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 620, clientY: 400 });
+    expect(screen.getByTestId('drop-hint').getAttribute('data-zone')).toBe('left');
+    expect(screen.getByTestId('drop-hint').textContent).toBe('Split left');
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 800, clientY: 400 });
+    expect(screen.getByTestId('drop-hint').getAttribute('data-zone')).toBe('center');
+    expect(screen.getByTestId('drop-hint').textContent).toBe('Open here');
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 400, clientY: 400 });
+    expect(screen.queryByTestId('drop-hint')).toBeNull();
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 40, clientY: 400 });
+    expect(screen.queryByTestId('drop-hint')).toBeNull();
+    fireEvent.pointerUp(window, { clientX: 40, clientY: 400 });
+    fireEvent.pointerDown(within(left!).getByTestId('topbar'), { button: 0, clientX: 240, clientY: 50 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 800, clientY: 400 });
+    expect(screen.getByTestId('drop-hint').textContent).toBe('Swap');
+    fireEvent.pointerUp(window, { clientX: 800, clientY: 400 });
+    document.elementFromPoint = hit;
+  });
+
+  it('clears a leftover drag when the button is up, or when the drag is cancelled', async () => {
+    await boot({ labeo });
+    fireEvent.click(within(screen.getByTestId('ai-rail')).getAllByTestId('ai-rail-chat')[0]!);
+    await screen.findByTestId('labeo-chat');
+    fireEvent.click(screen.getByTestId('split-toggle'));
+    const panesEl = screen.getByTestId('session-panes');
+    const [left, right] = screen.getAllByTestId('session-pane') as HTMLElement[];
+    const box = (el: HTMLElement, x: number, y: number, w: number, h: number) => {
+      el.getBoundingClientRect = () => ({ left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, x, y, toJSON() { return {}; } });
+    };
+    box(panesEl, 200, 40, 800, 760);
+    box(left!, 200, 40, 400, 760);
+    box(right!, 600, 40, 400, 760);
+    const hit = document.elementFromPoint.bind(document);
+    document.elementFromPoint = (x, y) => (x >= 600 && x <= 1000 && y >= 40 && y <= 800 ? right! : x >= 200 && x < 600 && y >= 40 && y <= 800 ? left! : screen.getByTestId('ai-rail'));
+    const chat = within(screen.getByTestId('ai-rail')).getAllByTestId('ai-rail-chat')[0]!;
+    const start = () => {
+      fireEvent.pointerDown(chat, { button: 0, clientX: 40, clientY: 80 });
+      fireEvent.pointerMove(window, { buttons: 1, clientX: 800, clientY: 400 });
+      expect(screen.getByTestId('drag-ghost')).toBeTruthy();
+    };
+    start();
+    fireEvent.pointerMove(window, { buttons: 0, clientX: 810, clientY: 410 });
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    start();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    start();
+    fireEvent.pointerCancel(window);
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    start();
+    fireEvent.blur(window);
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    fireEvent.pointerDown(within(left!).getByTestId('pane-close'), { button: 0, clientX: 240, clientY: 50 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 800, clientY: 400 });
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    fireEvent.pointerDown(chat, { button: 2, clientX: 40, clientY: 80 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 800, clientY: 400 });
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    document.elementFromPoint = hit;
   });
 });
 

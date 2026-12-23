@@ -21,7 +21,7 @@ import {
 
 const SHORTCUTS: readonly [string, CopyKey][] = [
   ['Ctrl+N', 'ws.kNew'], ['Ctrl+Shift+N', 'ws.kNewHere'], ['Ctrl+L', 'ws.kComposer'], ['Ctrl+J', 'ws.kNext'],
-  ['Ctrl+K', 'ws.kSearch'], ['Ctrl+B', 'ws.kSidebar'], ['Ctrl+Shift+H', 'ws.kHome'], ['Alt+2', 'ws.kInbox'], ['Alt+4', 'ws.kSettings'], ['Esc', 'ws.kEscape'],
+  ['Ctrl+K', 'ws.kSearch'], ['Ctrl+B', 'ws.kSidebar'], ['Ctrl+\\', 'ws.kSplit'], ['Ctrl+Shift+H', 'ws.kHome'], ['Alt+2', 'ws.kInbox'], ['Alt+4', 'ws.kSettings'], ['Esc', 'ws.kEscape'],
 ];
 
 function sectionLabel(id: SettingsSectionId): string {

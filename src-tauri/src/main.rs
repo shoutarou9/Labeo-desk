@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 use tauri_plugin_updater::UpdaterExt;
 
 mod run_life;
@@ -2802,12 +2802,89 @@ fn try_rust_read(channel: &str, request: &Value) -> Option<Value> {
     }
 }
 
+const PREVIEW_LABEL: &str = "preview";
+
+fn preview_parent(app: &AppHandle) -> Option<tauri::Window> {
+    if let Some(win) = app.get_window("main") { return Some(win); }
+    app.get_webview_window("main").map(|w| w.as_ref().window())
+}
+
+fn preview_http_url(raw: &str) -> Option<tauri::Url> {
+    let url: tauri::Url = raw.parse().ok()?;
+    matches!(url.scheme(), "http" | "https").then_some(url)
+}
+
+fn preview_num(request: &Value, key: &str) -> Option<f64> {
+    request.get(key).and_then(|v| v.as_f64()).filter(|n| n.is_finite())
+}
+
+fn preview_bounds(x: f64, y: f64, w: f64, h: f64) -> tauri::Rect {
+    tauri::Rect {
+        position: LogicalPosition::new(x, y).into(),
+        size: LogicalSize::new(w.max(0.0), h.max(0.0)).into(),
+    }
+}
+
+fn preview_sync(app: &AppHandle, request: &Value) -> Value {
+    let Some(url) = request.get("url").and_then(|v| v.as_str()).and_then(preview_http_url) else { return invalid_request() };
+    let (Some(x), Some(y), Some(w), Some(h)) = (preview_num(request, "x"), preview_num(request, "y"), preview_num(request, "width"), preview_num(request, "height")) else {
+        return invalid_request();
+    };
+    if let Some(view) = app.get_webview(PREVIEW_LABEL) {
+        let same = view.url().ok().is_some_and(|cur| cur.as_str().trim_end_matches('/') == url.as_str().trim_end_matches('/'));
+        if !same { if view.navigate(url).is_err() { return internal_error(); } }
+        if view.set_bounds(preview_bounds(x, y, w, h)).is_err() { return internal_error(); }
+        if view.show().is_err() { return internal_error(); }
+        return ok_value(json!(true));
+    }
+    let Some(parent) = preview_parent(app) else { return internal_error() };
+    match parent.add_child(
+        tauri::webview::WebviewBuilder::new(PREVIEW_LABEL, WebviewUrl::External(url)),
+        LogicalPosition::new(x, y),
+        LogicalSize::new(w.max(1.0), h.max(1.0)),
+    ) {
+        Ok(_) => ok_value(json!(true)),
+        Err(_) => internal_error(),
+    }
+}
+
+fn preview_reload(app: &AppHandle) -> Value {
+    let Some(view) = app.get_webview(PREVIEW_LABEL) else { return ok_value(json!(true)) };
+    if view.reload().is_ok() { return ok_value(json!(true)); }
+    match view.url() {
+        Ok(url) if view.navigate(url.clone()).is_ok() => ok_value(json!(true)),
+        _ => internal_error(),
+    }
+}
+
+fn preview_close(app: &AppHandle) -> Value {
+    if let Some(view) = app.get_webview(PREVIEW_LABEL) {
+        let _ = view.hide();
+        if view.close().is_err() { return internal_error(); }
+    }
+    ok_value(json!(true))
+}
+
+fn try_preview(app: &AppHandle, channel: &str, request: &Value) -> Option<Value> {
+    match channel {
+        "preview:sync" => Some(preview_sync(app, request)),
+        "preview:reload" => Some(preview_reload(app)),
+        "preview:hide" => Some({
+            if let Some(view) = app.get_webview(PREVIEW_LABEL) { let _ = view.hide(); }
+            ok_value(json!(true))
+        }),
+        "preview:close" => Some(preview_close(app)),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result<Value, String> {
     if channel.starts_with("labeo:rust-") {
         return Ok(json!({ "ok": false, "error": { "kind": "unknown-channel", "message": "unknown channel" } }));
     }
     if let Some(reply) = terminal::try_handle(&app, &channel, &request) { return Ok(reply); }
+    if let Some(reply) = try_preview(&app, &channel, &request) { return Ok(reply); }
     if let Some(reply) = try_rust_read(&channel, &request) { return Ok(reply); }
     if matches!(channel.as_str(), "projects:add" | "projects:chats" | "tasks:rename" | "tasks:set-effort" | "tasks:set-agent-model" | "tasks:create" | "tasks:start" | "tasks:retry") {
         let ch = channel.clone();

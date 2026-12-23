@@ -16,6 +16,10 @@ export interface Catalogue {
   readonly app: Entries<'name' | 'tagline'>;
   /** In-app terminal drawer. */
   readonly terminal: Entries<'title' | 'toggle' | 'close' | 'closeTab' | 'new' | 'resize' | 'home' | 'unavailable'>;
+  /** In-app web preview pane. */
+  readonly preview: Entries<'title' | 'toggle' | 'url' | 'reload' | 'desktop' | 'mobile' | 'openExternal' | 'close' | 'resize'>;
+  /** Split Sessions: up to four chats in a row/column tree. */
+  readonly split: Entries<'toggle' | 'close' | 'beside' | 'resize' | 'running' | 'waiting' | 'dropLeft' | 'dropRight' | 'dropTop' | 'dropBottom' | 'dropSwap' | 'dropOpen'>;
   readonly board: Entries<'title' | 'addProject' | 'projects' | 'openFolder'>;
   readonly project: Entries<'added' | 'notFound' | 'notARepo' | 'gitMissing' | 'alreadyAdded' | 'createGitFailed'>;
   readonly failure: Entries<Failure['kind']>;
@@ -62,7 +66,7 @@ export interface Catalogue {
     | 'rename' | 'pin' | 'unpin' | 'deleteChat' | 'more' | 'chatActions' | 'needsYouIn'
     | 'homeTitle' | 'homeBody' | 'composer' | 'composerPlaceholder' | 'composerFollowUp' | 'composerRunning' | 'composerDecision' | 'composerFailed' | 'composerDraft' | 'composerQueued'
     | 'composerHint' | 'defaultModel' | 'model' | 'thinking' | 'effort' | 'noEffort' | 'effortUnavailable' | 'agentModels' | 'defaultEffort' | 'autoModel' | 'showMoreModels' | 'showFewerModels' | 'otherAgentHint' | 'modelLocked' | 'ranWith' | 'agentDefaultModel' | 'modeAsks' | 'modeFixed' | 'modeNoCommands' | 'you' | 'changes' | 'appearance' | 'theme' | 'themeDark' | 'themeLight'
-    | 'themeSystem' | 'shortcuts' | 'kNew' | 'kNewHere' | 'kComposer' | 'kNext' | 'kSearch' | 'kSidebar' | 'kHome' | 'kInbox' | 'kSettings' | 'kEscape'
+    | 'themeSystem' | 'shortcuts' | 'kNew' | 'kNewHere' | 'kComposer' | 'kNext' | 'kSearch' | 'kSidebar' | 'kSplit' | 'kHome' | 'kInbox' | 'kSettings' | 'kEscape'
     | 'nothingNeedsYou' | 'rowTitle'
     | 'openFolder' | 'openFolderFailed' | 'folders' | 'folderName' | 'folderClose' | 'folderRemove' | 'folderRemoveHint' | 'folderHint' | 'noFolder'
     | 'gitPanel' | 'gitRefresh' | 'gitChanges' | 'gitGraph' | 'gitAhead' | 'gitBehind' | 'gitNoChanges' | 'gitNoCommits' | 'gitStaged'
@@ -77,6 +81,15 @@ export const en: Catalogue = {
     title: 'Terminal', toggle: 'Show or hide the terminal', close: 'Hide terminal',
     closeTab: 'Close terminal', new: 'New terminal',
     resize: 'Resize terminal', home: 'Home', unavailable: 'The terminal runs in the desktop app.',
+  },
+  preview: {
+    title: 'Preview', toggle: 'Show or hide the preview', url: 'Address', reload: 'Reload',
+    desktop: 'Desktop width', mobile: 'Mobile width', openExternal: 'Open in browser', close: 'Close preview', resize: 'Resize preview',
+  },
+  split: {
+    toggle: 'Split chat', close: 'Close pane', beside: 'Open beside', resize: 'Resize panes',
+    running: 'Running', waiting: 'Waiting for you',
+    dropLeft: 'Split left', dropRight: 'Split right', dropTop: 'Split up', dropBottom: 'Split down', dropSwap: 'Swap', dropOpen: 'Open here',
   },
   board: {
     title: 'Board',
@@ -324,7 +337,7 @@ export const en: Catalogue = {
     you: 'You', changes: '{files} files, +{add} −{del}',
     appearance: 'Appearance', theme: 'Theme', themeDark: 'Dark', themeLight: 'Light', themeSystem: 'System',
     shortcuts: 'Keyboard', kNew: 'New chat', kNewHere: 'New chat in this project', kComposer: 'Write to the agent',
-    kNext: 'Next chat that needs you', kSearch: 'Search chats', kSidebar: 'Hide or show the chat', kHome: 'Home', kInbox: 'Waiting for you', kSettings: 'Settings', kEscape: 'Back from Settings',
+    kNext: 'Next chat that needs you', kSearch: 'Search chats', kSidebar: 'Hide or show the chat', kSplit: 'Split chat', kHome: 'Home', kInbox: 'Waiting for you', kSettings: 'Settings', kEscape: 'Back from Settings',
     nothingNeedsYou: 'Nothing needs you right now.',
     rowTitle: '{agent} · {title}',
     openFolder: 'Open folder', openFolderFailed: 'Couldn’t open the folder picker.', folders: 'Folders', folderName: 'Folder', folderClose: 'Close folder',
@@ -360,6 +373,15 @@ export const ja: Overlay = {
     title: 'ターミナル', toggle: 'ターミナルの表示/非表示', close: 'ターミナルを隠す',
     closeTab: 'このターミナルを閉じる', new: '新しいターミナル',
     resize: 'ターミナルのサイズ変更', home: 'ホーム', unavailable: 'ターミナルはデスクトップアプリで使えます。',
+  },
+  preview: {
+    title: 'プレビュー', toggle: 'プレビューの表示/非表示', url: 'アドレス', reload: '再読み込み',
+    desktop: 'デスクトップ幅', mobile: 'モバイル幅', openExternal: 'ブラウザで開く', close: 'プレビューを閉じる', resize: 'プレビューの幅を変える',
+  },
+  split: {
+    toggle: 'チャットを分割', close: 'ペインを閉じる', beside: '横に開く', resize: 'ペインの幅を変える',
+    running: '実行中', waiting: 'あなたの返事待ち',
+    dropLeft: '左に分割', dropRight: '右に分割', dropTop: '上に分割', dropBottom: '下に分割', dropSwap: '入れ替え', dropOpen: 'ここで開く',
   },
   labeo: {
     newChat: '新しい Labeo チャット',
@@ -442,7 +464,7 @@ export const ja: Overlay = {
   markdown: { fold: '折りたたむ', showAll: 'すべて表示（全{n}行）' },
 
   ws: {
-    kInbox: 'あなたの返事待ち', kHome: 'ホーム', kSidebar: 'チャットの表示/非表示', kSearch: 'チャットを検索', search: 'チャットを検索', noMatch: '一致するチャットはありません。', sidebar: 'チャット', aiRail: 'AIのチャット', aiEmpty: '接続されたエージェントはありません。',
+    kInbox: 'あなたの返事待ち', kHome: 'ホーム', kSidebar: 'チャットの表示/非表示', kSplit: 'チャットを分割', kSearch: 'チャットを検索', search: 'チャットを検索', noMatch: '一致するチャットはありません。', sidebar: 'チャット', aiRail: 'AIのチャット', aiEmpty: '接続されたエージェントはありません。',
     newChat: '新しいチャット', addProject: 'プロジェクトを追加…', showMore: 'さらに {n} 件', rename: '名前を変更',
     deleteChat: 'チャットを削除',
     more: 'その他', chatActions: 'チャットの操作: {title}',

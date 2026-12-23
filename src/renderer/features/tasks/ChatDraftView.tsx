@@ -1,6 +1,6 @@
 // Empty chat for a project: no task exists until the first message is sent (then it becomes a real task/chat).
 import { Button } from '../../design-system/Button';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { Project } from '../../../core/types/project';
 import type { AgentView } from '../../../core/types/task-view';
 import { t } from '../../../shared/copy/catalogue';
@@ -10,7 +10,7 @@ import { implementationAgent } from '../../../shared/routing/implementation-agen
 import { ModelMenu, type ModelChoice } from './ModelPicker';
 import { Icon, ProjectTile } from '../../design-system/icons';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
-import { TerminalToggle, useChatNav } from '../../design-system/ChatLayout';
+import { PaneChromeContext, PaneClose, PaneStatusDot, PreviewToggle, SplitToggle, TerminalToggle, useChatNav } from '../../design-system/ChatLayout';
 import { useComposerTextarea } from './composer-textarea';
 
 
@@ -40,6 +40,7 @@ export function ChatDraftView({
 }) {
   const readyAgents = agents.filter((a) => agentReady(a).ok);
   const nav = useChatNav();
+  const pane = useContext(PaneChromeContext);
   // Auto's agent: Settings → Agents "Implementation agent" when it is connected, else the first connected agent.
   const autoAgentId = implementationAgent(implementationAgentId, readyAgents.map((a) => a.id)).agentId;
   const [msg, setMsg] = useState('');
@@ -103,12 +104,19 @@ export function ChatDraftView({
       <header className="topbar" data-testid="topbar">
         <h1 className={nav ? 'sr-only' : 'topbar-title muted'}>{t('ws.newChat')}</h1>
         {nav}
+        <PaneStatusDot />
+        {pane?.split ? null : (
         <span className="topbar-meta">
           <ProjectTile name={project.loose ? t('ws.noFolder') : project.name} size={14} />
           <span data-testid="draft-project-name">{project.loose ? t('ws.noFolder') : project.name}</span>
         </span>
+        )}
+        <span className="grow" />
         <div className="topbar-controls" role="toolbar" aria-label="Chat controls">
+          <SplitToggle />
           <TerminalToggle />
+          <PreviewToggle />
+          <PaneClose />
         </div>
       </header>
       <div className="chat-empty" data-testid="chat-empty">

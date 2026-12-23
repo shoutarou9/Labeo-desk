@@ -2,10 +2,6 @@
 
 Labeo bundles the following third-party software.
 
-## open-bot-avatar (MIT)
-
-See `src/renderer/vendor/open-bot-avatar/LICENSE` (shipped as `resources/licenses/open-bot-avatar.LICENSE`).
-
 ## lucide-react (ISC; portions from Feather, MIT)
 
 https://lucide.dev — shipped as `resources/licenses/lucide-react.LICENSE`.

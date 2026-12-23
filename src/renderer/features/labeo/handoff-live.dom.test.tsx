@@ -52,7 +52,7 @@ describe('handoff live view', () => {
     api.respond('labeo:get', view({}));
     mount();
     const row = await screen.findByTestId('thinking');
-    expect(within(row).getByTestId('labeo-avatar').style.width).toBe('28px');
+    expect(row.querySelector('.status-dot')).toBeTruthy();
     expect(row.textContent).toBe('Thinking…');
     push({ kind: 'tool', source: 'labeo', text: 'Searching the code…' });
     await waitFor(() => expect(screen.getByTestId('thinking').textContent).toBe('Searching the code…'));
