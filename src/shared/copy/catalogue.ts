@@ -14,6 +14,8 @@ type Entries<K extends string> = { readonly [P in K]: string };
 
 export interface Catalogue {
   readonly app: Entries<'name' | 'tagline'>;
+  /** In-app terminal drawer. */
+  readonly terminal: Entries<'title' | 'toggle' | 'close' | 'closeTab' | 'new' | 'resize' | 'home' | 'unavailable'>;
   readonly board: Entries<'title' | 'addProject' | 'projects' | 'openFolder'>;
   readonly project: Entries<'added' | 'notFound' | 'notARepo' | 'gitMissing' | 'alreadyAdded' | 'createGitFailed'>;
   readonly failure: Entries<Failure['kind']>;
@@ -71,6 +73,11 @@ export interface Catalogue {
 
 export const en: Catalogue = {
   app: { name: 'Labeo Desk', tagline: 'Hand work to AI. Keep it yours.' },
+  terminal: {
+    title: 'Terminal', toggle: 'Show or hide the terminal', close: 'Hide terminal',
+    closeTab: 'Close terminal', new: 'New terminal',
+    resize: 'Resize terminal', home: 'Home', unavailable: 'The terminal runs in the desktop app.',
+  },
   board: {
     title: 'Board',
     addProject: 'Add project',
@@ -349,6 +356,11 @@ export const en: Catalogue = {
  */
 type Overlay = { readonly [G in keyof Catalogue]?: { readonly [K in keyof Catalogue[G]]?: string } };
 export const ja: Overlay = {
+  terminal: {
+    title: 'ターミナル', toggle: 'ターミナルの表示/非表示', close: 'ターミナルを隠す',
+    closeTab: 'このターミナルを閉じる', new: '新しいターミナル',
+    resize: 'ターミナルのサイズ変更', home: 'ホーム', unavailable: 'ターミナルはデスクトップアプリで使えます。',
+  },
   labeo: {
     newChat: '新しい Labeo チャット',
     prompt: 'やりたいことを書いてください。選んだエージェントが作業し、結果をここで報告します。',

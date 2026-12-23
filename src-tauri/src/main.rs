@@ -15,6 +15,7 @@ use tauri_plugin_updater::UpdaterExt;
 mod run_life;
 mod schedule;
 mod task_life;
+mod terminal;
 
 struct Waiters {
     dead: bool,
@@ -2806,6 +2807,7 @@ async fn labeo_invoke(app: AppHandle, channel: String, request: Value) -> Result
     if channel.starts_with("labeo:rust-") {
         return Ok(json!({ "ok": false, "error": { "kind": "unknown-channel", "message": "unknown channel" } }));
     }
+    if let Some(reply) = terminal::try_handle(&app, &channel, &request) { return Ok(reply); }
     if let Some(reply) = try_rust_read(&channel, &request) { return Ok(reply); }
     if matches!(channel.as_str(), "projects:add" | "projects:chats" | "tasks:rename" | "tasks:set-effort" | "tasks:set-agent-model" | "tasks:create" | "tasks:start" | "tasks:retry") {
         let ch = channel.clone();
@@ -2982,6 +2984,7 @@ fn main() {
         .expect("error while running tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                terminal::close_all();
                 if let Some(state) = app.try_state::<Arc<Sidecar>>() { state.shutdown(); }
             }
         });

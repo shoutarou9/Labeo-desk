@@ -36,6 +36,8 @@
     "@napi-rs/keyring": "^2.1.2",
     "@octokit/rest": "^21.1.1",
     "@tauri-apps/api": "^2.13.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "better-sqlite3": "^13.2.0",
     "lucide-react": "0.468.0",
     "pdfjs-dist": "^5.4.296",

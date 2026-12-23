@@ -20,7 +20,8 @@ import { nextNeedingYou } from './features/chat-nav/model';
 import { buildTree, chatOfThread, type TreeChat } from './features/chat-nav/tree';
 import { AiRail } from './features/chat-nav/AiRail';
 import { ChatSwitcher, OPEN_CHAT_SEARCH } from './features/chat-nav/ChatSwitcher';
-import { ChatNavContext } from './design-system/ChatLayout';
+import { ChatNavContext, TerminalChromeContext } from './design-system/ChatLayout';
+import { clampTerminalHeight, TERMINAL_DEFAULT_H, TerminalPanel } from './features/terminal/TerminalPanel';
 import { useUiPrefs } from './features/prefs/hooks';
 import { LabeoChatView } from './features/labeo/LabeoChatView';
 import { useLabeoList } from './features/labeo/hooks';
@@ -118,6 +119,14 @@ export function App() {
   const chatHidden = prefs.chatHidden;
   const toggleChat = useCallback(() => setPrefs({ chatHidden: !chatHidden }), [chatHidden, setPrefs]);
   const showChat = useCallback(() => { if (chatHidden) setPrefs({ chatHidden: false }); }, [chatHidden, setPrefs]);
+  const [termOpen, setTermOpen] = useState(false);
+  const [termMounted, setTermMounted] = useState(false);
+  const [termH, setTermH] = useState(TERMINAL_DEFAULT_H);
+  const chatStackEl = useRef<HTMLDivElement>(null);
+  const toggleTerminal = useCallback(() => {
+    setTermMounted(true);
+    setTermOpen((v) => !v);
+  }, []);
 
   const rememberProject = useCallback((projectId: string | null) => {
     if (projectId && projects?.some((p) => p.id === projectId && p.loose)) return;
@@ -343,6 +352,7 @@ export function App() {
         if (next) setRoute({ name: 'task', id: next.id, focus: 'decision', nonce: Date.now() });
       }
       else if (e.ctrlKey && !e.shiftKey && k === 'b') { e.preventDefault(); toggleChat(); }
+      else if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '`' || e.code === 'Backquote') && route.name !== 'settings') { e.preventDefault(); toggleTerminal(); }
       else if (e.ctrlKey && !e.shiftKey && k === 'k' && openProjectId && route.name !== 'settings') {
         // Search chats: the chat sidebar's dropdown opens with its search field focused.
         e.preventDefault();
@@ -362,7 +372,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [route, order, folderTasks, toggleChat, showChat, openProjectId, focusNav, goHome, openWaiting]);
+  }, [route, order, folderTasks, toggleChat, toggleTerminal, showChat, openProjectId, focusNav, goHome, openWaiting]);
 
   const renameChat = useCallback((c: TreeChat, title: string) => {
     const done = () => { labeo.reload(); tasks.reload(); };
@@ -426,7 +436,8 @@ export function App() {
     {fullPage ? (
       <main className="app-main app-page" id="main" ref={main} tabIndex={-1}>{content}</main>
     ) : (
-      <div className={`workspace${chatHidden ? ' chat-hidden' : ''}`} data-testid="workspace">
+      <TerminalChromeContext.Provider value={{ open: termOpen, toggle: toggleTerminal }}>
+      <div className={`workspace${chatHidden ? ' chat-hidden' : ''}${termOpen ? ' terminal-open' : ''}`} data-testid="workspace">
         <AiRail
           folders={railFolders}
           tree={tree}
@@ -443,11 +454,40 @@ export function App() {
           onSettings={() => openSettings()}
           onOpenSettings={openSettings}
         />
+        <div className="chat-stack" ref={chatStackEl} data-testid="chat-stack">
         {/* Hidden with Ctrl+B, not unmounted: an unsent draft and the scroll position stay. */}
         <main className="app-main chat-sidebar" id="main" ref={main} tabIndex={-1} aria-label={t('ws.sidebar')} hidden={chatHidden} data-testid="chat-sidebar">
           <ChatNavContext.Provider value={nav}>{content}</ChatNavContext.Provider>
         </main>
+        {termMounted ? (
+          <TerminalPanel
+            cwd={openProject && !openProject.loose ? openProject.repoRoot : ''}
+            open={termOpen}
+            height={termH}
+            onClose={() => setTermOpen(false)}
+            onResizeStart={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              const sash = e.currentTarget;
+              sash.setPointerCapture(e.pointerId);
+              const move = (ev: PointerEvent) => {
+                const box = chatStackEl.current?.getBoundingClientRect();
+                if (!box) return;
+                setTermH(clampTerminalHeight(box.bottom - ev.clientY, window.innerHeight));
+              };
+              const up = () => {
+                sash.releasePointerCapture(e.pointerId);
+                window.removeEventListener('pointermove', move);
+                window.removeEventListener('pointerup', up);
+              };
+              window.addEventListener('pointermove', move);
+              window.addEventListener('pointerup', up);
+            }}
+          />
+        ) : null}
+        </div>
       </div>
+      </TerminalChromeContext.Provider>
     )}
     {notice?.kind === 'error' ? <p className="notice notice-error small delete-toast" role="alert" onClick={() => setNotice(null)} data-testid="notice">{notice.text}</p> : null}
     {deletion.error ? <p className="notice notice-error small delete-toast" role="alert" onClick={deletion.dismiss} data-testid="delete-error">{deletion.error}</p> : null}
