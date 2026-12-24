@@ -1,6 +1,5 @@
 // LabeoMcpHandler (docs/05 "Tools", M5): what each Labeo MCP tool does. Inputs arrive already validated by infra.
 // Everything an agent sends is a claim, labelled as the agent's. Subtask tools stay off until 08 Phase 7.
-import path from 'node:path';
 import type { LabeoMcpCall, LabeoMcpCallContext, LabeoMcpError, LabeoMcpHandler, LabeoMcpResult } from '../../core/types/mcp';
 import type { AnyDecisionRequest, DecisionAnswer } from '../../core/types/decision';
 import { questionMarkdown } from '../../core/policy/question-text';
@@ -19,6 +18,29 @@ function skillError(name: string, version: string, error: string): Result<LabeoM
     : error === 'body-too-long' || error === 'description-too-long' ? error
       : 'could not write the skill';
   return { ok: false, error: { kind: 'invalid-input', detail } };
+}
+
+/** Windows drive (`C:\` / `C:/`), UNC, or a leading `/` or `\`. Independent of the host OS. */
+function isAbsPath(p: string): boolean {
+  return p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(p);
+}
+
+/** Join a relative cwd onto the workspace and collapse `.` / `..`. Pure string work; no Node path APIs. */
+function resolveRelCwd(workspace: string, rel: string): string {
+  const win = workspace.includes('\\') || rel.includes('\\') || /^[A-Za-z]:/.test(workspace);
+  const sep = win ? '\\' : '/';
+  const raw = `${workspace.replace(/[\\/]+$/, '')}${sep}${rel}`.replace(/\\/g, '/');
+  const drive = /^[A-Za-z]:/.exec(raw)?.[0];
+  const rooted = Boolean(drive) || raw.startsWith('/');
+  const out: string[] = [];
+  for (const part of (drive ? raw.slice(2) : raw).split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') { if (out.length) out.pop(); continue; }
+    out.push(part);
+  }
+  if (drive) return drive + sep + out.join(sep);
+  if (rooted) return sep + out.join(sep);
+  return out.join(sep) || '.';
 }
 
 /** What the agent's MCP client will wait, minus a margin: `pending` must come before the client gives up. */
@@ -95,7 +117,7 @@ export class LabeoMcpService implements LabeoMcpHandler {
       case 'labeo_run_in_terminal': {
         const ws = this.d.uow.transaction((tx) => tx.workspaces.get(run.workspaceId));
         if (!ws) return { ok: false, error: { kind: 'not-found', detail: 'workspace' } };
-        const cwd = call.input.cwd ? (path.isAbsolute(call.input.cwd) ? call.input.cwd : path.resolve(ws.path, call.input.cwd)) : ws.path;
+        const cwd = call.input.cwd ? (isAbsPath(call.input.cwd) ? call.input.cwd : resolveRelCwd(ws.path, call.input.cwd)) : ws.path;
         this.d.onTerminalRun?.({ command: call.input.command, cwd, title: call.input.title });
         this.d.transcript?.(ctx.runId, `labeo_run_in_terminal ${call.input.command.slice(0, 120)}`);
         return { ok: true, value: { tool: call.tool, started: true, cwd, command: call.input.command } };

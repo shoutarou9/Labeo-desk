@@ -51,4 +51,17 @@ describe('labeo_run_in_terminal', () => {
     expect(r.value.cwd.replace(/\//g, '\\').toLowerCase()).toBe('c:\\shop\\apps\\web');
     expect(runs[0]?.cwd.replace(/\//g, '\\').toLowerCase()).toBe('c:\\shop\\apps\\web');
   });
+
+  it('keeps an absolute cwd and resolves .. against the workspace', async () => {
+    const { svc } = service('C:\\shop');
+    const absWin = await svc.handle(ctx, { tool: 'labeo_run_in_terminal', input: { command: 'x', cwd: 'D:/tmp', title: null } });
+    expect(absWin.ok && absWin.value.tool === 'labeo_run_in_terminal' && absWin.value.cwd).toBe('D:/tmp');
+    const absUnix = await svc.handle(ctx, { tool: 'labeo_run_in_terminal', input: { command: 'x', cwd: '/var/tmp', title: null } });
+    expect(absUnix.ok && absUnix.value.tool === 'labeo_run_in_terminal' && absUnix.value.cwd).toBe('/var/tmp');
+    const up = await svc.handle(ctx, { tool: 'labeo_run_in_terminal', input: { command: 'x', cwd: '..\\other', title: null } });
+    expect(up.ok && up.value.tool === 'labeo_run_in_terminal' && up.value.cwd.replace(/\//g, '\\').toLowerCase()).toBe('c:\\other');
+    const { svc: unix } = service('/home/shop');
+    const unixRel = await unix.handle(ctx, { tool: 'labeo_run_in_terminal', input: { command: 'x', cwd: '../other', title: null } });
+    expect(unixRel.ok && unixRel.value.tool === 'labeo_run_in_terminal' && unixRel.value.cwd).toBe('/home/other');
+  });
 });
