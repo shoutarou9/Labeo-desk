@@ -1,6 +1,6 @@
 import type { RelativePath } from '../../core/types/primitives';
 import type { ResolvedRuleBundle, Rule, RuleChannel, RuleMaterialization } from '../../core/types/rules';
-import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION } from '../../core/policy/question-text';
+import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL } from '../../core/policy/question-text';
 
 export interface CursorRuleOptions { readonly promptPrefix: string; readonly ruleHash: string }
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -43,6 +43,7 @@ export function materializeCursorRules(bundle: ResolvedRuleBundle): RuleMaterial
   sections.push(ASK_AS_CONVERSATION);
   // Every run: putting a skill back goes through the Labeo tools, never by editing the vault files.
   sections.push(RESTORE_SKILL_VERSION);
+  sections.push(RUN_IN_TERMINAL);
   let promptPrefix = '';
   if (sections.length > 0) {
     files.unshift({ path: RULE_FILE as RelativePath, content: `---\ndescription: Rules from the user, delivered by Labeo\nalwaysApply: true\n---\n${sections.join('\n\n')}\n` });

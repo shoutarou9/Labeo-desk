@@ -277,4 +277,13 @@ describe('composer and new task', () => {
     expect(box).not.toContain('Finished.');
   });
 
+  it('a finished turn with no reply and no files shows a short notice', async () => {
+    await show(detail({ status: 'done', since: AT as never, outcome: { kind: 'no-changes', runId: 'r1' as never } } as never, on('followUp'), {
+      runs: [{ id: 'r1', sequence: 1, purpose: 'follow-up', status: 'succeeded', since: AT, usage: null, authMode: 'api-key', apiKeySource: 'pasted', failure: null }] as never,
+    }), [
+      { runId: 'r1' as never, taskId: 't1' as never, seq: 1, at: AT as never, source: 'user', paths: [], step: null, kind: 'message', text: '続き' },
+    ] as never);
+    expect((await screen.findByTestId('empty-reply')).textContent).toBe('No reply came back. Try again.');
+  });
+
 });

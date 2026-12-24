@@ -2,7 +2,7 @@
 // Settings: Cursor-like nav, Sign in with Cursor states, API key expand, search. No notifications section.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { AgentView } from '../../../core/types/task-view';
+import type { AgentView, UiPreferences } from '../../../core/types/task-view';
 import type { VendorSignInState } from '../../../core/types/signin';
 import { installFakeApi, type FakeApi } from '../../fake-api.test-util';
 import { Settings } from './Settings';
@@ -71,6 +71,18 @@ describe('settings: nav, search, last section', () => {
     fireEvent.change(screen.getByTestId('settings-search'), { target: { value: 'Needs my answer' } });
     expect(screen.queryByTestId('settings-nav-notifications')).toBeNull();
     expect(screen.queryByTestId('notif-needs-answer')).toBeNull();
+  });
+
+  it('auto-approve toggle is off by default and shows the skip note when on', () => {
+    let prefs: UiPreferences = { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null, autoApprovePermissions: false };
+    const setPrefs = (p: Partial<UiPreferences>) => { prefs = { ...prefs, ...p }; };
+    const { rerender } = render(<Settings agents={[]} onChange={() => {}} prefs={prefs} setPrefs={setPrefs} section="general" />);
+    expect(screen.getByTestId('auto-approve-toggle').getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText('Skips confirmation dialogs and runs commands and edits automatically.')).toBeNull();
+    fireEvent.click(screen.getByTestId('auto-approve-toggle'));
+    rerender(<Settings agents={[]} onChange={() => {}} prefs={prefs} setPrefs={setPrefs} section="general" />);
+    expect(screen.getByTestId('auto-approve-toggle').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('Skips confirmation dialogs and runs commands and edits automatically.')).toBeTruthy();
   });
 });
 

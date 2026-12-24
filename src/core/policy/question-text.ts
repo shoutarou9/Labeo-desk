@@ -80,3 +80,12 @@ export const RESTORE_SKILL_VERSION = [
   'When the user asks to restore a skill to an earlier version, first call labeo_skill_history to confirm the versions, then restore the requested version with labeo_restore_skill.',
   'Do not edit CHANGELOG.md or files in history directly.',
 ].join('\n');
+
+/**
+ * The instruction every adapter adds: long-running or user-visible commands go to Labeo's built-in terminal,
+ * not to Bash / PowerShell background jobs that die with the turn.
+ */
+export const RUN_IN_TERMINAL = [
+  '## Long-running commands',
+  'Start development servers (npm run dev, next dev, vite, python -m http.server, and similar), watchers, any command that must keep running after this turn, and any command the user should see in a terminal, with mcp__labeo__labeo_run_in_terminal. Do not start those with Bash or PowerShell background execution.',
+].join('\n');

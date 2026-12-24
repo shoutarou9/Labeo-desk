@@ -22,7 +22,7 @@ import { parseRendererError } from '../main/renderer-error';
 import { ATTACH_EXTENSIONS } from '../shared/attachments';
 import type { MenuDesc, MenuItemDesc } from '../shared/chrome';
 import { t } from '../shared/copy/catalogue';
-import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, UPDATE_STATUS_CHANNEL, type MenuCommand, type MenuContext } from '../shared/ipc/contract';
+import { ACTIVITY_CHANNEL, dispatch, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, TERMINAL_RUN_CHANNEL, UPDATE_STATUS_CHANNEL, type MenuCommand, type MenuContext } from '../shared/ipc/contract';
 import type { RecordedChange } from '../core/types/ports';
 import { createRustSaveClerk } from './rust-save-clerk';
 import { createRustRunStart } from './rust-run-start';
@@ -258,6 +258,7 @@ async function main(): Promise<void> {
     scheduleKick: () => write({ scheduler: 'check' }),
     onSignInState: (agentId, state) => { write({ channel: SIGN_IN_CHANNEL, payload: { agentId, state } }); },
     onSignInWarning: (message, data) => { logger?.log('warn', 'sign-in', message, data); },
+    onTerminalRun: (e) => { write({ channel: TERMINAL_RUN_CHANNEL, payload: e }); },
     notify: { onChange: (counts) => { write({ channel: NOTIFICATIONS_CHANNEL, payload: counts }); publishTray(); } },
   });
   publishTray = () => {

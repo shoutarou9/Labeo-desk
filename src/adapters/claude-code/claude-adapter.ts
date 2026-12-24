@@ -21,7 +21,7 @@ export const CLAUDE_FALLBACK_MODELS = [{ id: null, label: 'Default' }, { id: 'op
 import { defaultRealPath, realTarget, SHELL_TOOLS, WRITE_TOOLS } from './paths';
 import { chatAllowRules, editRelativePath } from './approval-policy';
 import { chatCommandPrefix } from '../../core/policy/approvals';
-import { errorCategory, mapMessage, usageOf, type MapState, type SdkMessageView } from './events';
+import { errorCategory, isEmptyInitResult, mapMessage, usageOf, type MapState, type SdkMessageView } from './events';
 
 export const CLAUDE_AGENT_ID = 'claude-code' as AgentId;
 
@@ -67,6 +67,7 @@ export function sessionAllowRules(suggestions: readonly PermissionUpdate[] | und
 
 const CANCELLED = 'The run was cancelled.';
 const DECLINED = 'The user declined this.';
+const NO_REPLY = 'エージェントから応答が返りませんでした。もう一度お試しください';
 
 /** What a permission request would do, from the tool input: the command, the file path, the URL, or the SDK's title. */
 function permissionDetail(toolName: string, input: Record<string, unknown>, title: string | undefined): string {
@@ -198,6 +199,7 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
           }
           return { behavior: 'allow', updatedInput: { ...toolInput, answers } };
         }
+        if (spec.autoApprovePermissions === true && spec.planOnly !== true) return { behavior: 'allow', updatedInput: toolInput };
         const title = (o as { title?: string }).title;
         const a = await ask({ kind: 'permission', tool: toolName, detail: permissionDetail(toolName, toolInput, title), agentRationale: null });
         if (a === null) return stop;
@@ -224,9 +226,11 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
       const options: Options = {
         cwd: spec.workdir,
         pathToClaudeCodeExecutable: exe,
-        // No permission mode from Labeo: Claude Code uses the user's own `defaultMode` and rules (settingSources below),
-        // as in a terminal. Only planning steps pass 'plan'. Labeo never passes a bypass mode.
-        ...(spec.planOnly ? { permissionMode: 'plan' as const } : {}),
+        // Default: Claude Code uses the user's own `defaultMode` and rules (settingSources below), as in a terminal.
+        // Planning steps pass 'plan'. Auto-approve (user opt-in, not planning) passes bypassPermissions.
+        ...(spec.planOnly ? { permissionMode: 'plan' as const }
+          : spec.autoApprovePermissions === true ? { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }
+          : {}),
         hooks: { PreToolUse: [{ hooks: [preToolUse], onFailure: 'block' }] },
         settingSources: ['user', 'project', 'local'], // the user's own Claude Code rules apply, as in the terminal
         strictMcpConfig: true, // D3: only Labeo's MCP server, never the user's account connectors
@@ -263,6 +267,8 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
       }
 
       const pump = async () => {
+        let hadOutput = false;
+        let skippedEmpty = false;
         try {
           for await (const raw of q) {
             if (finished) break; // drop anything after the terminal event (contract rule 3, D2)
@@ -285,19 +291,29 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
             if (m.type === 'result') {
               const usage = usageOf(m, apiKeyMode);
               if (cancelRequested) finish(report({ kind: 'cancelled' }, usage));
-              else if (m.subtype === 'success' && !m.is_error) finish(report({ kind: 'completed' }, usage, typeof m.result === 'string' ? m.result : null));
-              else {
+              else if (m.subtype === 'success' && !m.is_error) {
+                // Resume can emit a leftover 0-turn empty success before the real reply; wait for the next message.
+                if (isEmptyInitResult(m, hadOutput)) { skippedEmpty = true; continue; }
+                finish(report({ kind: 'completed' }, usage, typeof m.result === 'string' ? m.result : null));
+              } else {
                 const message = (m.errors ?? []).join('; ') || (typeof m.result === 'string' ? m.result : '') || (m.subtype ?? 'error');
                 finish(report({ kind: 'agent-error', category: errorCategory(st.lastError), message: message.slice(0, 500) }, usage));
               }
               break;
+            }
+            if (m.type === 'assistant') {
+              const content = Array.isArray(m.message?.content) ? m.message.content : [];
+              if (content.some((c) => (c.type === 'text' && typeof c.text === 'string' && c.text.trim()) || c.type === 'tool_use')) hadOutput = true;
             }
             for (const e of mapMessage(m, st, () => host.now(), workdir, labeoPrefix)) channel.push(e);
           }
         } catch (e) {
           if (!finished) host.log('adapter', `claude stream ended: ${e instanceof Error ? e.message.slice(0, 300) : 'error'}`);
         } finally {
-          if (!finished) channel.close(); // the session guard turns this into crashed / cancelled
+          if (!finished) {
+            if (skippedEmpty && !hadOutput) finish(report({ kind: 'agent-error', category: 'unknown', message: NO_REPLY }));
+            else channel.close(); // the session guard turns this into crashed / cancelled
+          }
           try { q.close(); } catch { /* already closed */ }
         }
       };

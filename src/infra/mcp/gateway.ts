@@ -130,6 +130,9 @@ function resultText(r: LabeoMcpResult): string {
   if (r.tool === 'labeo_request_decision' && r.status.kind === 'pending') {
     return JSON.stringify({ status: 'pending', instruction: 'The user has not answered yet. End your turn now: say you are waiting for their answer. It will arrive as a new message.' });
   }
+  if (r.tool === 'labeo_run_in_terminal') {
+    return JSON.stringify({ started: true, cwd: r.cwd, message: 'Started the command in Labeo\'s built-in terminal. It keeps running after this turn ends.' });
+  }
   const { tool: _t, ...rest } = r;
   return JSON.stringify(rest);
 }

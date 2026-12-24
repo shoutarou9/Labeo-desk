@@ -22,6 +22,7 @@ import { ThinkingRow, workingLine } from '../tasks/TaskDetailView';
 import { Markdown, renderInline } from '../../design-system/Markdown';
 import { useLabeoChat, useLocale } from './hooks';
 import { ModelMenu, useModelLabel, type ModelChoice } from '../tasks/ModelPicker';
+import { PermissionModeToggle } from '../tasks/PermissionModeToggle';
 import { implementationAgent } from '../../../shared/routing/implementation-agent';
 import { ChatColumn, ChatHeader, ChatLayout } from '../../design-system/ChatLayout';
 import { TurnFileDiff } from '../tasks/Approvals';
@@ -226,6 +227,7 @@ function HandoffCard({ h, until, agents, fromName, onAnswered, onOpenSettings, o
       ) : null}
       {h.status === 'running' && h.childExists ? <HandoffLive h={h} /> : null}
       {h.status !== 'running' && hasWords(h.answer) && h.answer !== h.question ? <Markdown text={h.answer!} className="labeo-answer" testId="labeo-answer" /> : null}
+      {h.status === 'done' && !hasWords(h.answer) ? <p className="muted small" role="status" data-testid="labeo-empty-reply">{L('labeo.emptyReply')}</p> : null}
       {h.status === 'waiting' && hasWords(h.question) ? <QuestionMessage question={h.question!} onChoose={onChoose} L={L} /> : null}
       {h.status !== 'running' && h.timing ? <TimingLine timing={h.timing} L={L} /> : null}
       {h.status !== 'running' && h.childExists ? <HandoffFiles h={h} until={until} L={L} /> : null}
@@ -271,7 +273,7 @@ function ChoiceCard({ c, chatId, onDone, L }: { c: Choice; chatId: string; onDon
   );
 }
 
-export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettings = () => {}, lastModelByAgent = {}, lastEffortByAgent = {}, implementationAgentId = null, preferredAgentId = null, onAgentChange = () => {} }: {
+export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettings = () => {}, lastModelByAgent = {}, lastEffortByAgent = {}, implementationAgentId = null, preferredAgentId = null, onAgentChange = () => {}, autoApprovePermissions = false, onAutoApprovePermissions = () => {} }: {
   chatId: string | null; project: Project; agents: readonly AgentView[]; onCreated: (chatId: string) => void;
   /** Left rail: who the next message goes to (null = Auto). */
   preferredAgentId?: string | null;
@@ -283,6 +285,8 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   lastEffortByAgent?: Readonly<Record<string, string | null>> | undefined;
   /** Settings → Agents "Implementation agent": Auto's default agent (its model and effort show on the menu). */
   implementationAgentId?: string | null;
+  autoApprovePermissions?: boolean;
+  onAutoApprovePermissions?: (v: boolean) => void;
 }) {
   const locale = useLocale();
   const L = (k: CopyKey, p: Record<string, string> = {}) => t(k, p, locale);
@@ -373,6 +377,7 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
         <ModelMenu agents={usable} value={choice} onChange={pickChoice} autoAgentId={autoAgentId} autoModel={null}
           picks={Object.fromEntries(usable.map((a) => [a.id, pickOf(a.id)]))}
           disabled={busy || locked} lockedHint={L('ws.modelLocked')} testId="labeo-model" />
+        <PermissionModeToggle on={autoApprovePermissions} onChange={onAutoApprovePermissions} testId="labeo-perm-mode" />
         {usable.length === 0 && agents.length > 0 ? <span className="muted small">{L('labeo.noticeNoAgent')}</span> : null}
         <Button variant="primary" size="icon" type="submit" className="send-btn" disabled={busy || !msg.trim() || att.reading} aria-label={t('controls.send')} title={t('ws.composerHint')} data-testid="labeo-send">
           <Icon name="send" size={14} />

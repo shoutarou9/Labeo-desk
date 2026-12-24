@@ -21,7 +21,7 @@ import { buildTree, chatOfThread, type TreeChat } from './features/chat-nav/tree
 import { AiRail } from './features/chat-nav/AiRail';
 import { ChatSwitcher, OPEN_CHAT_SEARCH } from './features/chat-nav/ChatSwitcher';
 import { ChatNavContext, PaneChromeContext, PreviewChromeContext, TerminalChromeContext, WorkspaceBar, type PaneStatus } from './design-system/ChatLayout';
-import { clampTerminalHeight, TERMINAL_DEFAULT_H, TerminalPanel } from './features/terminal/TerminalPanel';
+import { clampTerminalHeight, TERMINAL_DEFAULT_H, TerminalPanel, type TerminalRunRequest } from './features/terminal/TerminalPanel';
 import { PreviewPanel } from './features/preview/PreviewPanel';
 import { closePane as closeLeaf, dropZone, findPane, leaf, leaves, mapPanes, MAX_PANES, movePane, paneCount, setRatio, splitPane, topRightId, type DropZone, type Layout } from './features/split/panes';
 import { DragGhost, DropHint, paneAtPoint, SplitTree } from './features/split/SplitLayout';
@@ -168,11 +168,19 @@ export function App() {
   const [termOpen, setTermOpen] = useState(false);
   const [termMounted, setTermMounted] = useState(false);
   const [termH, setTermH] = useState(TERMINAL_DEFAULT_H);
+  const [termRun, setTermRun] = useState<TerminalRunRequest | null>(null);
+  const termRunSeq = useRef(0);
   const chatStackEl = useRef<HTMLDivElement>(null);
   const toggleTerminal = useCallback(() => {
     setTermMounted(true);
     setTermOpen((v) => !v);
   }, []);
+  useEffect(() => window.labeo.onTerminalRun((e) => {
+    termRunSeq.current += 1;
+    setTermMounted(true);
+    setTermOpen(true);
+    setTermRun({ seq: termRunSeq.current, command: e.command, cwd: e.cwd, title: e.title });
+  }), []);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewW, setPreviewW] = useState(480);
   const [previewDrag, setPreviewDrag] = useState(false);
@@ -617,6 +625,8 @@ export function App() {
           onAgentChange={(agentId) => patchPane(pane.id, { draftAgentId: agentId })}
           onModelPicked={rememberModel}
           onEffortPicked={rememberEffort}
+          autoApprovePermissions={prefs.autoApprovePermissions === true}
+          onAutoApprovePermissions={(v) => setPrefs({ autoApprovePermissions: v })}
         />
       );
     }
@@ -631,13 +641,15 @@ export function App() {
           onOpenSettings={() => openSettings('agents')}
           lastModelByAgent={prefs.lastModelByAgent} lastEffortByAgent={prefs.lastEffortByAgent} implementationAgentId={prefs.implementationAgent ?? null}
           preferredAgentId={pane.labeoAgentId} onAgentChange={(agentId) => patchPane(pane.id, { labeoAgentId: agentId })}
+          autoApprovePermissions={prefs.autoApprovePermissions === true}
+          onAutoApprovePermissions={(v) => setPrefs({ autoApprovePermissions: v })}
         />
       );
     }
     if (r.name === 'task') {
       const parent = allLabeo.find((c) => c.childTaskIds.includes(r.id as never)) ?? null;
       const crumbs = parent ? <ThreadBreadcrumb project={projects.find((p) => p.id === parent.projectId)?.name ?? ''} chat={parent.title} onOpenChat={() => openLabeo(parent.id)} /> : undefined;
-      return <TaskDetailView breadcrumb={crumbs} key={r.id} taskId={r.id} focus={r.focus ?? null} focusNonce={r.nonce ?? 0} onBack={goHome} onModelPicked={rememberModel} onEffortPicked={rememberEffort} onDeleted={afterDelete} />;
+      return <TaskDetailView breadcrumb={crumbs} key={r.id} taskId={r.id} focus={r.focus ?? null} focusNonce={r.nonce ?? 0} onBack={goHome} onModelPicked={rememberModel} onEffortPicked={rememberEffort} onDeleted={afterDelete} autoApprovePermissions={prefs.autoApprovePermissions === true} onAutoApprovePermissions={(v) => setPrefs({ autoApprovePermissions: v })} />;
     }
     return <p className="muted pad" data-testid="home">{t('common.loading')}</p>;
   };
@@ -735,6 +747,7 @@ export function App() {
             cwd={openProject && !openProject.loose ? openProject.repoRoot : ''}
             open={termOpen}
             height={termH}
+            run={termRun}
             onClose={() => setTermOpen(false)}
             onResizeStart={(e) => {
               if (e.button !== 0) return;

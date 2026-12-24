@@ -18,7 +18,7 @@ function prefsBody(p: UiPreferences): RequestOf<'ui:set-prefs'> {
 }
 
 /** Until main answers: dark, as the page starts (index.html sets data-theme="dark"). */
-export const FALLBACK_PREFS: UiPreferences = { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null };
+export const FALLBACK_PREFS: UiPreferences = { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null, autoApprovePermissions: false };
 
 /** Applies the theme: "system" removes the override so the OS setting decides (tokens.css). */
 export function applyTheme(theme: UiPreferences['theme']): void {

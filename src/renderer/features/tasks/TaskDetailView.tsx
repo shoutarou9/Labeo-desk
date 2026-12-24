@@ -17,6 +17,7 @@ import { DecisionCard } from './DecisionCard';
 import { ResultPanel } from './ResultPanel';
 import type { RanLabel } from './Timeline';
 import { ModelMenu, type ModelChoice } from './ModelPicker';
+import { PermissionModeToggle } from './PermissionModeToggle';
 import type { AgentView } from '../../../core/types/task-view';
 import { focusComposer } from './composer-focus';
 import { ReviewBar } from './Approvals';
@@ -141,7 +142,7 @@ function composerBlocked(d: TaskDetail): string | null {
 }
 
 /** `onModelPicked`: remember the pick as this agent's default for new chats. `onPending`: the text just sent, shown in the thread before the run has logged it. */
-function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending }: { d: TaskDetail; onDone: () => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; onPending?: (text: string | null) => void }) {
+function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending, autoApprovePermissions = false, onAutoApprovePermissions = () => {} }: { d: TaskDetail; onDone: () => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; onPending?: (text: string | null) => void; autoApprovePermissions?: boolean; onAutoApprovePermissions?: (v: boolean) => void }) {
   const [msg, setMsg] = useState('');
   const box = useComposerTextarea(msg);
   // Opening a chat puts the caret in the composer, not on a toolbar button.
@@ -224,6 +225,7 @@ function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending }: { d: 
           agents={listed} value={choice} onChange={pickChoice} autoAgentId={ranAgent} autoModel={null}
           disabled={busy || running} lockedHint={t('ws.modelLocked')} testId="model-picker"
         />
+        <PermissionModeToggle on={autoApprovePermissions} onChange={onAutoApprovePermissions} />
         {mode ? <span className="chip-static" title={t('newTask.rules')} data-testid="composer-mode">{mode}</span> : null}
         {stopping
           ? <Button variant="primary" size="icon" className="send-btn" onClick={() => void call('tasks:stop', { taskId: d.task.id }).finally(onDone)} aria-label={t('controls.stop')} title={t('controls.stop')} data-testid="composer-stop"><Icon name="stop" size={14} /></Button>
@@ -273,11 +275,29 @@ function userCount(store: ActivityStore): number {
   return n;
 }
 
+/** Last turn finished with no agent text and no changed files: show a short notice instead of a blank reply. */
+export function emptyFinishedTurn(d: TaskDetail, store: ActivityStore): boolean {
+  const s = d.task.state.status;
+  if (s !== 'done' && s !== 'review') return false;
+  const run = d.runs.at(-1);
+  if (!run || run.status === 'running' || run.status === 'preparing' || run.status === 'collecting') return false;
+  if (d.changeSet?.runId === run.id && d.changeSet.files.length > 0) return false;
+  if (d.checkpoints.some((c) => c.runId === run.id && c.files.length > 0)) return false;
+  for (let i = 0; i < store.size; i++) {
+    const e = store.at(i);
+    if (!e || e.runId !== run.id) continue;
+    if (e.kind === 'message' && e.source === 'agent-stream' && e.text.trim()) return false;
+    if (e.kind === 'files' && e.paths.length > 0) return false;
+  }
+  return true;
+}
+
 function legacy<T extends object>(r: T): T & LegacyRunFields;
 function legacy<T extends object>(r: T | undefined): (T & LegacyRunFields) | undefined;
 function legacy<T extends object>(r: T | undefined) { return r as (T & LegacyRunFields) | undefined; }
-export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, onModelPicked, onEffortPicked, onDeleted = () => onBack(), breadcrumb }: {
+export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, onModelPicked, onEffortPicked, onDeleted = () => onBack(), breadcrumb, autoApprovePermissions = false, onAutoApprovePermissions }: {
   breadcrumb?: ReactNode; taskId: string; onBack: () => void; onDeleted?: (taskId: string) => void; onModelPicked?: ((agentId: string, model: string | null) => void) | undefined; onEffortPicked?: ((agentId: string, effort: string | null) => void) | undefined; focus?: 'decision' | 'result' | 'inbox' | null; focusNonce?: number;
+  autoApprovePermissions?: boolean; onAutoApprovePermissions?: (v: boolean) => void;
 }) {
   const { detail, reload } = useTaskDetail(taskId);
   const [runsShown, setRunsShown] = useState(false);
@@ -331,6 +351,7 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, o
       {showPending ? <UserMessage taskId={d.task.id} runId="" text={pending ?? ''} testId="pending-message" /> : null}
       <ThinkingRow working={working} />
       {last?.purpose === 'answer' && (s === 'running' || s === 'queued') ? <p className="notice notice-ok" role="status" data-testid="resumed">{t('detail.resumed')}</p> : null}
+      {emptyFinishedTurn(d, activity.store) ? <p className="muted small" role="status" data-testid="empty-reply">{t('detail.emptyReply')}</p> : null}
       {s === 'failed' ? <div className="card-inline failure" role="alert" data-testid="failure" tabIndex={-1}><Icon name="close" size={14} /><span>{t(`failure.${d.task.state.failure.kind}`)}{d.task.state.failure.kind === 'auth-required' && d.task.state.failure.detail ? <span className="muted small" data-testid="failure-detail"> {d.task.state.failure.detail}</span> : null}</span></div> : null}
       {cards.length > 0 ? (
         <section className="stack decisions" aria-label={t('detail.decisions')} data-testid="decisions" tabIndex={-1}>
@@ -344,11 +365,11 @@ export function TaskDetailView({ taskId, onBack, focus = null, focusNonce = 0, o
   );
   const runLabels: Record<string, RanLabel> = {};
   for (const r of d.runs) if (r.ran) runLabels[r.id] = { agentName: r.ran.agentName, agentMark: r.ran.agentMark, model: r.ran.model };
-  const footerKey = `${working ?? '-'}|${showPending ? pending : ''}|${s}|${d.decisions.map((x) => x.id).join(',')}|${d.changeSet?.id ?? ''}|${d.checkpoints?.length ?? 0}|${runsShown ? 'runs' : ''}`;
+  const footerKey = `${working ?? '-'}|${showPending ? pending : ''}|${s}|${d.decisions.map((x) => x.id).join(',')}|${d.changeSet?.id ?? ''}|${d.checkpoints?.length ?? 0}|${runsShown ? 'runs' : ''}|${emptyFinishedTurn(d, activity.store) ? 'empty' : ''}`;
   return (
     <ChatLayout testId="task-detail" labelledBy="task-title" data={{ status: s }} breadcrumb={breadcrumb}
       header={<TopBar d={d} onDone={reload} runsShown={runsShown} onToggleRuns={() => setRunsShown((v) => !v)} onDeleted={onDeleted} />}
-      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} onPending={hold} />}>
+      composer={<Composer d={d} onDone={reload} onModelPicked={onModelPicked} onEffortPicked={onEffortPicked} onPending={hold} autoApprovePermissions={autoApprovePermissions} {...(onAutoApprovePermissions ? { onAutoApprovePermissions } : {})} />}>
       <Timeline taskId={d.task.id} store={activity.store} version={activity.version} state={activity.state} instruction={d.task.instruction} agentName={d.summary.agentName} agentMark={d.summary.agentMark} footer={footer} footerKey={footerKey} runLabels={runLabels} />
     </ChatLayout>
   );

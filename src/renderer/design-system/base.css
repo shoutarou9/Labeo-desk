@@ -909,6 +909,8 @@ html[data-own-caption] .chrome { padding-right: 138px; }
 .composer-bar .send-btn.ui-btn:hover:not(:disabled) { background: #F4F4F5; color: #111113; }
 .composer-bar .send-btn.ui-btn:disabled { background: #232328; color: #5C5C66; opacity: 1; }
 .chip-static { display: inline-flex; align-items: center; gap: 5px; padding: 2px var(--space-2); border-radius: var(--radius-md); white-space: nowrap; }
+.perm-mode { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.perm-mode.on { background: var(--bg-selected); color: var(--text-primary); }
 
 /* ---- attachments (composer chips, sent message chips, image preview) ------------------------------------------- */
 .attach-btn { width: 24px; height: 24px; }

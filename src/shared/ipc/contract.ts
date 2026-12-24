@@ -114,6 +114,7 @@ export const requestSchemas = {
     implementationAgent: id.nullable().optional(),
     openFoldersByProject: z.record(id, z.object({ paths: z.array(text(240)).max(20), active: text(240).nullable() }).strict()).optional(),
     openProjectIds: z.array(id).max(40).optional(),
+    autoApprovePermissions: z.boolean().optional(),
   }).strict(),
   /** File → Open recent (paths only). */
   /** Overview page: Labeo-tracked usage, aggregated in main (counts, ids, chat and project titles only). */
@@ -287,6 +288,9 @@ export const NAVIGATE_CHANNEL = 'labeo:navigate';
 export interface NavigatePush { readonly taskId: string | null; readonly focus: NotificationFocus | 'home' }
 /** File menu (and accelerators) → renderer. Main never opens dialogs for these; the renderer runs the same flows as the empty state. */
 export const MENU_COMMAND_CHANNEL = 'labeo:menu-command';
+/** Agent asked to start a command in the built-in terminal. */
+export const TERMINAL_RUN_CHANNEL = 'labeo:terminal-run';
+export interface TerminalRunPush { readonly command: string; readonly cwd: string; readonly title: string | null }
 export type MenuCommand =
   | { readonly kind: 'new-chat' }
   | { readonly kind: 'open-folder' }
@@ -343,6 +347,7 @@ export interface LabeoApi {
   onNotifications(listener: (e: NotificationCounts) => void): () => void;
   onNavigate(listener: (e: NavigatePush) => void): () => void;
   onMenuCommand(listener: (e: MenuCommand) => void): () => void;
+  onTerminalRun(listener: (e: TerminalRunPush) => void): () => void;
   readonly chrome: ChromeApi;
   /** Chat attachments (images and files on the composer). Never exposes ipcRenderer or a file path. */
   readonly attachments: AttachmentsApi;

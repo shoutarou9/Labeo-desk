@@ -78,6 +78,8 @@ export interface HeadlessOptions {
   readonly onSignInState?: (agentId: AgentId, state: VendorSignInState) => void;
   /** Sign-in warnings (no secrets), e.g. the minted key could not be saved. */
   readonly onSignInWarning?: (message: string, data: Record<string, unknown>) => void;
+  /** Agent asked to run a command in the built-in terminal (sidecar pushes this to the renderer). */
+  readonly onTerminalRun?: (e: { readonly command: string; readonly cwd: string; readonly title: string | null }) => void;
   /** The Labeo MCP server (M5). Default on. */
   readonly labeoMcp?: boolean;
   /** Tests: how long `labeo_request_decision` waits before `pending` (default: from the agent's MCP tool timeout). */
@@ -167,6 +169,7 @@ export function composeHeadless(o: HeadlessOptions) {
       const chat = chatStore.list().find((c) => c.entries.some((e) => e.kind === 'handoff' && e.childTaskId === taskId));
       return chat ? { id: chat.id, title: chat.title } : null;
     },
+    ...(o.onTerminalRun ? { onTerminalRun: o.onTerminalRun } : {}),
     // Same observation point as an agent's live approval: the run is awaiting input.
     onDecisionOpened: (_d, runId) => o.hooks?.reached?.('awaiting-input', runId), ...(o.decisionWaitMs !== undefined ? { decisionWaitMs: () => o.decisionWaitMs as number } : {}),
     ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
@@ -210,6 +213,7 @@ export function composeHeadless(o: HeadlessOptions) {
     ...(o.hooks ? { hooks: o.hooks } : {}),
     ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
     ...(o.onSaveError ? { onSaveError: o.onSaveError } : {}),
+    autoApprovePermissions: () => uiPrefs.get().autoApprovePermissions === true,
   });
   const signIn = new AgentSignInService({
     adapters: { get: (id) => registry.get(id) ?? null }, auth, hosts, runs: orchestrator, clock, ids,

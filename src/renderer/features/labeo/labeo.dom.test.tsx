@@ -164,6 +164,15 @@ describe('Labeo chat view', () => {
     expect((await screen.findByTestId('labeo-timing')).textContent).toBe('first token 0.4s · 2.1s');
   });
 
+  it('a finished turn with no reply shows a short notice beside the timing line', async () => {
+    const empty = { ...VIEW, items: [VIEW.items[0]!, { ...(VIEW.items[1] as object), status: 'done', answer: null, explain: null, timing: { firstTokenMs: null, totalMs: 15_000 } }] } as LabeoChatView;
+    api.respond('labeo:get', empty);
+    api.respond('tasks:checkpoints', []);
+    render(<View chatId="L1" project={PROJECTS[0]} agents={AGENTS} onCreated={() => {}} />);
+    expect((await screen.findByTestId('labeo-empty-reply')).textContent).toBe('No reply came back. Try again.');
+    expect(screen.getByTestId('labeo-timing').textContent).toBe('15.0s');
+  });
+
   it('the header menu has no teammate actions', async () => {
     api.respond('labeo:get', VIEW);
     render(<View chatId="L1" project={PROJECTS[0]} agents={AGENTS} onCreated={() => {}} />);

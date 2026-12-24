@@ -37,7 +37,7 @@ export interface Catalogue {
   readonly status: Entries<TaskStatus>;
   readonly tasks: Entries<'title' | 'new' | 'emptyBody' | 'noMatch' | 'filterState' | 'filterProject' | 'allProjects' | 'unread' | 'needsYou' | 'lastActivity'>;
   readonly newTask: Entries<'apiKeyNeeded' | 'cliLoginNotAllowed' | 'rules' | 'agentUnavailable' | 'needsKey' | 'emptyInstruction' | 'canRunCommands' | 'noCommands' | 'asksLive' | 'noLive'>;
-  readonly detail: Entries<'notFound' | 'agent' | 'project' | 'runs' | 'run' | 'live' | 'liveEmpty' | 'liveLoading' | 'jumpToLatest' | 'decisions' | 'result' | 'noChanges' | 'files' | 'diffLoading' | 'diffEmpty' | 'pickFile' | 'agentClaim' | 'folders' | 'usage' | 'cost' | 'branch' | 'resumed' | 'filesChanged' | 'restoreTurn' | 'restoreConfirm' | 'restoreDone' | 'notCheckpointed' | 'showRuns' | 'hideRuns'>;
+  readonly detail: Entries<'notFound' | 'agent' | 'project' | 'runs' | 'run' | 'live' | 'liveEmpty' | 'liveLoading' | 'jumpToLatest' | 'decisions' | 'result' | 'noChanges' | 'files' | 'diffLoading' | 'diffEmpty' | 'pickFile' | 'agentClaim' | 'folders' | 'usage' | 'cost' | 'branch' | 'resumed' | 'filesChanged' | 'restoreTurn' | 'restoreConfirm' | 'restoreDone' | 'notCheckpointed' | 'showRuns' | 'hideRuns' | 'emptyReply'>;
   readonly controls: Entries<'start' | 'stop' | 'cancel' | 'retry' | 'followUp' | 'followUpHint' | 'send' | 'openFolder' | 'confirmCancel'>;
   readonly decision: Entries<'title' | 'permission' | 'allowOnce' | 'allowTask' | 'deny' | 'question' | 'answer' | 'send' | 'choice' | 'recovery' | 'resume' | 'restart' | 'cancelTask' | 'afterTurn' | 'agentAsks' | 'whyAgent' | 'gone' | 'expired' | 'askAgain' | 'sendFailed' | 'runCommand' | 'writeOutsideTitle' | 'allowAction' | 'showMore' | 'showLess'>;
   readonly keys: Entries<'enter' | 'esc'>;
@@ -45,7 +45,7 @@ export interface Catalogue {
   readonly integrations: Entries<'title' | 'intro' | 'githubName' | 'githubDesc' | 'scopeRepo' | 'scopeReadUser' | 'connectedAs' | 'notConnected' | 'connect' | 'disconnect'
     | 'cancel' | 'approveInBrowser' | 'copyCode' | 'connected' | 'tryAgain' | 'permissions' | 'account' | 'revoke' | 'cliDetected' | 'details' | 'errExpired' | 'errDenied'
     | 'errNotConfigured' | 'errStorage' | 'errNetwork' | 'errUnknown' | 'avatarAlt'>;
-  readonly settings: Entries<'connected' | 'notConnected' | 'needsAttention' | 'signInRow' | 'methodCli' | 'methodApiKey' | 'methodSignInKey' | 'edit' | 'moreActions' | 'changeApiKey' | 'credentialsFootnote' | 'title' | 'agents' | 'general' | 'search' | 'status' | 'account' | 'setKey' | 'changeKey' | 'keySet' | 'keyUnset' | 'keyFromSignIn' | 'keySaveFailed' |'checking' | 'ready' | 'readyShort' | 'notInstalled' | 'unsupported' | 'probeFailed' | 'apiKey' | 'pasteKey' | 'keySaved' | 'removeKey' | 'useCliLogin' | 'useApiKey' | 'usingCliLogin' | 'usingApiKey' | 'cliLoginPending' | 'cliLoginCommand' | 'cliLoginButton' | 'cliLoginButtonCodex' | 'cliLoginWaiting' | 'cliLoginFailed' | 'cliLoginFailedCodex' | 'signIn' | 'signInShort' | 'signedInAs' | 'signedInAsPlan' | 'signedIn' | 'notSignedIn' | 'openLogin' | 'signOut' | 'finishInBrowser' | 'cancelSignIn' | 'themeDesc' | 'noMatch' | 'usage' | 'usageDesc' | 'viewUsage' | 'usageOpenFailed' | 'viewUsageInOverview' | 'implementationAgent' | 'implementationAgentHint' | 'implementationAgentNone'>;
+  readonly settings: Entries<'connected' | 'notConnected' | 'needsAttention' | 'signInRow' | 'methodCli' | 'methodApiKey' | 'methodSignInKey' | 'edit' | 'moreActions' | 'changeApiKey' | 'credentialsFootnote' | 'title' | 'agents' | 'general' | 'search' | 'status' | 'account' | 'setKey' | 'changeKey' | 'keySet' | 'keyUnset' | 'keyFromSignIn' | 'keySaveFailed' |'checking' | 'ready' | 'readyShort' | 'notInstalled' | 'unsupported' | 'probeFailed' | 'apiKey' | 'pasteKey' | 'keySaved' | 'removeKey' | 'useCliLogin' | 'useApiKey' | 'usingCliLogin' | 'usingApiKey' | 'cliLoginPending' | 'cliLoginCommand' | 'cliLoginButton' | 'cliLoginButtonCodex' | 'cliLoginWaiting' | 'cliLoginFailed' | 'cliLoginFailedCodex' | 'signIn' | 'signInShort' | 'signedInAs' | 'signedInAsPlan' | 'signedIn' | 'notSignedIn' | 'openLogin' | 'signOut' | 'finishInBrowser' | 'cancelSignIn' | 'themeDesc' | 'noMatch' | 'usage' | 'usageDesc' | 'viewUsage' | 'usageOpenFailed' | 'viewUsageInOverview' | 'implementationAgent' | 'implementationAgentHint' | 'implementationAgentNone' | 'autoApprove' | 'autoApproveOn'>;
   readonly signIn: Entries<VendorSignInStatus>;
   readonly notify: Entries<'untitled' | 'decisionTitle' | 'command' | 'tool' | 'question' | 'recovery'
     | 'waitingTitle' | 'waitingBody' | 'reminderTitle' | 'reminderBody' | 'doneTitle' | 'doneBody' | 'noChangesTitle' | 'noChangesBody' | 'failedTitle' | 'recoveredTitle' | 'recoveredBody'
@@ -60,7 +60,7 @@ export interface Catalogue {
   /** Settings → Agents usage overview (Labeo-tracked runs only). */
   readonly usageView: Entries<'title' | 'subtitle' | 'rangeLabel' | 'range7d' | 'range1m' | 'range6m' | 'range1y' | 'rangeAll' | 'agentLabel' | 'allAgents' | 'totalTokens' | 'totalCost' | 'topModel' | 'topProject' | 'ofTokens' | 'modelDefault' | 'runs' | 'change' | 'tabsLabel' | 'events' | 'byChat' | 'chats' | 'projects' | 'agent' | 'model' | 'date' | 'mode' | 'tokens' | 'cost' | 'chat' | 'project' | 'lastUsed' | 'modeAuto' | 'modeAsk' | 'unknown' | 'search' | 'noMatch' | 'noRange' | 'pagination' | 'prevPage' | 'nextPage' | 'page' | 'deletedChat' | 'openChat' | 'noProject' | 'sortBy' | 'chart' | 'chartLabel' | 'activity' | 'heatmap' | 'fewer' | 'more' | 'mon' | 'wed' | 'fri' | 'dayTip' | 'dayTipCost' | 'dayTipNone' | 'mostActiveDay' | 'longestStreak' | 'currentStreak' | 'days' | 'dayOne' | 'none' | 'empty' | 'note' | 'chartEmpty' | 'noRuns' | 'viewAgentUsage' | 'loadFailed'>;
   /** The Labeo chat: one chat; each request goes to the agent picked in the composer. */
-  readonly labeo: Entries<'section' | 'newChat' | 'title' | 'prompt' | 'placeholder' | 'replyPlaceholder' | 'auto' | 'you' | 'handoff' | 'handoffNoReason' | 'byMention' | 'byChip' | 'byChoice' | 'byOnly' | 'reused' | 'running' | 'waiting' | 'done' | 'failed' | 'openChat' | 'chatDeleted' | 'routing' | 'choiceTitle' | 'choiceReason' | 'noticeBusy' | 'noticeNoAgent' | 'noticeFailed' | 'explainTitle' | 'explainWhy' | 'explainSteps' | 'explainWatch' | 'delete' | 'sendError' | 'emptyTitle' | 'emptySub' | 'mentionHint' | 'autoDesc' | 'asked' | 'open' | 'childFailed' | 'retry' | 'fallbackNote' | 'fallbackNotInstalled' | 'fallbackNotReady' | 'fallbackUsageLimit' | 'fallbackNotSignedIn' | 'failedOverUsageLimit' | 'failedOverNotSignedIn' | 'failedOverCrashed' | 'blockedUsageLimit' | 'blockedNotSignedIn' | 'openAgentSettings' | 'choices' | 'filesChanged' | 'statusWorking' | 'statusIdle' | 'statusWaiting' | 'timing' | 'sameFile' | 'sameFileUnknown'>;
+  readonly labeo: Entries<'section' | 'newChat' | 'title' | 'prompt' | 'placeholder' | 'replyPlaceholder' | 'auto' | 'you' | 'handoff' | 'handoffNoReason' | 'byMention' | 'byChip' | 'byChoice' | 'byOnly' | 'reused' | 'running' | 'waiting' | 'done' | 'failed' | 'openChat' | 'chatDeleted' | 'routing' | 'choiceTitle' | 'choiceReason' | 'noticeBusy' | 'noticeNoAgent' | 'noticeFailed' | 'explainTitle' | 'explainWhy' | 'explainSteps' | 'explainWatch' | 'delete' | 'sendError' | 'emptyTitle' | 'emptySub' | 'mentionHint' | 'autoDesc' | 'asked' | 'open' | 'childFailed' | 'retry' | 'fallbackNote' | 'fallbackNotInstalled' | 'fallbackNotReady' | 'fallbackUsageLimit' | 'fallbackNotSignedIn' | 'failedOverUsageLimit' | 'failedOverNotSignedIn' | 'failedOverCrashed' | 'blockedUsageLimit' | 'blockedNotSignedIn' | 'openAgentSettings' | 'choices' | 'filesChanged' | 'statusWorking' | 'statusIdle' | 'statusWaiting' | 'timing' | 'sameFile' | 'sameFileUnknown' | 'emptyReply'>;
   readonly ws: Entries<'sidebar' | 'aiRail' | 'aiEmpty' | 'search' | 'noMatch' | 'addProject' | 'newChat' | 'chatPrompt' | 'untitledChat' | 'pinned' | 'active' | 'snoozed' | 'settled' | 'showMore' | 'showLess'
     | 'noActive' | 'working' | 'failed' | 'review' | 'snooze' | 'snoozeHour' | 'snoozeTomorrow' | 'snoozeMonday' | 'unsnooze' | 'snoozedUntil' | 'settle' | 'unsettle'
     | 'rename' | 'pin' | 'unpin' | 'deleteChat' | 'more' | 'chatActions' | 'needsYouIn'
@@ -72,7 +72,8 @@ export interface Catalogue {
     | 'gitPanel' | 'gitRefresh' | 'gitChanges' | 'gitGraph' | 'gitAhead' | 'gitBehind' | 'gitNoChanges' | 'gitNoCommits' | 'gitStaged'
     | 'gitFetch' | 'gitPull' | 'gitPush' | 'gitBranches' | 'gitSwitchBranch' | 'gitNewBranch' | 'gitNewBranchPlaceholder' | 'gitCreateBranch'
     | 'gitDismissError' | 'gitRemote' | 'gitCommit' | 'gitCommitPlaceholder'
-    | 'gitPr' | 'gitPrNoGithub' | 'gitPrOnDefault' | 'gitPrTitle' | 'gitPrBody' | 'gitPrDraft' | 'gitCreatePr' | 'gitPrFailed' | 'gitPrCreated' | 'gitPrBase'>;
+    | 'gitPr' | 'gitPrNoGithub' | 'gitPrOnDefault' | 'gitPrTitle' | 'gitPrBody' | 'gitPrDraft' | 'gitCreatePr' | 'gitPrFailed' | 'gitPrCreated' | 'gitPrBase'
+    | 'permAsk' | 'permAuto'>;
 }
 
 export const en: Catalogue = {
@@ -172,6 +173,7 @@ export const en: Catalogue = {
     agentClaim: 'Agent says', folders: 'Folders', usage: 'Tokens: {input} in, {output} out', cost: 'Cost: ${cost}', branch: 'Branch',
     resumed: 'Your answer started a new run.',
     filesChanged: '{n} files changed', restoreTurn: 'Restore to before this turn', restoreConfirm: 'Restore all files from this turn and later turns? Current changes in those files will be overwritten.', restoreDone: 'Restored {n} files.', notCheckpointed: 'Not checkpointed', showRuns: 'Show run details', hideRuns: 'Hide run details',
+    emptyReply: 'No reply came back. Try again.',
   },
   controls: {
     start: 'Start', stop: 'Stop', cancel: 'Cancel chat', retry: 'Retry', followUp: 'Follow up', followUpHint: 'What should the agent change?', send: 'Send',
@@ -228,6 +230,8 @@ export const en: Catalogue = {
     openLogin: 'Open sign-in page', signOut: 'Sign out', finishInBrowser: 'Finish signing in in your browser.',
     cancelSignIn: 'Cancel sign-in', 
     themeDesc: 'Dark, light, or follow the system.', noMatch: 'No settings match.',
+    autoApprove: 'Auto-approve commands and file edits',
+    autoApproveOn: 'Skips confirmation dialogs and runs commands and edits automatically.',
   },
   usageView: {
     title: 'Overview', subtitle: 'Your agent usage in Labeo', rangeLabel: 'Range', range7d: '7d', range1m: '1m', range6m: '6m', range1y: '1y', rangeAll: 'All',
@@ -305,6 +309,7 @@ export const en: Catalogue = {
     timing: 'first token {first} · {total}',
     sameFile: '{other} edited {path} at the same time as this chat. Check the file before continuing so neither change is lost.',
     sameFileUnknown: 'Another chat edited {path} at the same time as this chat. Check the file before continuing so neither change is lost.',
+    emptyReply: 'No reply came back. Try again.',
     chatDeleted: 'Chat deleted',
     routing: 'Sending…',
     choiceTitle: 'Who should handle this?',
@@ -336,6 +341,7 @@ export const en: Catalogue = {
     defaultModel: 'Default model', modeAsks: 'Asks before acting', modeFixed: 'Fixed permissions', modeNoCommands: 'No commands',
     you: 'You', changes: '{files} files, +{add} −{del}',
     appearance: 'Appearance', theme: 'Theme', themeDark: 'Dark', themeLight: 'Light', themeSystem: 'System',
+    permAsk: 'Ask', permAuto: 'Auto-run',
     shortcuts: 'Keyboard', kNew: 'New chat', kNewHere: 'New chat in this project', kComposer: 'Write to the agent',
     kNext: 'Next chat that needs you', kSearch: 'Search chats', kSidebar: 'Hide or show the chat', kSplit: 'Split chat', kHome: 'Home', kInbox: 'Waiting for you', kSettings: 'Settings', kEscape: 'Back from Settings',
     nothingNeedsYou: 'Nothing needs you right now.',
@@ -434,6 +440,7 @@ export const ja: Overlay = {
     timing: '最初の応答 {first} · {total}',
     sameFile: '{other} がこのチャットと同時に {path} を編集しました。どちらの変更も失われないよう、続ける前にファイルを確認してください。',
     sameFileUnknown: '別のチャットがこのチャットと同時に {path} を編集しました。どちらの変更も失われないよう、続ける前にファイルを確認してください。',
+    emptyReply: '応答がありませんでした。もう一度お試しください。',
   },
   usageView: {
     title: '概要', subtitle: 'Labeo でのエージェント使用量', rangeLabel: '期間', range7d: '7日', range1m: '1か月', range6m: '6か月', range1y: '1年', rangeAll: 'すべて',
@@ -459,6 +466,7 @@ export const ja: Overlay = {
     cardDownloadingPct: 'ダウンロードしています… {percent}%',
     cardInstalling: 'アップデートをインストールしています…',
   },
+  detail: { emptyReply: '応答がありませんでした。もう一度お試しください。' },
   nav: { overview: '概要', home: 'ホーム', settings: '設定' },
   common: { back: '戻る' },
   markdown: { fold: '折りたたむ', showAll: 'すべて表示（全{n}行）' },
@@ -488,6 +496,7 @@ export const ja: Overlay = {
     gitPrTitle: 'タイトル', gitPrBody: '説明', gitPrDraft: '下書き', gitCreatePr: 'Create PR',
     gitPrFailed: 'プルリクエストを作成できませんでした。設定で GitHub を連携してから、もう一度試してください。',
     gitPrCreated: 'PR #{n}', gitPrBase: 'ベースブランチ',
+    permAsk: '確認', permAuto: '自動実行',
   },
   attach: {
     button: 'ファイルを添付', remove: '{name} を削除', tooLarge: '{name} は 20 MB を超えています。', unsupported: '{name} は添付できません。画像かテキストファイルを選んでください。',
@@ -509,6 +518,8 @@ export const ja: Overlay = {
     cliLoginFailed: 'Claude のサインインを開けませんでした。',
     cliLoginFailedCodex: 'Codex のサインインを開けませんでした。',
     signInShort: 'サインイン',
+    autoApprove: 'コマンド・ファイル編集を自動許可する',
+    autoApproveOn: '確認ダイアログをスキップしてコマンド実行や編集を自動で進めます',
   },
 };
 

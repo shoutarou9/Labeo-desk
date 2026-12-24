@@ -12,7 +12,7 @@ import { callMcpTools } from '../../adapters/contract-tests/mcp-client';
 import { createLabeoMcpGateway } from './gateway';
 import { INPUT_SCHEMAS } from './schemas';
 
-const TOOLS = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision', 'labeo_skill_history', 'labeo_restore_skill'] as const;
+const TOOLS = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision', 'labeo_skill_history', 'labeo_restore_skill', 'labeo_run_in_terminal'] as const;
 const opened: (() => Promise<void>)[] = [];
 afterAll(async () => { for (const c of opened) await c(); });
 
@@ -25,6 +25,7 @@ function setup(opts: { lockdown?: boolean } = {}) {
       seen.push(call);
       if (call.tool === 'labeo_report_progress') return { ok: true, value: { tool: call.tool, accepted: true } };
       if (call.tool === 'labeo_get_rules') return { ok: true, value: { tool: call.tool, bundleHash: 'h1' as never, rules: [] } };
+      if (call.tool === 'labeo_run_in_terminal') return { ok: true, value: { tool: call.tool, started: true, cwd: 'C:\\shop', command: call.input.command } };
       return { ok: false, error: { kind: 'not-found', detail: 'stub' } };
     },
   };
@@ -48,17 +49,20 @@ describe('Labeo MCP gateway', () => {
     const out = await callMcpTools(relay(ep.env), [
       { tool: 'labeo_report_progress', args: { message: 'starting', step: { index: 1, total: 3 } } },
       { tool: 'labeo_get_rules', args: {} },
+      { tool: 'labeo_run_in_terminal', args: { command: 'npm run dev' } },
       { tool: 'labeo_create_subtask', args: { title: 'x' } },
     ]);
     expect(out.tools.sort()).toEqual([...TOOLS].sort());
     expect(out.results.map((r) => [r.isError, JSON.parse(r.text)])).toEqual([
       [false, { accepted: true }],
       [false, { bundleHash: 'h1', rules: [] }],
+      [false, { started: true, cwd: 'C:\\shop', message: 'Started the command in Labeo\'s built-in terminal. It keeps running after this turn ends.' }],
       [true, { error: { kind: 'disabled', tool: 'labeo_create_subtask' } }], // subtask tools stay off in Phase 1
     ]);
     expect(seen).toEqual([
       { tool: 'labeo_report_progress', input: { message: 'starting', step: { index: 1, total: 3 }, paths: [] } },
       { tool: 'labeo_get_rules', input: { kinds: null } },
+      { tool: 'labeo_run_in_terminal', input: { command: 'npm run dev', cwd: null, title: null } },
     ]);
   });
 
@@ -73,6 +77,7 @@ describe('Labeo MCP gateway', () => {
       fc.record({ question: fc.string({ maxLength: 700 }), options: fc.array(fc.record({ id: fc.string({ maxLength: 50 }), label: fc.string({ maxLength: 100 }) }), { maxLength: 8 }) }, { requiredKeys: [] }),
       fc.record({ name: fc.string({ maxLength: 80 }) }),
       fc.record({ kinds: fc.array(fc.string({ maxLength: 12 }), { maxLength: 6 }) }),
+      fc.record({ command: fc.string({ maxLength: 80 }) }, { requiredKeys: [] }),
       fc.record({ message: fc.constant('x'), paths: fc.array(fc.constantFrom('../up', 'C:\\Windows\\x', '/abs', 'ok/rel.ts', 'a\0b'), { maxLength: 4 }) }),
     );
     const cases = fc.sample(fc.tuple(tools, nasty), { numRuns: 300, seed: 5 }).map(([tool, args]) => ({ tool, args }));

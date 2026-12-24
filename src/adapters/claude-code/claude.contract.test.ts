@@ -131,6 +131,32 @@ describe('claude-code adapter specifics (replayed CLI)', () => {
     expect(flag(h.spawns[0] as SpawnRecord, '--permission-mode')).toBe('plan');
   });
 
+  it('auto-approve: bypassPermissions, commands run without a prompt, AskUserQuestion still waits', async () => {
+    const work = real(tempDir('labeo auto-approve-'));
+    const { h, session } = await startOn(work, { instruction: 'scenario:approval', autoApprovePermissions: true });
+    const ev = await drain(session);
+    const s = h.spawns[0] as SpawnRecord;
+    expect(flag(s, '--permission-mode')).toBe('bypassPermissions');
+    expect(s.argv.includes('--allow-dangerously-skip-permissions')).toBe(true);
+    expect(ev.filter((e) => e.kind === 'decision-needed')).toHaveLength(0);
+    expect(finalOf(ev)?.finalMessage).toBe('allowed');
+
+    const q = await startOn(real(tempDir('labeo auto-approve-q-')), { instruction: 'scenario:question', autoApprovePermissions: true });
+    const kinds: string[] = [];
+    await drain(q.session, async (e) => {
+      kinds.push(e.prompt.kind);
+      await q.session.answer(e.token, { kind: 'choice', optionId: e.prompt.kind === 'choice' ? e.prompt.options.find((o) => o.label === 'hello')?.id ?? '' : '' });
+    });
+    expect(kinds).toEqual(['choice']);
+  });
+
+  it('auto-approve stays off in plan mode', async () => {
+    const { h, session } = await startOn(real(tempDir('labeo auto-plan-')), { instruction: 'scenario:simple', planOnly: true, autoApprovePermissions: true });
+    await drain(session);
+    expect(flag(h.spawns[0] as SpawnRecord, '--permission-mode')).toBe('plan');
+    expect((h.spawns[0] as SpawnRecord).argv.includes('--allow-dangerously-skip-permissions')).toBe(false);
+  });
+
   it('probe: version range, whitelisted auth fields only, raw auth output never logged', async () => {
     const h = host({});
     const p = await adapter().probe(h);
@@ -156,6 +182,24 @@ describe('claude-code adapter specifics (replayed CLI)', () => {
     const ev = await drain(session);
     expect(finalOf(ev)?.outcome).toEqual({ kind: 'crashed', exitCode: null });
     expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  it('resume: a 0-turn empty success is ignored until the real reply', async () => {
+    const { session } = await startOn(real(tempDir('labeo empty-init-')), {
+      mode: { kind: 'resume', sessionRef: 'sess-resume' as never, message: 'scenario:empty-init-then-reply' },
+    });
+    const ev = await drain(session);
+    expect(ev.some((e) => e.kind === 'assistant-text' && e.text.includes('hello after resume'))).toBe(true);
+    expect(finalOf(ev)?.outcome).toEqual({ kind: 'completed' });
+    expect(finalOf(ev)?.finalMessage).toBe('done');
+  });
+
+  it('resume: a 0-turn empty success then a silent end is an agent-error, not an empty completed', async () => {
+    const { session } = await startOn(real(tempDir('labeo empty-end-')), {
+      mode: { kind: 'resume', sessionRef: 'sess-resume' as never, message: 'scenario:empty-init-then-end' },
+    });
+    const ev = await drain(session);
+    expect(finalOf(ev)?.outcome).toEqual({ kind: 'agent-error', category: 'unknown', message: 'エージェントから応答が返りませんでした。もう一度お試しください' });
   });
 
   it('the initialize response (account details) never reaches the transcript', async () => {

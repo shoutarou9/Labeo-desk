@@ -107,6 +107,8 @@ export interface OrchestratorDeps {
    */
   readonly rustRunStart?: RustRunStart;
   readonly onSaveError?: (message: string, error: unknown) => void;
+  /** User setting: skip Claude Code command/edit confirmation. Read at each session start. */
+  readonly autoApprovePermissions?: () => boolean;
 }
 
 /** Saved, the rule refused it, or the database write failed. A failure is not written here instead. */
@@ -181,7 +183,7 @@ function withText(mode: RunSpec['mode'], f: (text: string) => string): RunSpec['
 export type ActivityInput = Omit<ActivityEntry, 'seq' | 'at'>;
 
 /** The Labeo MCP tools a run gets (subtask tools stay off until 08 Phase 7). Skill history and restore read the vault on disk. */
-export const LABEO_RUN_TOOLS: NonEmptyArray<LabeoMcpToolName> = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision', 'labeo_skill_history', 'labeo_restore_skill'];
+export const LABEO_RUN_TOOLS: NonEmptyArray<LabeoMcpToolName> = ['labeo_get_rules', 'labeo_get_skill', 'labeo_report_progress', 'labeo_request_decision', 'labeo_skill_history', 'labeo_restore_skill', 'labeo_run_in_terminal'];
 
 /** Loads, reduces and saves an entity with its transition event in one transaction. */
 export function applyTask(tx: Tx, taskId: TaskId, event: TaskEvent, at: IsoTimestamp): Task {
@@ -593,6 +595,7 @@ export class RunOrchestrator {
         ...(fileHooks ? { fileHooks } : {}),
         ...(attached.forAgent.length > 0 && !spawned ? { attachments: attached.forAgent } : {}),
         ...(planOnly ? { planOnly: true } : {}),
+        ...(this.d.autoApprovePermissions?.() === true ? { autoApprovePermissions: true } : {}),
       }, a.host);
       if (!started.ok) return { kind: 'start-failed', error: JSON.stringify(started.error) };
       const session = guardSession(started.value, a.host.exited(), () => clock.now());

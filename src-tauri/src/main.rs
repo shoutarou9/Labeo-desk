@@ -195,7 +195,7 @@ fn parse_line(line: &str) -> Line {
         }
     }
     if let Some(channel) = v.get("channel").and_then(|x| x.as_str()) {
-        if matches!(channel, "labeo:events" | "labeo:activity" | "labeo:sign-in" | "labeo:notifications" | "labeo:menu-command" | "labeo:navigate" | "labeo:update-status") {
+        if matches!(channel, "labeo:events" | "labeo:activity" | "labeo:sign-in" | "labeo:notifications" | "labeo:menu-command" | "labeo:navigate" | "labeo:update-status" | "labeo:terminal-run") {
             return Line::Event { channel: channel.to_string(), payload: v.get("payload").cloned().unwrap_or(Value::Null) };
         }
     }
@@ -1251,7 +1251,7 @@ fn upsert_setting(conn: &rusqlite::Connection, key: &str, doc: &str) -> Result<(
 }
 
 fn default_prefs() -> Value {
-    json!({ "theme": "dark", "chatWidth": 380, "chatHidden": false, "lastProjectId": null })
+    json!({ "theme": "dark", "chatWidth": 380, "chatHidden": false, "lastProjectId": null, "autoApprovePermissions": false })
 }
 
 fn ui_prefs(conn: &rusqlite::Connection) -> Result<Value, ()> {
@@ -1260,7 +1260,7 @@ fn ui_prefs(conn: &rusqlite::Connection) -> Result<Value, ()> {
     let stored = stored.as_object().ok_or(())?;
     let mut out = default_prefs();
     let obj = out.as_object_mut().ok_or(())?;
-    for key in ["theme", "chatWidth", "chatHidden", "lastProjectId", "lastModelByAgent", "lastEffortByAgent", "implementationAgent", "openFoldersByProject", "openProjectIds"] {
+    for key in ["theme", "chatWidth", "chatHidden", "lastProjectId", "lastModelByAgent", "lastEffortByAgent", "implementationAgent", "openFoldersByProject", "openProjectIds", "autoApprovePermissions"] {
         if let Some(v) = stored.get(key) { obj.insert(key.to_string(), v.clone()); }
     }
     Ok(out)
@@ -1288,7 +1288,7 @@ fn folder_map(v: &Value) -> bool {
 
 fn validate_prefs(v: &Value) -> Option<Value> {
     let obj = v.as_object()?;
-    let allowed = ["theme", "chatWidth", "chatHidden", "lastProjectId", "lastModelByAgent", "lastEffortByAgent", "implementationAgent", "openFoldersByProject", "openProjectIds"];
+    let allowed = ["theme", "chatWidth", "chatHidden", "lastProjectId", "lastModelByAgent", "lastEffortByAgent", "implementationAgent", "openFoldersByProject", "openProjectIds", "autoApprovePermissions"];
     if obj.keys().any(|k| !allowed.contains(&k.as_str())) { return None; }
     if !matches!(obj.get("theme").and_then(|t| t.as_str()), Some("dark" | "light" | "system")) { return None; }
     if !obj.get("chatWidth").and_then(|n| n.as_i64()).is_some_and(|n| (320..=4000).contains(&n)) { return None; }
@@ -1299,6 +1299,7 @@ fn validate_prefs(v: &Value) -> Option<Value> {
     if obj.get("implementationAgent").is_some_and(|v| !nullable_id(v)) { return None; }
     if obj.get("openFoldersByProject").is_some_and(|v| !folder_map(v)) { return None; }
     if obj.get("openProjectIds").is_some_and(|v| !v.as_array().is_some_and(|a| a.len() <= 40 && a.iter().all(|id| id.as_str().is_some_and(is_id)))) { return None; }
+    if obj.get("autoApprovePermissions").is_some_and(|v| !v.is_boolean()) { return None; }
     Some(v.clone())
 }
 
@@ -3108,6 +3109,7 @@ mod tests {
         assert!(matches!(parse_line(r#"{"host":"tray","running":2,"status":"2 running","open":"Open Labeo Desk","quit":"Quit Labeo Desk"}"#), Line::Tray { running: 2, .. }));
         assert!(matches!(parse_line(r#"{"host":"tray"}"#), Line::Unknown));
         assert!(matches!(parse_line(r#"{"channel":"labeo:update-status","payload":{}}"#), Line::Event { .. }));
+        assert!(matches!(parse_line(r#"{"channel":"labeo:terminal-run","payload":{"command":"npm run dev","cwd":"C:\\shop","title":null}}"#), Line::Event { .. }));
         assert!(matches!(parse_line(r#"{"id":6,"update":"check"}"#), Line::Update { id: 6, install: false }));
         assert!(matches!(parse_line(r#"{"id":7,"update":"install"}"#), Line::Update { id: 7, install: true }));
         assert!(matches!(parse_line(r#"{"id":8,"update":"nope"}"#), Line::Unknown));
@@ -3262,7 +3264,7 @@ mod tests {
         let prev = super::DATA_ROOT.lock().unwrap().clone();
         *super::DATA_ROOT.lock().unwrap() = Some(dir.clone());
         let defaults = super::try_rust_read("ui:prefs", &serde_json::json!({})).unwrap();
-        assert_eq!(defaults["value"], serde_json::json!({"theme":"dark","chatWidth":380,"chatHidden":false,"lastProjectId":null}));
+        assert_eq!(defaults["value"], serde_json::json!({"theme":"dark","chatWidth":380,"chatHidden":false,"lastProjectId":null,"autoApprovePermissions":false}));
         conn.execute("INSERT INTO settings (key, doc) VALUES ('ui-prefs', ?1)", [r#"{"theme":"light","old":1,"lastModelByAgent":{"a":null}}"#]).unwrap();
         let overlaid = super::try_rust_read("ui:prefs", &serde_json::json!({})).unwrap();
         assert_eq!(overlaid["value"]["theme"], "light");

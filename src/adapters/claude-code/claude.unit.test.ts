@@ -5,7 +5,7 @@ import { materializeClaudeRules } from './rules';
 import { parseAuthStatus } from './probe';
 import { compareVersions, parseClaudeVersion, CLAUDE_AUTH_MODES } from './capabilities';
 import { scrubClaudeLine, holdsAccountDetails } from './scrub';
-import { errorCategory, usageOf, mapMessage } from './events';
+import { errorCategory, usageOf, mapMessage, isEmptyInitResult } from './events';
 import { sessionAllowRules } from './claude-adapter';
 
 describe('claude adapter helpers', () => {
@@ -45,7 +45,8 @@ describe('rules', () => {
     expect(append).toContain('ask in plain conversational text in Japanese');
     expect(append).toContain('labeo_skill_history');
     expect(append).toContain('labeo_restore_skill');
-    expect(append.trim().endsWith('Do not edit CHANGELOG.md or files in history directly.')).toBe(true); // same always-on section as the ask instruction, after it
+    expect(append).toContain('mcp__labeo__labeo_run_in_terminal');
+    expect(append.trim().endsWith('Do not start those with Bash or PowerShell background execution.')).toBe(true); // always-on sections: ask, restore, then the built-in terminal
     expect(a.channelsUsed).toEqual(['skill-directory', 'system-prompt-append']);
   });
 });
@@ -97,6 +98,14 @@ describe('scrubbing and events', () => {
     const st = { sessionRef: null, lastText: null, lastError: undefined, touched: new Set<string>() };
     expect(mapMessage({ type: 'a_future_type' }, st, () => 'now' as never, 'D:\\w', 'mcp__labeo__')).toMatchObject([{ kind: 'warning' }]);
     expect(mapMessage({ type: 'rate_limit_event' }, st, () => 'now' as never, 'D:\\w', 'mcp__labeo__')).toEqual([]);
+  });
+  it('a 0-turn empty success with no output yet is a leftover init result, not a finished reply', () => {
+    const empty = { type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '' };
+    expect(isEmptyInitResult(empty, false)).toBe(true);
+    expect(isEmptyInitResult(empty, true)).toBe(false);
+    expect(isEmptyInitResult({ ...empty, num_turns: 1 }, false)).toBe(false);
+    expect(isEmptyInitResult({ ...empty, result: 'done' }, false)).toBe(false);
+    expect(isEmptyInitResult({ ...empty, is_error: true }, false)).toBe(false);
   });
 });
 

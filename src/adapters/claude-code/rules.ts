@@ -1,7 +1,7 @@
 import type { AgentCapabilities } from '../../core/types/agent';
 import type { RelativePath } from '../../core/types/primitives';
 import type { LabeoDirective, ResolvedRuleBundle, Rule, RuleChannel, RuleMaterialization } from '../../core/types/rules';
-import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION } from '../../core/policy/question-text';
+import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL } from '../../core/policy/question-text';
 
 /** Start options this adapter stores in `RuleMaterialization.startOptions` and reads back in `start()`. */
 export interface ClaudeRuleOptions { readonly append: string; readonly ruleHash: string }
@@ -63,6 +63,7 @@ export function materializeClaudeRules(bundle: ResolvedRuleBundle, _caps?: Agent
   sections.push(ASK_AS_CONVERSATION);
   // Every run: putting a skill back goes through the Labeo tools, never by editing the vault files.
   sections.push(RESTORE_SKILL_VERSION);
+  sections.push(RUN_IN_TERMINAL);
   channels.add('system-prompt-append');
   const startOptions: ClaudeRuleOptions = { append: sections.join('\n\n'), ruleHash: bundle.hash };
   return { channelsUsed: [...channels].sort(), files, startOptions: { ...startOptions }, undelivered };

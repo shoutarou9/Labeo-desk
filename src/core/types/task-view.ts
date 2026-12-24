@@ -83,11 +83,13 @@ export interface UiPreferences {
   readonly openFoldersByProject?: Readonly<Record<string, { readonly paths: readonly string[]; readonly active: string | null }>> | undefined;
   /** Project folders shown in the sidebar, in the order they were added. Empty means the user closed them all. */
   readonly openProjectIds?: readonly string[] | undefined;
+  /** When true, Claude Code runs skip command/edit confirmation (bypass). Default false. AskUserQuestion still waits. */
+  readonly autoApprovePermissions?: boolean | undefined;
 }
-export const DEFAULT_UI_PREFERENCES: UiPreferences = { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null };
+export const DEFAULT_UI_PREFERENCES: UiPreferences = { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null, autoApprovePermissions: false };
 /** The keys a stored preferences document may carry (older ones, e.g. the left sidebar's, are dropped on read). */
 export const UI_PREFERENCE_KEYS: readonly (keyof UiPreferences)[] = [
-  'theme', 'chatWidth', 'chatHidden', 'lastProjectId', 'lastModelByAgent', 'lastEffortByAgent', 'implementationAgent', 'openFoldersByProject', 'openProjectIds',
+  'theme', 'chatWidth', 'chatHidden', 'lastProjectId', 'lastModelByAgent', 'lastEffortByAgent', 'implementationAgent', 'openFoldersByProject', 'openProjectIds', 'autoApprovePermissions',
 ];
 
 /** One turn's checkpointed files (restore / diff). */

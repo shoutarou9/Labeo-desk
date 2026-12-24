@@ -81,7 +81,7 @@ export function Settings({ agents, onChange, prefs = FALLBACK_PREFS, setPrefs = 
     return SETTINGS_SECTIONS.filter((s) => {
       if (sectionLabel(s.id).toLowerCase().includes(q)) return true;
       if (s.id === 'overview') return [t('usageView.totalTokens'), t('usageView.totalCost'), t('usageView.events'), t('usageView.byChat'), t('settings.usage'), 'usage tokens cost activity dashboard'].join(' ').toLowerCase().includes(q);
-      if (s.id === 'general') return [t('ws.theme'), t('settings.themeDesc')].some((x) => x.toLowerCase().includes(q));
+      if (s.id === 'general') return [t('ws.theme'), t('settings.themeDesc'), t('settings.autoApprove'), t('settings.autoApproveOn')].some((x) => x.toLowerCase().includes(q));
       if (s.id === 'agents') return (agents ?? []).some((a) => a.displayName.toLowerCase().includes(q) || 'api key status account labeo implementation agent'.includes(q));
       if (s.id === 'integrations') return integrationSearchText().some((x) => x.toLowerCase().includes(q));
       if (s.id === 'about') return ['version', 'update', t('update.checkNow')].some((x) => x.toLowerCase().includes(q));
@@ -112,6 +112,8 @@ export function Settings({ agents, onChange, prefs = FALLBACK_PREFS, setPrefs = 
     body = <Overview agents={agents} onOpenChat={onOpenChat} embedded />;
   } else if (active === 'general') {
     const themeMatch = !q || [t('ws.theme'), t('settings.themeDesc')].some((x) => x.toLowerCase().includes(q));
+    const autoMatch = !q || [t('settings.autoApprove'), t('settings.autoApproveOn')].some((x) => x.toLowerCase().includes(q));
+    const autoOn = prefs.autoApprovePermissions === true;
     body = (
       <>
       <div className="settings-group" data-testid="appearance">
@@ -134,6 +136,17 @@ export function Settings({ agents, onChange, prefs = FALLBACK_PREFS, setPrefs = 
           ) : null}
         </div>
       </div>
+      {autoMatch ? (
+        <div className="settings-group" data-testid="auto-approve">
+          <div className="settings-panel">
+            <SettingRow
+              title={t('settings.autoApprove')}
+              {...(autoOn ? { description: t('settings.autoApproveOn') } : {})}
+              control={<Toggle checked={autoOn} onChange={(v) => setPrefs({ autoApprovePermissions: v })} testId="auto-approve-toggle" label={t('settings.autoApprove')} />}
+            />
+          </div>
+        </div>
+      ) : null}
       </>
     );
   } else if (active === 'agents') {

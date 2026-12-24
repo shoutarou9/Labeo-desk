@@ -84,7 +84,7 @@ describe('Rev 16: sidebar organisation and workspace preferences', () => {
     const data = path.join(tmp, 'prefs');
     let { a, ipc } = open(data);
     expect(await ipc('ui:prefs', {})).toMatchObject({ ok: true, value: { theme: 'dark', chatWidth: 380, chatHidden: false, lastProjectId: null } });
-    const next = { theme: 'light' as const, chatWidth: 420, chatHidden: true, lastProjectId: null };
+    const next = { theme: 'light' as const, chatWidth: 420, chatHidden: true, lastProjectId: null, autoApprovePermissions: true };
     expect(await ipc('ui:set-prefs', next)).toMatchObject({ ok: true, value: true });
     expect(await ipc('ui:set-prefs', { ...next, chatWidth: 100 })).toMatchObject({ ok: false, error: { kind: 'invalid-request' } });
     a.close();
@@ -98,7 +98,7 @@ describe('Rev 16: sidebar organisation and workspace preferences', () => {
     const { a, ipc } = open(data);
     a.uiPrefs.set({ theme: 'light', groupByProject: true, sidebarWidth: 300, sidebarCollapsed: true, closedSections: ['settled'], lastProjectId: null } as never);
     const r = await ipc('ui:prefs', {});
-    expect(r).toEqual({ ok: true, value: { theme: 'light', chatWidth: 380, chatHidden: false, lastProjectId: null } });
+    expect(r).toEqual({ ok: true, value: { theme: 'light', chatWidth: 380, chatHidden: false, lastProjectId: null, autoApprovePermissions: false } });
     // What the window sends back (the read value plus a change) passes the strict schema.
     expect(await ipc('ui:set-prefs', { ...(r as { value: { theme: 'light'; chatWidth: number; chatHidden: boolean; lastProjectId: null } }).value, chatHidden: true })).toMatchObject({ ok: true });
     a.close();

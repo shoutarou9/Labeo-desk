@@ -31,9 +31,11 @@ import type { RunAttachment } from './attachment';
  *     If the process exits without one, the host emits `finished` with outcome `crashed`. Some agents keep running,
  *     or start another turn by themselves, after their turn's terminal message (Claude Code background tasks,
  *     docs/11 D2); the adapter still emits exactly one `finished` and drops anything that arrives later.
- *  4. Adapters never add a permission layer of their own. The agent starts with its own default permission behaviour
- *     (never a bypass / skip-permissions / force mode); when its SDK asks for permission, the adapter raises a
- *     `decision-needed` and passes the user's Allow / Deny straight back.
+ *  4. Adapters never add a permission layer of their own. The agent starts with its own default permission behaviour.
+ *     Bypass / skip-permissions is used only when the user turned on auto-approve and the run is not plan-only.
+ *     When the SDK asks for permission, the adapter raises a `decision-needed` and passes the user's Allow / Deny
+ *     straight back — unless auto-approve is on, in which case ordinary tools are allowed without waiting.
+ *     AskUserQuestion still waits for the user.
  *  5. Adapters never read, store, proxy or log agent credentials or session tokens, and never start a vendor login
  *     flow. In `api-key` mode they only pass the key the host injects; in `subscription-login` mode the agent uses the
  *     login the user created in the vendor's own CLI. One exception (Rev 5, Cursor only): `signIn` runs the vendor
@@ -174,6 +176,11 @@ export interface RunSpec {
    * maps it to its own `plan` permission mode (never a bypass mode). Absent/false = a normal run.
    */
   readonly planOnly?: boolean;
+  /**
+   * User opted in to skip command and file-edit confirmation. Claude Code maps this to `bypassPermissions` unless
+   * `planOnly` is set. Absent/false = ask as usual.
+   */
+  readonly autoApprovePermissions?: boolean;
   /** Secrets resolved by the host and put into the child environment only. Never in argv. */
   readonly secretEnv: readonly { readonly envVar: string; readonly secret: SecretRef }[];
   readonly limits: { readonly wallClockMs: number; readonly idleMs: number };

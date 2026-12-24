@@ -30,6 +30,7 @@ export type LabeoMcpToolName =
   | 'labeo_request_decision'
   | 'labeo_skill_history'
   | 'labeo_restore_skill'
+  | 'labeo_run_in_terminal'
   | 'labeo_create_subtask'
   | 'labeo_delegate_subtask'
   | 'labeo_get_subtask_status';
@@ -89,6 +90,14 @@ export type LabeoMcpCall =
       readonly input: { readonly name: string; readonly version: string };
     }
   | {
+      /**
+       * Start a command in Labeo's built-in terminal. Returns as soon as the UI is asked to open a tab;
+       * the process is independent of the chat turn.
+       */
+      readonly tool: 'labeo_run_in_terminal';
+      readonly input: { readonly command: string; readonly cwd: string | null; readonly title: string | null };
+    }
+  | {
       /** Live progress line for the board and the task view. Not persisted to the outbox; kept in the transcript. */
       readonly tool: 'labeo_report_progress';
       readonly input: {
@@ -135,6 +144,7 @@ export type LabeoMcpResult =
   | { readonly tool: 'labeo_get_skill'; readonly name: string; readonly body: string; readonly files: readonly SkillFile[] }
   | { readonly tool: 'labeo_skill_history'; readonly name: string; readonly changelog: string; readonly versions: readonly { readonly name: string; readonly at: string }[] }
   | { readonly tool: 'labeo_restore_skill'; readonly name: string; readonly version: string }
+  | { readonly tool: 'labeo_run_in_terminal'; readonly started: true; readonly cwd: string; readonly command: string }
   | { readonly tool: 'labeo_report_progress'; readonly accepted: boolean } // false when rate-limited (coalesced)
   | {
       readonly tool: 'labeo_request_decision';

@@ -379,6 +379,7 @@ describe('model menu (task chat)', () => {
       { id: 'cursor', displayName: 'Cursor', mark: 'cursor', models: [{ id: null, label: 'Default' }], ...ready },
     ] as unknown as AgentView[];
     render(<ChatDraftView project={{ id: 'p1', name: 'shop' } as never} agents={agents} onStarted={() => {}} implementationAgentId="cursor" />);
+    expect(screen.getByTestId('draft-perm-mode').textContent).toBe('Ask');
     const trigger = screen.getByTestId('draft-model');
     expect(trigger.textContent).toBe('Auto');
     fireEvent.click(trigger);

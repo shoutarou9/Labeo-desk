@@ -1,6 +1,6 @@
 import type { RelativePath } from '../../core/types/primitives';
 import type { ResolvedRuleBundle, Rule, RuleMaterialization } from '../../core/types/rules';
-import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION } from '../../core/policy/question-text';
+import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL } from '../../core/policy/question-text';
 
 function ruleText(r: Rule): string {
   if (r.kind === 'skill') return `### ${r.name}\n${r.description.replace(/\r?\n/g, ' ')}\n${r.body.trim()}`;
@@ -19,7 +19,7 @@ export function materializeGrokRules(bundle: ResolvedRuleBundle): RuleMaterializ
       `(format ${d.formatVersion}). ${detail}`,
     ].join('\n'));
   }
-  sections.push(ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION);
+  sections.push(ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL);
   const files: { path: RelativePath; content: string }[] = [];
   return { channelsUsed: ['system-prompt-append'], files, startOptions: { system: sections.join('\n\n') }, undelivered: [] };
 }

@@ -28,12 +28,20 @@ export interface SdkMessageView {
   readonly error?: string;
   readonly result?: string;
   readonly is_error?: boolean;
+  readonly num_turns?: number;
   readonly errors?: readonly string[];
   readonly total_cost_usd?: number;
   readonly duration_ms?: number;
   /** `result`: per-model counts and estimated cost, cumulative for the SDK session (a resumed session carries earlier turns). */
   readonly modelUsage?: Readonly<Record<string, { readonly inputTokens?: number; readonly outputTokens?: number; readonly cacheReadInputTokens?: number; readonly cacheCreationInputTokens?: number; readonly costUSD?: number }>>;
   readonly usage?: { readonly input_tokens?: number; readonly output_tokens?: number; readonly cache_read_input_tokens?: number; readonly cache_creation_input_tokens?: number };
+}
+
+/** Resume leftover: a success `result` with 0 turns, empty text, and no output yet in this run. */
+export function isEmptyInitResult(m: SdkMessageView, hadOutput: boolean): boolean {
+  if (hadOutput || m.subtype !== 'success' || m.is_error) return false;
+  if (m.num_turns !== 0) return false;
+  return typeof m.result !== 'string' || m.result === '';
 }
 
 /** `SDKAssistantMessage.error` → Labeo's error category. */

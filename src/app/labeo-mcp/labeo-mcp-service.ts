@@ -1,5 +1,6 @@
 // LabeoMcpHandler (docs/05 "Tools", M5): what each Labeo MCP tool does. Inputs arrive already validated by infra.
 // Everything an agent sends is a claim, labelled as the agent's. Subtask tools stay off until 08 Phase 7.
+import path from 'node:path';
 import type { LabeoMcpCall, LabeoMcpCallContext, LabeoMcpError, LabeoMcpHandler, LabeoMcpResult } from '../../core/types/mcp';
 import type { AnyDecisionRequest, DecisionAnswer } from '../../core/types/decision';
 import { questionMarkdown } from '../../core/policy/question-text';
@@ -55,6 +56,8 @@ export class LabeoMcpService implements LabeoMcpHandler {
     };
     /** The Labeo chat this task belongs to. Null when the run is not a chat handoff (the task title is used instead). */
     readonly chatOf: (taskId: TaskId) => { readonly id: string; readonly title: string } | null;
+    /** Ask the UI to open a built-in terminal tab and run the command. Fire-and-forget. */
+    readonly onTerminalRun?: (e: { readonly command: string; readonly cwd: string; readonly title: string | null }) => void;
     /** Tauri: Rust saves the decision and the run/task transitions. Absent: this process does. */
     readonly rustRunStart?: RustRunStart;
   }) {}
@@ -88,6 +91,14 @@ export class LabeoMcpService implements LabeoMcpHandler {
         if (!restored.ok) return skillError(call.input.name, call.input.version, restored.error);
         this.d.transcript?.(ctx.runId, `labeo_restore_skill ${call.input.name} ${call.input.version}`);
         return { ok: true, value: { tool: call.tool, name: call.input.name, version: call.input.version } };
+      }
+      case 'labeo_run_in_terminal': {
+        const ws = this.d.uow.transaction((tx) => tx.workspaces.get(run.workspaceId));
+        if (!ws) return { ok: false, error: { kind: 'not-found', detail: 'workspace' } };
+        const cwd = call.input.cwd ? (path.isAbsolute(call.input.cwd) ? call.input.cwd : path.resolve(ws.path, call.input.cwd)) : ws.path;
+        this.d.onTerminalRun?.({ command: call.input.command, cwd, title: call.input.title });
+        this.d.transcript?.(ctx.runId, `labeo_run_in_terminal ${call.input.command.slice(0, 120)}`);
+        return { ok: true, value: { tool: call.tool, started: true, cwd, command: call.input.command } };
       }
       case 'labeo_report_progress': {
         const now = Date.parse(this.d.clock.now());

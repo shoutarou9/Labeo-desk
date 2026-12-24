@@ -107,6 +107,19 @@ describe('layout', () => {
     expect(screen.getByTestId('terminal-panel').hidden).toBe(true);
   });
 
+  it('labeo:terminal-run opens the built-in terminal on a new tab', async () => {
+    await boot();
+    expect(screen.queryByTestId('terminal-panel')).toBeNull();
+    act(() => api.pushTerminalRun({ command: 'npm run dev', cwd: 'C:\\shop', title: 'dev' }));
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(false);
+    expect(screen.getByTestId('terminal-folder').textContent).toBe('dev');
+    fireEvent.click(screen.getByTestId('terminal-close'));
+    act(() => api.pushTerminalRun({ command: 'vite', cwd: 'C:\\blog', title: 'vite' }));
+    expect(screen.getByTestId('terminal-panel').hidden).toBe(false);
+    expect(screen.getAllByTestId('terminal-tab')).toHaveLength(2);
+    expect(screen.getByTestId('terminal-folder').textContent).toBe('vite');
+  });
+
   it('Ctrl+B hides and shows the chat; it stays mounted; the choice is saved', async () => {
     await openChat();
     const side = screen.getByTestId('chat-sidebar');

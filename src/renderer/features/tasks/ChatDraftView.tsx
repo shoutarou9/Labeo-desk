@@ -8,6 +8,7 @@ import { call } from '../../api';
 import { agentReady } from './agent-ready';
 import { implementationAgent } from '../../../shared/routing/implementation-agent';
 import { ModelMenu, type ModelChoice } from './ModelPicker';
+import { PermissionModeToggle } from './PermissionModeToggle';
 import { Icon, ProjectTile } from '../../design-system/icons';
 import { AttachButton, ComposerAttachments, useAttachments } from './Attachments';
 import { PaneChromeContext, PaneClose, PaneStatusDot, PreviewToggle, SplitToggle, TerminalToggle, useChatNav } from '../../design-system/ChatLayout';
@@ -22,7 +23,7 @@ function titleFrom(message: string): string {
 
 export function ChatDraftView({
   project, agents, onStarted, implementationAgentId = null, onModelPicked = () => {}, onEffortPicked = () => {},
-  initialAgentId = null, onAgentChange = () => {},
+  initialAgentId = null, onAgentChange = () => {}, autoApprovePermissions = false, onAutoApprovePermissions = () => {},
 }: {
   /** Settings → Agents "Implementation agent": the agent Auto runs on when it is connected. */
   implementationAgentId?: string | null;
@@ -32,6 +33,8 @@ export function ChatDraftView({
   initialAgentId?: string | null;
   /** The agent the draft will run on changed (null = Auto). */
   onAgentChange?: (agentId: string | null) => void;
+  autoApprovePermissions?: boolean;
+  onAutoApprovePermissions?: (v: boolean) => void;
   project: Project;
   /** Kept for call-site compatibility; one window shows one folder. */
   projects?: readonly Project[];
@@ -141,6 +144,7 @@ export function ChatDraftView({
               data-testid="draft-composer"
             />
             <ModelMenu agents={readyAgents} value={choice} onChange={pick} autoAgentId={autoAgentId} disabled={busy} testId="draft-model" />
+            <PermissionModeToggle on={autoApprovePermissions} onChange={onAutoApprovePermissions} testId="draft-perm-mode" />
             {!ready.ok && ready.why ? <span className="muted small" data-testid="draft-agent-why">{ready.why}</span> : null}
             <Button variant="primary" size="icon" type="submit" className="send-btn" disabled={busy || !msg.trim() || !ready.ok || att.reading} aria-label={t('controls.send')} title={t('ws.composerHint')} data-testid="draft-send">
               <Icon name="send" size={14} />

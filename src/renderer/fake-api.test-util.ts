@@ -1,7 +1,7 @@
 // A fake `window.labeo` for renderer component tests: answers invokes from a table, records every call, and lets a
 // test push outbox events, live lines and sign-in states. Test code only.
 import type { ActivityEntry } from '../core/types/events';
-import type { Channel, IpcReply, LabeoApi, MenuCommand, NavigatePush, PushedEvent, RendererErrorReport, RequestOf, Responses, SignInPush, UpdateStatus } from '../shared/ipc/contract';
+import type { Channel, IpcReply, LabeoApi, MenuCommand, NavigatePush, PushedEvent, RendererErrorReport, RequestOf, Responses, SignInPush, TerminalRunPush, UpdateStatus } from '../shared/ipc/contract';
 import type { NotificationCounts } from '../core/types/notification';
 
 export interface FakeApi extends LabeoApi {
@@ -16,6 +16,7 @@ export interface FakeApi extends LabeoApi {
   listenerCount(): { counts: number; navigate: number };
   pushNavigate(e: NavigatePush): void;
   pushMenuCommand(e: MenuCommand): void;
+  pushTerminalRun(e: TerminalRunPush): void;
 }
 
 /** The reply's value, or null on an error reply (same as the preload's unwrap, without throwing). */
@@ -30,6 +31,7 @@ export function installFakeApi(): FakeApi {
   const counts = new Set<(e: NotificationCounts) => void>();
   const navigate = new Set<(e: NavigatePush) => void>();
   const menuCmds = new Set<(e: MenuCommand) => void>();
+  const terminalRuns = new Set<(e: TerminalRunPush) => void>();
   const calls: { channel: Channel; req: unknown }[] = [];
   const errorReports: RendererErrorReport[] = [];
   const sub = <T>(set: Set<(e: T) => void>) => (l: (e: T) => void) => { set.add(l); return () => { set.delete(l); }; };
@@ -49,6 +51,7 @@ export function installFakeApi(): FakeApi {
     onNotifications: sub(counts),
     onNavigate: sub(navigate),
     onMenuCommand: sub(menuCmds),
+    onTerminalRun: sub(terminalRuns),
     chrome: {
       platform: 'win32', invokeItem: async () => false,
       setMenuContext: () => {}, minimize: () => {}, toggleMaximize: () => {}, close: () => {}, setOverlay: () => {},
@@ -72,6 +75,7 @@ export function installFakeApi(): FakeApi {
     listenerCount: () => ({ counts: counts.size, navigate: navigate.size }),
     pushNavigate(e) { for (const l of navigate) l(e); },
     pushMenuCommand(e) { for (const l of menuCmds) l(e); },
+    pushTerminalRun(e) { for (const l of terminalRuns) l(e); },
   };
   Object.defineProperty(window, 'labeo', { value: api, configurable: true, writable: true });
   return api;

@@ -1,6 +1,6 @@
 import type { RelativePath } from '../../core/types/primitives';
 import type { ResolvedRuleBundle, Rule, RuleChannel, RuleMaterialization } from '../../core/types/rules';
-import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION } from '../../core/policy/question-text';
+import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL } from '../../core/policy/question-text';
 
 /** Passed back to start() as Codex `developerInstructions` (a developer message, not a file in the repo). */
 export interface CodexRuleOptions { readonly developerInstructions: string; readonly ruleHash: string }
@@ -41,7 +41,7 @@ export function materializeCodexRules(bundle: ResolvedRuleBundle): RuleMateriali
       `(format ${d.formatVersion}). ${detail}`,
     ].join('\n'));
   }
-  sections.push(ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION);
+  sections.push(ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL);
   channels.add('system-prompt-append');
   const startOptions: CodexRuleOptions = { developerInstructions: sections.join('\n\n'), ruleHash: bundle.hash };
   const files: { path: RelativePath; content: string }[] = [];

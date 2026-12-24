@@ -99,6 +99,8 @@ async function canUseTool(tool: string, input: Record<string, unknown>, extra: R
   assistant([{ type: 'tool_use', id: toolUseId, name: tool, input }]);
   const allowed = (argOf('--allowedTools') ?? '').split(',');
   if (allowed.includes(tool)) return { behavior: 'allow' }; // pre-allowed tools never reach the callback (spike: mcp__labeo__*)
+  // Like the real CLI: bypassPermissions auto-approves tools before canUseTool. AskUserQuestion still asks.
+  if (argOf('--permission-mode') === 'bypassPermissions' && tool !== 'AskUserQuestion') return { behavior: 'allow' };
   // Like the real CLI's acceptEdits mode: file edits inside the working folder apply without a prompt.
   const real = (p: string) => { try { return fs.realpathSync.native(p); } catch { return p; } };
   const target = typeof input.file_path === 'string' ? path.join(real(path.dirname(path.resolve(cwd, input.file_path))), path.basename(input.file_path)) : null;
@@ -118,6 +120,17 @@ async function waitForFile(f: string): Promise<void> { while (!f || !fs.existsSy
 // ---- scenarios ------------------------------------------------------------------------------------------------
 const SCENARIOS: Record<string, (instruction: string) => Promise<void>> = {
   async simple() { text('hello'); result('done'); },
+  /** Resume leftover: 0-turn empty success, then the real reply. */
+  async 'empty-init-then-reply'() {
+    out({ ...RESULT, subtype: 'success', is_error: false, result: '', num_turns: 0, duration_api_ms: 0, session_id: sessionId, uuid: `u-${++seq}` });
+    text('hello after resume');
+    result('done');
+  },
+  /** Resume leftover: 0-turn empty success, then the stream ends with nothing else. */
+  async 'empty-init-then-end'() {
+    out({ ...RESULT, subtype: 'success', is_error: false, result: '', num_turns: 0, duration_api_ms: 0, session_id: sessionId, uuid: `u-${++seq}` });
+    process.exit(0);
+  },
   async 'after-finished'() { text('first'); result('done'); text('a second turn the CLI started on its own'); result('again'); await hang(); },
   async crash() { text('about to crash'); process.exit(3); },
   async hang() { onInterrupt = () => { result('Request interrupted by user', 'error_during_execution', true); }; await hang(); },

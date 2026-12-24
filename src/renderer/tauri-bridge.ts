@@ -2,7 +2,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ACTIVITY_CHANNEL, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, UPDATE_STATUS_CHANNEL, type Channel, type IpcReply, type LabeoApi, type MenuContext, type RequestOf } from '../shared/ipc/contract';
+import { ACTIVITY_CHANNEL, EVENTS_CHANNEL, MENU_COMMAND_CHANNEL, NAVIGATE_CHANNEL, NOTIFICATIONS_CHANNEL, RENDERER_ERROR_CHANNEL, SIGN_IN_CHANNEL, TERMINAL_RUN_CHANNEL, UPDATE_STATUS_CHANNEL, type Channel, type IpcReply, type LabeoApi, type MenuContext, type RequestOf } from '../shared/ipc/contract';
 
 function on<T>(channel: string): (listener: (e: T) => void) => () => void {
   return (listener) => {
@@ -68,6 +68,7 @@ const api: LabeoApi = {
   onNotifications: on(NOTIFICATIONS_CHANNEL),
   onNavigate: on(NAVIGATE_CHANNEL),
   onMenuCommand: on(MENU_COMMAND_CHANNEL),
+  onTerminalRun: on(TERMINAL_RUN_CHANNEL),
   chrome: {
     platform: 'win32',
     invokeItem: (id) => unwrap('labeo:menu-invoke', { id }),

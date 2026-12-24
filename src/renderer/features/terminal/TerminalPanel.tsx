@@ -26,7 +26,8 @@ export function folderName(path: string): string {
 }
 
 type TermReply<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
-type Tab = { key: string; label: string };
+type Tab = { key: string; label: string; cwd: string; command: string | null; titleLocked: boolean };
+export type TerminalRunRequest = { readonly seq: number; readonly command: string; readonly cwd: string; readonly title: string | null };
 
 async function termInvoke<T>(channel: string, request: Record<string, unknown> = {}): Promise<T | null> {
   try {
@@ -38,10 +39,19 @@ async function termInvoke<T>(channel: string, request: Record<string, unknown> =
 }
 
 let tabSeq = 0;
-const makeTab = (cwd: string): Tab => ({ key: `t${++tabSeq}`, label: folderName(cwd) || t('terminal.home') });
+const makeTab = (cwd: string, title?: string | null, command?: string | null): Tab => ({
+  key: `t${++tabSeq}`,
+  label: (title && title.trim()) || folderName(cwd) || t('terminal.home'),
+  cwd,
+  command: command ?? null,
+  titleLocked: Boolean(title && title.trim()),
+});
+const makeRunTab = (run: TerminalRunRequest): Tab => makeTab(run.cwd, run.title, run.command);
 
-function TerminalPane({ cwd, active, panelOpen, height, onLabel }: {
+function TerminalPane({ cwd, command, keepLabel, active, panelOpen, height, onLabel }: {
   cwd: string;
+  command: string | null;
+  keepLabel: boolean;
   active: boolean;
   panelOpen: boolean;
   height: number;
@@ -54,6 +64,10 @@ function TerminalPane({ cwd, active, panelOpen, height, onLabel }: {
   const idRef = useRef<string | null>(null);
   const cwdRef = useRef(cwd);
   cwdRef.current = cwd;
+  const commandRef = useRef(command);
+  commandRef.current = command;
+  const keepLabelRef = useRef(keepLabel);
+  keepLabelRef.current = keepLabel;
 
   const fitAndResize = () => {
     const term = termRef.current;
@@ -72,8 +86,10 @@ function TerminalPane({ cwd, active, panelOpen, height, onLabel }: {
     });
     if (!opened) return;
     idRef.current = opened.id;
-    onLabel(folderName(opened.cwd) || t('terminal.home'));
+    if (!keepLabelRef.current) onLabel(folderName(opened.cwd) || t('terminal.home'));
     fitAndResize();
+    const pending = commandRef.current;
+    if (pending) void termInvoke('terminal:write', { id: opened.id, data: `${pending}\r` });
   };
 
   useEffect(() => {
@@ -131,24 +147,33 @@ function TerminalPane({ cwd, active, panelOpen, height, onLabel }: {
   );
 }
 
-export function TerminalPanel({ cwd, open, height, onClose, onResizeStart }: {
+export function TerminalPanel({ cwd, open, height, onClose, onResizeStart, run }: {
   cwd: string;
   open: boolean;
   height: number;
   onClose: () => void;
   onResizeStart: (e: PointerEvent<HTMLDivElement>) => void;
+  run?: TerminalRunRequest | null;
 }) {
-  const [tabs, setTabs] = useState<Tab[]>(() => [makeTab(cwd)]);
+  const [tabs, setTabs] = useState<Tab[]>(() => (run ? [makeRunTab(run)] : [makeTab(cwd)]));
   const [active, setActive] = useState(() => tabs[0]!.key);
   const cwdRef = useRef(cwd);
   cwdRef.current = cwd;
+  const runSeq = useRef(run?.seq ?? 0);
 
   useEffect(() => {
+    if (run && run.seq !== runSeq.current) {
+      runSeq.current = run.seq;
+      const tab = makeRunTab(run);
+      setTabs((cur) => (cur.length === 0 ? [tab] : [...cur, tab]));
+      setActive(tab.key);
+      return;
+    }
     if (!open || tabs.length > 0) return;
     const tab = makeTab(cwdRef.current);
     setTabs([tab]);
     setActive(tab.key);
-  }, [open, tabs.length]);
+  }, [open, tabs.length, run]);
 
   const addTab = () => {
     const tab = makeTab(cwdRef.current);
@@ -233,7 +258,9 @@ export function TerminalPanel({ cwd, open, height, onClose, onResizeStart }: {
         {tabs.map((tab) => (
           <TerminalPane
             key={tab.key}
-            cwd={cwd}
+            cwd={tab.cwd}
+            command={tab.command}
+            keepLabel={tab.titleLocked}
             active={tab.key === active}
             panelOpen={open}
             height={height}
