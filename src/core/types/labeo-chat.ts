@@ -5,7 +5,7 @@ import type { AgentId, IsoTimestamp, ProjectId, TaskId } from './primitives';
 
 /**
  * The Labeo chat: one conversation where Labeo acts as a manager. Each user message goes to the agent the user picked
- * in the composer (Auto = the Implementation agent) and runs in this chat: the run itself happens in an agent
+ * in the composer (Auto = a connected AI chosen for this message) and runs in this chat: the run itself happens in an agent
  * session (a Task) that belongs to the chat and is never shown as a separate chat. Replies show inline here.
  *
  * Stored by main (settings table, key `labeo-chat:<id>`). Survives restarts; nothing here is a secret.
@@ -32,8 +32,9 @@ export interface LabeoModelPick { readonly model: string | null; readonly effort
 export type LabeoModelPicks = Readonly<Record<string, LabeoModelPick>>;
 
 /** How the agent for a handoff was picked. */
-export type RouteBy = 'model' | 'mention' | 'chip' | 'choice' | 'only-agent' | 'reply' | 'direct' | 'implementation-agent';
-// 'implementation-agent': Auto sent the turn to Settings → Agents "Implementation agent" (the default agent).
+export type RouteBy = 'model' | 'mention' | 'chip' | 'choice' | 'only-agent' | 'reply' | 'direct' | 'implementation-agent' | 'auto';
+// 'auto': Auto picked a connected AI for this message.
+// 'implementation-agent': older Auto turns, sent to Settings → Agents "Implementation agent".
 // 'model' / 'choice': older turns, routed by role descriptions or picked on a choice card (no longer created).
 // 'direct': a message the user typed in an agent session before sessions were folded into the chat (startup fold-in).
 
@@ -52,6 +53,8 @@ export type LabeoEntry =
       readonly model?: string | null | undefined;
       /** Auto picked `from`, which could not run, so this agent took the turn instead (shown inline on the turn). */
       readonly fallback?: { readonly from: AgentId; readonly reason: FallbackReason } | undefined;
+      /** Set when this turn moved to a different AI than the previous turn (shown as "handed off from …"). */
+      readonly handedFrom?: AgentId | undefined;
       /** Set when the turn's run ended (absent: still running, or an older entry). */
       readonly timing?: ReplyTiming | undefined;
     }

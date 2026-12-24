@@ -1,10 +1,11 @@
 // Labeo chat routing: which agent handles a message. No model call: the user picks the agent in the composer.
 //
-// Order: an `@mention` at the start of the message → the composer pick → Auto = the default agent (Settings → Agents
-// "Implementation agent", else the first agent). When that agent cannot run, the first other agent that can takes the
+// Order: an `@mention` at the start of the message → the composer pick → Auto = pickAutoAgent (kind of request,
+// previous AI, available agents). When that agent cannot run, the first other agent that can takes the
 // turn, and the result says so (no silent switch). Nothing is remembered from any of it.
 import type { AgentId } from '../../core/types/primitives';
 import type { FallbackReason, RouteBy } from '../../core/types/labeo-chat';
+import { pickAutoAgent } from '../routing/auto-agent';
 
 export interface RouteAgent {
   readonly agentId: AgentId;
@@ -25,8 +26,12 @@ export interface RouteInput {
   /** The composer pick: 'auto' or an agent id. */
   readonly override: 'auto' | AgentId;
   readonly agents: readonly RouteAgent[];
-  /** Auto's agent (the saved Implementation agent); absent or unknown = the first agent. */
+  /** Auto's fallback agent (the saved Implementation agent); absent or unknown = the first agent. */
   readonly defaultAgent?: string | null | undefined;
+  /** The AI that ran the previous turn; Auto keeps it for a short continuation. */
+  readonly previousAgent?: AgentId | null | undefined;
+  /** Agents that can take this turn. Absent = every agent in `agents`. */
+  readonly available?: readonly AgentId[] | undefined;
   /** Checked per turn, after the pick: why the agent cannot run now, or null when it can. Absent = every agent can run. */
   readonly unavailable?: (agentId: AgentId) => Promise<FallbackReason | null>;
 }
@@ -69,6 +74,9 @@ function pick(input: RouteInput): RouteResult {
   }
   if (agents.length === 0) return { kind: 'none', text };
   if (agents.length === 1) return { kind: 'chosen', agentId: agents[0]!.agentId, by: 'only-agent', text };
-  const saved = agents.find((r) => r.agentId === input.defaultAgent);
-  return { kind: 'chosen', agentId: (saved ?? agents[0]!).agentId, by: 'implementation-agent', text };
+  const pool = input.available ? agents.filter((r) => input.available!.includes(r.agentId)) : agents;
+  const picked = pickAutoAgent({
+    text, agents: pool.length > 0 ? pool : agents, previousAgent: input.previousAgent, defaultAgent: input.defaultAgent,
+  });
+  return { kind: 'chosen', agentId: picked ?? agents[0]!.agentId, by: 'auto', text };
 }

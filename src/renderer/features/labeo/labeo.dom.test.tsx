@@ -429,6 +429,15 @@ describe('Labeo chat model menu (the shared composer menu)', () => {
     expect(within(label).getByTestId('labeo-reply-model').textContent).toBe(' · composer-3');
   });
 
+  it('a turn that moved to another AI shows who it was handed off from', async () => {
+    const h = VIEW.items[1]!;
+    api.respond('labeo:get', { ...VIEW, items: [VIEW.items[0]!, { ...h, handedFrom: 'a' } as never] });
+    render(<View chatId="L1" project={PROJECTS[0]} agents={AGENTS} onCreated={() => {}} />);
+    const note = await screen.findByTestId('labeo-handed-from');
+    expect(note.textContent).toBe('Handed off from Claude Code');
+    expect(note.dataset.from).toBe('a');
+  });
+
   it('a mid-turn failover says so on the reply: "Cursor hit its usage limit, continued on Claude Code"', async () => {
     const h = VIEW.items[1]!;
     api.respond('labeo:get', { ...VIEW, items: [VIEW.items[0]!, { ...h, ran: { agentId: 'a', agentName: 'Claude Code', agentMark: 'claude', model: null, failedOverFrom: { agentId: 'b', agentName: 'Cursor', reason: 'usage-limit' } } } as never] });

@@ -1,5 +1,5 @@
-// The Labeo chat: the user writes here, each message goes to the agent picked in the composer (router.ts; Auto = the
-// Implementation agent), and the turn runs in this chat. The run itself happens in the chat's agent session (a Task
+// The Labeo chat: the user writes here, each message goes to the agent picked in the composer (router.ts; Auto picks a
+// connected AI for this message), and the turn runs in this chat. The run itself happens in the chat's agent session (a Task
 // created or reused through TaskViewService so the same run/worker code runs it); a session is never a separate chat in
 // the UI. Its status, answer and open decisions show here, with the agent and model that ran each reply.
 import type { AgentAdapter } from '../../core/types/adapter';
@@ -48,7 +48,7 @@ export interface LabeoChatDeps {
   readonly activity: { read(runId: RunId, afterSeq?: number): ActivityEntry[] };
   /** Answers an open decision (orchestrator.answer). Used when the user replies to an old-style question decision. */
   readonly answer?: (decisionId: DecisionId, answer: DecisionAnswer) => Promise<boolean>;
-  /** Settings → Agents "Implementation agent" (saved id, or null): the agent Auto sends each turn to. */
+  /** Settings → Agents "Implementation agent" (saved id, or null): Auto's fallback when no preferred AI is connected. */
   readonly implementationAgent?: () => string | null | undefined;
   /** Scrubs secrets from a handoff note before it is given to an agent. Absent: the note is passed as written. */
   readonly redact?: (text: string) => string;
@@ -90,7 +90,7 @@ const RECENT_LIMITS = { lines: 6, max: 2_500, user: 300, reply: 400 };
 /** How long Auto keeps routing around an agent after its run hit a usage limit or a missing sign-in. */
 export const BLOCK_TTL_MS = 30 * 60_000;
 /** Routes Auto made (the model's pick, or the only agent): only these turns are retried on another agent. */
-const AUTO_ROUTES: readonly RouteBy[] = ['model', 'only-agent', 'implementation-agent'];
+const AUTO_ROUTES: readonly RouteBy[] = ['model', 'only-agent', 'implementation-agent', 'auto'];
 
 /** A run failure the user has to fix outside the chat, or null for any other failure. */
 export function blockOf(failure: Failure): HandoffBlock | null {
@@ -401,8 +401,12 @@ export class LabeoChatService {
       await this.reply(chatId, userEntryId, text, attachments, w);
       return;
     }
+    const previousAgent = c ? [...c.entries].reverse().find((e): e is Handoff => e.kind === 'handoff')?.agentId ?? null : null;
+    const available: AgentId[] = [];
+    for (const a of agents) if (!(await this.unavailable(a.agentId).catch(() => 'not-ready' as const))) available.push(a.agentId);
     const r = await route({
       text, override: agent, agents, defaultAgent: this.d.implementationAgent?.() ?? null,
+      previousAgent, available,
       unavailable: (id) => this.unavailable(id),
     });
     if (r.kind === 'none') {
@@ -417,6 +421,8 @@ export class LabeoChatService {
     const fb = fallback ? { fallback } : {};
     const c = this.d.store.get(chatId);
     if (!c) return;
+    const lastTurn = [...c.entries].reverse().find((e): e is Handoff => e.kind === 'handoff');
+    const handed = lastTurn && lastTurn.agentId !== agentId ? { handedFrom: lastTurn.agentId } : {};
     const previous = [...c.entries].reverse().find((e): e is Handoff => e.kind === 'handoff' && e.agentId === agentId && this.taskExists(e.childTaskId));
     const previousChild = previous ? this.d.taskView.get(previous.childTaskId) : null;
     const continuing = !!(previous && previousChild && previousChild.task.state.status !== 'cancelled');
@@ -447,7 +453,7 @@ export class LabeoChatService {
         await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
         return;
       }
-      await this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: previous.childTaskId, runIndex, reused: true, ...model, ...fb });
+      await this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: previous.childTaskId, runIndex, reused: true, ...model, ...fb, ...handed });
       return;
     }
     const created = await this.d.taskView.create({
@@ -459,7 +465,7 @@ export class LabeoChatService {
       await this.append(chatId, { kind: 'notice', id: this.d.ids.next<string>(), at, code: 'handoff-failed', agentId });
       return;
     }
-    await this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: created.value, runIndex: 0, reused: false, ...model, ...fb });
+    await this.append(chatId, { kind: 'handoff', id: this.d.ids.next<string>(), at, userEntryId, agentId, reason, by, childTaskId: created.value, runIndex: 0, reused: false, ...model, ...fb, ...handed });
   }
 
   /** Sends the user's reply to the waiting thread and resumes it, with the original question as context. */

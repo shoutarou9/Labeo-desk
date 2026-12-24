@@ -282,7 +282,7 @@ export function emptyFinishedTurn(d: TaskDetail, store: ActivityStore): boolean 
   const run = d.runs.at(-1);
   if (!run || run.status === 'running' || run.status === 'preparing' || run.status === 'collecting') return false;
   if (d.changeSet?.runId === run.id && d.changeSet.files.length > 0) return false;
-  if (d.checkpoints.some((c) => c.runId === run.id && c.files.length > 0)) return false;
+  if (d.checkpoints?.some((c) => c.runId === run.id && c.files.length > 0)) return false;
   for (let i = 0; i < store.size; i++) {
     const e = store.at(i);
     if (!e || e.runId !== run.id) continue;

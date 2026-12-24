@@ -1,4 +1,4 @@
-// The Labeo chat: the user writes here and picks the agent / model in the composer (Auto = the Implementation agent).
+// The Labeo chat: the user writes here and picks the agent / model in the composer (Auto picks a connected AI per message).
 // Here: the user's messages, per reply the small agent label the normal chat uses, the agent's final answer with its
 // explain card and a quiet timing line, choice cards left from older chats, and the agent session's open decisions so
 // they can be answered without leaving. Tool rows stay in the agent session.
@@ -186,7 +186,7 @@ function QuestionMessage({ question, onChoose, L }: { question: string; onChoose
   );
 }
 
-function HandoffCard({ h, until, agents, fromName, onAnswered, onOpenSettings, onChoose, L }: { h: Handoff; until: string | null; agents: readonly AgentView[]; fromName?: string | undefined; onAnswered: () => void; onOpenSettings: () => void; onChoose?: ((choice: string) => void) | undefined; L: (k: CopyKey, p?: Record<string, string>) => string }) {
+function HandoffCard({ h, until, agents, fromName, handedFromName, onAnswered, onOpenSettings, onChoose, L }: { h: Handoff; until: string | null; agents: readonly AgentView[]; fromName?: string | undefined; handedFromName?: string | undefined; onAnswered: () => void; onOpenSettings: () => void; onChoose?: ((choice: string) => void) | undefined; L: (k: CopyKey, p?: Record<string, string>) => string }) {
   // Which agent and model ran this reply: the run record (auto-routing picks the model per turn; failover may change
   // the agent), else what the turn was handed to.
   const ranAgentId = h.ran?.agentId ?? h.agentId;
@@ -218,6 +218,10 @@ function HandoffCard({ h, until, agents, fromName, onAnswered, onOpenSettings, o
         <p className="labeo-fallback muted small" role="note" data-testid="labeo-fallback" data-from={h.fallback.from}>
           <LucideIcon name="triangleAlert" size={12} />
           <span>{L('labeo.fallbackNote', { from: fromName ?? h.fallback.from, to: h.agentName })}: {L(FALLBACK_TEXT[h.fallback.reason] ?? 'labeo.fallbackNotReady')}</span>
+        </p>
+      ) : h.handedFrom ? (
+        <p className="labeo-fallback muted small" role="note" data-testid="labeo-handed-from" data-from={h.handedFrom}>
+          <span>{L('labeo.handedFrom', { from: handedFromName ?? h.handedFrom })}</span>
         </p>
       ) : null}
       {h.decisions.length > 0 ? (
@@ -283,7 +287,7 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   /** The user's default model / effort per agent (what a new normal chat starts with); a new Labeo chat starts with them. */
   lastModelByAgent?: Readonly<Record<string, string | null>> | undefined;
   lastEffortByAgent?: Readonly<Record<string, string | null>> | undefined;
-  /** Settings → Agents "Implementation agent": Auto's default agent (its model and effort show on the menu). */
+  /** Settings → Agents "Implementation agent": Auto's fallback agent (its model and effort show on the menu). */
   implementationAgentId?: string | null;
   autoApprovePermissions?: boolean;
   onAutoApprovePermissions?: (v: boolean) => void;
@@ -317,7 +321,7 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
 
   const usable = agents.filter((a) => agentReady(a).ok);
   const autoAgentId = implementationAgent(implementationAgentId, usable.map((a) => a.id)).agentId;
-  // agent 'auto' = Auto (the Implementation agent; each agent runs with its own pick). A model pick selects its agent.
+  // agent 'auto' = Auto (picks a connected AI per message; each agent runs with its own pick). A model pick selects its agent.
   const autoPick = autoAgentId ? pickOf(autoAgentId) : null;
   const choice: ModelChoice = agent === 'auto' || !usable.some((a) => a.id === agent)
     ? { agentId: null, model: null, effort: autoPick?.effort ?? null }
@@ -416,7 +420,7 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
               {it.attachmentNames.length > 0 ? <div className="muted small">📎 {it.attachmentNames.join(', ')}</div> : null}
             </div>
           );
-          if (it.kind === 'handoff') return <HandoffCard key={it.id} h={it} until={untilOf(it)} agents={agents} fromName={it.fallback ? agents.find((a) => a.id === it.fallback!.from)?.displayName : undefined} onAnswered={reload} onOpenSettings={onOpenSettings}
+          if (it.kind === 'handoff') return <HandoffCard key={it.id} h={it} until={untilOf(it)} agents={agents} fromName={it.fallback ? agents.find((a) => a.id === it.fallback!.from)?.displayName : undefined} handedFromName={it.handedFrom ? agents.find((a) => a.id === it.handedFrom)?.displayName : undefined} onAnswered={reload} onOpenSettings={onOpenSettings}
             onChoose={awaitingReply && it === lastHandoff && !busy ? (c) => void send(c) : undefined} L={L} />;
           if (it.kind === 'choice') return <ChoiceCard key={it.id} c={it} chatId={view!.id} onDone={reload} L={L} />;
           if (it.code === 'same-file') return (

@@ -60,7 +60,7 @@ export interface Catalogue {
   /** Settings → Agents usage overview (Labeo-tracked runs only). */
   readonly usageView: Entries<'title' | 'subtitle' | 'rangeLabel' | 'range7d' | 'range1m' | 'range6m' | 'range1y' | 'rangeAll' | 'agentLabel' | 'allAgents' | 'totalTokens' | 'totalCost' | 'topModel' | 'topProject' | 'ofTokens' | 'modelDefault' | 'runs' | 'change' | 'tabsLabel' | 'events' | 'byChat' | 'chats' | 'projects' | 'agent' | 'model' | 'date' | 'mode' | 'tokens' | 'cost' | 'chat' | 'project' | 'lastUsed' | 'modeAuto' | 'modeAsk' | 'unknown' | 'search' | 'noMatch' | 'noRange' | 'pagination' | 'prevPage' | 'nextPage' | 'page' | 'deletedChat' | 'openChat' | 'noProject' | 'sortBy' | 'chart' | 'chartLabel' | 'activity' | 'heatmap' | 'fewer' | 'more' | 'mon' | 'wed' | 'fri' | 'dayTip' | 'dayTipCost' | 'dayTipNone' | 'mostActiveDay' | 'longestStreak' | 'currentStreak' | 'days' | 'dayOne' | 'none' | 'empty' | 'note' | 'chartEmpty' | 'noRuns' | 'viewAgentUsage' | 'loadFailed'>;
   /** The Labeo chat: one chat; each request goes to the agent picked in the composer. */
-  readonly labeo: Entries<'section' | 'newChat' | 'title' | 'prompt' | 'placeholder' | 'replyPlaceholder' | 'auto' | 'you' | 'handoff' | 'handoffNoReason' | 'byMention' | 'byChip' | 'byChoice' | 'byOnly' | 'reused' | 'running' | 'waiting' | 'done' | 'failed' | 'openChat' | 'chatDeleted' | 'routing' | 'choiceTitle' | 'choiceReason' | 'noticeBusy' | 'noticeNoAgent' | 'noticeFailed' | 'explainTitle' | 'explainWhy' | 'explainSteps' | 'explainWatch' | 'delete' | 'sendError' | 'emptyTitle' | 'emptySub' | 'mentionHint' | 'autoDesc' | 'asked' | 'open' | 'childFailed' | 'retry' | 'fallbackNote' | 'fallbackNotInstalled' | 'fallbackNotReady' | 'fallbackUsageLimit' | 'fallbackNotSignedIn' | 'failedOverUsageLimit' | 'failedOverNotSignedIn' | 'failedOverCrashed' | 'blockedUsageLimit' | 'blockedNotSignedIn' | 'openAgentSettings' | 'choices' | 'filesChanged' | 'statusWorking' | 'statusIdle' | 'statusWaiting' | 'timing' | 'sameFile' | 'sameFileUnknown' | 'emptyReply'>;
+  readonly labeo: Entries<'section' | 'newChat' | 'title' | 'prompt' | 'placeholder' | 'replyPlaceholder' | 'auto' | 'you' | 'handoff' | 'handoffNoReason' | 'byMention' | 'byChip' | 'byChoice' | 'byOnly' | 'reused' | 'running' | 'waiting' | 'done' | 'failed' | 'openChat' | 'chatDeleted' | 'routing' | 'choiceTitle' | 'choiceReason' | 'noticeBusy' | 'noticeNoAgent' | 'noticeFailed' | 'explainTitle' | 'explainWhy' | 'explainSteps' | 'explainWatch' | 'delete' | 'sendError' | 'emptyTitle' | 'emptySub' | 'mentionHint' | 'autoDesc' | 'asked' | 'open' | 'childFailed' | 'retry' | 'fallbackNote' | 'handedFrom' | 'fallbackNotInstalled' | 'fallbackNotReady' | 'fallbackUsageLimit' | 'fallbackNotSignedIn' | 'failedOverUsageLimit' | 'failedOverNotSignedIn' | 'failedOverCrashed' | 'blockedUsageLimit' | 'blockedNotSignedIn' | 'openAgentSettings' | 'choices' | 'filesChanged' | 'statusWorking' | 'statusIdle' | 'statusWaiting' | 'timing' | 'sameFile' | 'sameFileUnknown' | 'emptyReply'>;
   readonly ws: Entries<'sidebar' | 'aiRail' | 'aiEmpty' | 'search' | 'noMatch' | 'addProject' | 'newChat' | 'chatPrompt' | 'untitledChat' | 'pinned' | 'active' | 'snoozed' | 'settled' | 'showMore' | 'showLess'
     | 'noActive' | 'working' | 'failed' | 'review' | 'snooze' | 'snoozeHour' | 'snoozeTomorrow' | 'snoozeMonday' | 'unsnooze' | 'snoozedUntil' | 'settle' | 'unsettle'
     | 'rename' | 'pin' | 'unpin' | 'deleteChat' | 'more' | 'chatActions' | 'needsYouIn'
@@ -280,7 +280,7 @@ export const en: Catalogue = {
     emptyTitle: 'What should we work on?',
     emptySub: 'Pick Claude Code, Cursor, or Codex below, or leave it on Auto',
     mentionHint: 'Pick with @claude / @cursor / @codex',
-    autoDesc: 'Your Implementation agent, with the model picked per message',
+    autoDesc: 'Picks a connected AI for each message',
     auto: 'Auto',
     you: 'You',
     handoff: 'Asked {agent}: {reason}',
@@ -298,6 +298,7 @@ export const en: Catalogue = {
     asked: 'Asked {agent}',
     open: 'Open',
     fallbackNote: '{from} unavailable — used {to}',
+    handedFrom: 'Handed off from {from}',
     fallbackNotInstalled: 'not installed',
     fallbackNotReady: 'not ready (check Settings → Agents)',
     fallbackUsageLimit: 'usage limit reached', fallbackNotSignedIn: 'not signed in',
@@ -396,7 +397,7 @@ export const ja: Overlay = {
     emptyTitle: '何をしますか？',
     emptySub: '下で Claude Code、Cursor、Codex を選ぶか、自動のままにしてください',
     mentionHint: '@claude / @cursor / @codex で指定',
-    autoDesc: '実装エージェント。モデルはメッセージごとに選びます',
+    autoDesc: 'メッセージごとに接続中の AI を選びます',
     auto: '自動',
     you: 'あなた',
     handoff: '{agent} に依頼: {reason}',
@@ -414,6 +415,7 @@ export const ja: Overlay = {
     asked: '{agent} に依頼',
     open: '開く',
     fallbackNote: '{from} は使えません — {to} を使いました',
+    handedFrom: '{from}から引き継ぎ',
     fallbackNotInstalled: 'インストールされていません',
     fallbackNotReady: '準備ができていません（設定 → エージェント）',
     failedOverUsageLimit: '{from} が利用上限に達したため、{to} で続けました',
