@@ -10,7 +10,7 @@ import { t } from '../../../shared/copy/catalogue';
 import { AgentMark, Icon } from '../../design-system/icons';
 import { stripGoalNote, type ActivityStore } from './activity-store';
 import { SentAttachments } from './Attachments';
-import { Markdown } from '../../design-system/Markdown';
+import { Markdown, renderInline } from '../../design-system/Markdown';
 import { FileEditRow } from './Approvals';
 
 /** First guess per kind; replaced by the measured height once a row has been on screen. */
@@ -26,7 +26,7 @@ export function UserMessage({ taskId, runId, text, attachments, testId }: {
   return (
     <div className="tl-user" data-testid={testId}>
       {attachments && attachments.length > 0 ? <SentAttachments taskId={taskId} runId={runId} attachments={attachments} /> : null}
-      {text.trim() ? <p className="tl-bubble pre-wrap" data-testid="user-bubble">{text}</p> : null}
+      {text.trim() ? <p className="tl-bubble pre-wrap" data-testid="user-bubble">{renderInline(text)}</p> : null}
     </div>
   );
 }

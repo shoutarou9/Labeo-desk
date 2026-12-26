@@ -32,7 +32,7 @@ let n = 0;
 const adapter = (id: AgentId, name: string, extra: Partial<AgentAdapter> = {}): AgentAdapter =>
   ({ id, displayName: name, mark: 'generic', mentions: [name.toLowerCase()], ...extra }) as unknown as AgentAdapter;
 
-function setup(dbFile: string, opts: { usable?: (id: AgentId) => boolean; unavailable?: (id: AgentId) => Promise<'not-installed' | 'not-ready' | null>; implementationAgent?: string | null; redact?: (text: string) => string; agents?: AgentAdapter[] } = {}) {
+function setup(dbFile: string, opts: { usable?: (id: AgentId) => boolean; unavailable?: (id: AgentId) => Promise<'not-installed' | 'not-ready' | null>; redact?: (text: string) => string; agents?: AgentAdapter[] } = {}) {
   const db: Db = openDatabase(dbFile);
   opened.push(db);
   migrate(db);
@@ -53,7 +53,6 @@ function setup(dbFile: string, opts: { usable?: (id: AgentId) => boolean; unavai
   const labeo = new LabeoChatService({
     uow: uow as never, clock, ids, store: createLabeoChatStore(db),
     adapters: () => agents, usable: opts.usable ?? (() => true), ...(opts.unavailable ? { unavailable: opts.unavailable } : {}), taskView, activity,
-    implementationAgent: () => (opts.implementationAgent === undefined ? B : opts.implementationAgent),
     ...(opts.redact ? { redact: opts.redact } : {}),
   });
   if (!uow.transaction((tx) => tx.projects.get(P))) {
@@ -93,7 +92,7 @@ function setup(dbFile: string, opts: { usable?: (id: AgentId) => boolean; unavai
   return { db, uow, labeo, taskView, finishTurn, failTurn, activity, clock };
 }
 
-const send = async (s: ReturnType<typeof setup>, chatId: string | null, text: string, agent: 'auto' | AgentId = 'auto') => {
+const send = async (s: ReturnType<typeof setup>, chatId: string | null, text: string, agent: AgentId = B) => {
   const r = await s.labeo.send({ chatId, projectId: P, text, attachments: [], attachmentNames: [], agent });
   if (!r.ok) throw new Error(r.error);
   await r.value.done;
@@ -101,12 +100,12 @@ const send = async (s: ReturnType<typeof setup>, chatId: string | null, text: st
 };
 
 describe('Labeo chat', () => {
-  it('Auto falls back to the Implementation agent when no preferred AI is connected, and creates its agent session', async () => {
+  it('the picked agent creates its agent session', async () => {
     const s = setup(path.join(tmp, `a-${++n}.db`));
     const chatId = await send(s, null, 'ボタンの色を直して');
     const view = s.labeo.get(chatId)!;
     const h = view.items.find((i) => i.kind === 'handoff');
-    expect(h).toMatchObject({ agentId: B, agentName: 'Cursor', reason: '', by: 'auto', status: 'running', reused: false });
+    expect(h).toMatchObject({ agentId: B, agentName: 'Cursor', reason: '', by: 'chip', status: 'running', reused: false });
     // The child is an ordinary chat of that agent, and the sidebar lists it under its Labeo chat.
     const childId = (h as { childTaskId: TaskId }).childTaskId;
     expect(s.taskView.get(childId)?.task.agentId).toBe(B);
@@ -117,7 +116,7 @@ describe('Labeo chat', () => {
   it('names the sidebar files in the agent instruction and keeps the typed message', async () => {
     const s = setup(path.join(tmp, `f-${++n}.db`));
     const r = await s.labeo.send({
-      chatId: null, projectId: P, text: '色を変えて', attachments: [], attachmentNames: [], agent: 'auto',
+      chatId: null, projectId: P, text: '色を変えて', attachments: [], attachmentNames: [], agent: B,
       files: ['src/Button.tsx', '../secret', 'src/button.css'],
     });
     if (!r.ok) throw new Error(r.error);
@@ -150,26 +149,20 @@ describe('Labeo chat', () => {
     expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).toMatchObject({ reused: true, model: 'composer-3' });
   });
 
-  it('Auto ignores a model picked earlier: a new child runs on the default, and a reused child drops the old pick', async () => {
+  it('a remembered model pick is applied to the picked agent, including a reused child', async () => {
     const s = setup(path.join(tmp, `ma-${++n}.db`));
-    // Auto with a remembered Cursor pick (as the composer sends it): Auto's agent is Cursor, which runs on its default.
-    const r = await s.labeo.send({ chatId: null, projectId: P, text: 'ボタンの色を直して', attachments: [], attachmentNames: [], agent: 'auto', models: { [B]: { model: 'grok-4.7', effort: null } } });
+    const r = await s.labeo.send({ chatId: null, projectId: P, text: 'ボタンの色を直して', attachments: [], attachmentNames: [], agent: B, models: { [B]: { model: 'grok-4.7', effort: null } } });
     if (!r.ok) throw new Error(r.error);
     await r.value.done;
     const chatId = r.value.chatId;
     const childId = s.labeo.list()[0]!.childTaskIds[0]!;
-    expect(s.taskView.get(childId)!.task.model ?? null).toBeNull();
-    expect(s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff')).not.toHaveProperty('model');
+    expect(s.taskView.get(childId)!.task.model).toBe('grok-4.7');
+    expect(s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ model: 'grok-4.7' });
 
-    // A manual turn on Cursor with the pick, then back to Auto: the session's model is cleared again.
     s.finishTurn(childId, 'Done.');
     await send(s, chatId, '枠線も', B);
     expect(s.taskView.get(childId)!.task.model).toBe('grok-4.7');
-    s.finishTurn(childId, 'Done.');
-    await send(s, chatId, '影も付けて');
-    expect(s.taskView.get(childId)!.task.model ?? null).toBeNull();
-    expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).toMatchObject({ reused: true, by: 'auto' });
-    expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).not.toHaveProperty('model');
+    expect(s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1)).toMatchObject({ reused: true, by: 'chip', model: 'grok-4.7' });
   });
 
   it('a follow-up to the same agent reuses the same child chat; the answer and explain card show in the Labeo chat', async () => {
@@ -242,67 +235,31 @@ describe('Labeo chat', () => {
     expect(msg).toContain('Recent messages:');
   });
 
-  it('an automatic retry does not put the failed turn into the note', async () => {
-    const s = setup(path.join(tmp, `hf-${++n}.db`));
-    const chatId = await send(s, null, '色を直す。');
-    const first = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff') as { childTaskId: TaskId };
-    s.finishTurn(first.childTaskId, 'Done.\n\n```labeo-explain\n{"what":"Button colour updated","why":null,"steps":[],"watchOut":null}\n```');
-    await send(s, chatId, 'もう一つ直して');
-    const second = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { childTaskId: TaskId };
-    await s.failTurn(second.childTaskId, { kind: 'quota-exhausted' });
-    const retry = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { agentId: AgentId; childTaskId: TaskId };
-    expect(retry.agentId).toBe(A);
-    const instruction = s.taskView.get(retry.childTaskId)!.task.instruction;
-    expect(instruction.startsWith('もう一つ直して')).toBe(true);
-    expect(instruction).toContain('Cursor: Button colour updated');
-    expect(instruction).not.toContain('The last turn failed.');
-    expect(instruction).not.toContain('(no reply)');
-  });
-
   it('a different agent gets its own child chat', async () => {
     const s = setup(path.join(tmp, `c-${++n}.db`));
     const chatId = await send(s, null, 'fix the button');
     await send(s, chatId, '@claude explain the design');
     const hs = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff') as { agentId: AgentId; by: string; childTaskId: TaskId }[];
-    expect(hs.map((x) => [x.agentId, x.by])).toEqual([[B, 'auto'], [A, 'mention']]);
+    expect(hs.map((x) => [x.agentId, x.by])).toEqual([[B, 'chip'], [A, 'mention']]);
     expect(new Set(hs.map((x) => x.childTaskId)).size).toBe(2);
     expect(s.labeo.list()[0]!.childTaskIds).toHaveLength(2);
   });
 
-  it('a choice card left in an older chat still works: picking an agent hands off once', async () => {
+  it('an older chat with a leftover choice card still opens, and the card is ignored', async () => {
     const s = setup(path.join(tmp, `d-${++n}.db`));
     const store = createLabeoChatStore(s.db);
     store.put({ id: 'old', projectId: P, title: 'hmm', createdAt: at, updatedAt: at, entries: [
       { kind: 'user', id: 'u1', at, text: 'hmm', attachmentNames: [] },
       { kind: 'choice', id: 'c1', at, userEntryId: 'u1', reason: 'どちらとも', text: 'hmm', attachments: [], options: [A, B], resolved: null },
     ] });
-    expect(s.labeo.list()[0]!.needsYou).toBe(true);
-    expect(await s.labeo.choose('old', 'c1', A)).toBe(true);
-    expect(await s.labeo.choose('old', 'c1', B)).toBe(false); // answered once
-    expect(s.labeo.get('old')!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: A, by: 'choice' });
+    expect(s.labeo.get('old')!.items.map((i) => i.kind)).toEqual(['user']);
+    expect(s.labeo.list()[0]!.needsYou).toBe(false);
   });
 
-  describe('Auto → pickAutoAgent, else the Implementation agent', () => {
-    it('goes to the saved agent when no preferred AI is connected', async () => {
-      const s = setup(path.join(tmp, `ia-${++n}.db`), { implementationAgent: A });
-      const chatId = await send(s, null, 'hmm');
-      const items = s.labeo.get(chatId)!.items;
-      expect(items.some((i) => i.kind === 'choice')).toBe(false);
-      expect(items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: A, by: 'auto' });
-      expect(s.labeo.list()[0]!.needsYou).toBe(false);
-    });
-    it('setting empty → the first agent', async () => {
-      const s = setup(path.join(tmp, `ic-${++n}.db`), { implementationAgent: null });
-      const chatId = await send(s, null, 'hmm');
-      expect(s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: A, by: 'auto' });
-    });
-    it('no agent can run → a notice, no card', async () => {
-      const s = setup(path.join(tmp, `ie-${++n}.db`), { unavailable: async () => 'not-ready' });
-      const chatId = await send(s, null, 'hmm');
-      const items = s.labeo.get(chatId)!.items;
-      expect(items.some((i) => i.kind === 'choice')).toBe(false);
-      expect(items.at(-1)).toMatchObject({ kind: 'notice', code: 'no-agent' });
-    });
+  it('no agent can run → a notice', async () => {
+    const s = setup(path.join(tmp, `ie-${++n}.db`), { unavailable: async () => 'not-ready' });
+    const chatId = await send(s, null, 'hmm');
+    expect(s.labeo.get(chatId)!.items.at(-1)).toMatchObject({ kind: 'notice', code: 'no-agent' });
   });
 
   it('a busy child chat is not interrupted', async () => {
@@ -337,7 +294,6 @@ describe('Labeo chat', () => {
       expect(hs).toHaveLength(2);
       expect(hs[1]).toMatchObject({ agentId: B, childTaskId: childId, by: 'reply', runIndex: 1, status: 'running' });
       expect(hs[0]).toMatchObject({ status: 'done', question: null }); // the question stays as a normal message
-      expect(s.labeo.get(chatId)!.items.some((i) => i.kind === 'choice')).toBe(false);
       const msg = nextMessage(s, childId);
       expect(msg.startsWith('ブラウザ操作で')).toBe(true);
       expect(msg).toContain('> どんな自動化をしたいですか？');
@@ -391,19 +347,18 @@ describe('Labeo chat', () => {
     });
   });
 
-  it('Auto skips an agent that cannot run and gives the turn to one that can', async () => {
+  it('when the picked agent cannot run, another agent takes the turn with a fallback note', async () => {
     const s = setup(path.join(tmp, `fb-${++n}.db`), { unavailable: async (id: AgentId) => (id === B ? 'not-ready' : null) });
     const chatId = await send(s, null, 'ボタンの色を直して');
     const h = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff');
-    expect(h).toMatchObject({ agentId: A, by: 'auto' });
-    expect(h).not.toHaveProperty('fallback');
+    expect(h).toMatchObject({ agentId: A, by: 'chip', fallback: { from: B, reason: 'not-ready' } });
   });
 
-  it('a stale "not usable" no longer drops the agent from Auto when the fresh check says it can run', async () => {
+  it('a stale "not usable" does not drop the picked agent when the fresh check says it can run', async () => {
     const s = setup(path.join(tmp, `st-${++n}.db`), { usable: (id: AgentId) => id !== B, unavailable: async () => null });
     const chatId = await send(s, null, 'ボタンの色を直して');
     const h = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff');
-    expect(h).toMatchObject({ agentId: B, by: 'auto' });
+    expect(h).toMatchObject({ agentId: B, by: 'chip' });
     expect(h).not.toHaveProperty('fallback');
   });
 
@@ -411,43 +366,41 @@ describe('Labeo chat', () => {
     type HandoffItem = Extract<ReturnType<LabeoChatService['get']> & object, { items: unknown }>['items'][number] & { kind: 'handoff' };
     const handoffs = (s: ReturnType<typeof setup>, chatId: string) => s.labeo.get(chatId)!.items.filter((i): i is HandoffItem => i.kind === 'handoff');
 
-    it('Auto: a run that hits the usage limit shows it on that turn and the turn goes to the other agent with the fallback note', async () => {
+    it('a run that hits the usage limit shows it on that turn and does not switch agents', async () => {
       const s = setup(path.join(tmp, `ul-${++n}.db`));
-      const chatId = await send(s, null, 'ボタンの色を直して'); // Auto's agent is B
+      const chatId = await send(s, null, 'ボタンの色を直して');
       const first = handoffs(s, chatId)[0]!;
-      expect(first).toMatchObject({ agentId: B, by: 'auto' });
+      expect(first).toMatchObject({ agentId: B, by: 'chip' });
       await s.failTurn(first.childTaskId, { kind: 'quota-exhausted' });
-      const [failed, retry] = handoffs(s, chatId);
-      expect(failed).toMatchObject({ agentId: B, status: 'failed', blocked: 'usage-limit' });
-      expect(retry).toMatchObject({ agentId: A, by: 'auto', userEntryId: first.userEntryId, fallback: { from: B, reason: 'usage-limit' } });
-      // The next Auto turn skips B while it is blocked and goes to A.
-      await send(s, chatId, 'もう一つ直して');
-      expect(handoffs(s, chatId).at(-1)).toMatchObject({ agentId: A, by: 'auto' });
+      const all = handoffs(s, chatId);
+      expect(all).toHaveLength(1);
+      expect(all[0]).toMatchObject({ agentId: B, status: 'failed', blocked: 'usage-limit' });
     });
 
-    it('Auto: a rate limit counts as a usage limit too', async () => {
+    it('a rate limit counts as a usage limit too', async () => {
       const s = setup(path.join(tmp, `rl-${++n}.db`));
       const chatId = await send(s, null, 'ボタンの色を直して');
       await s.failTurn(handoffs(s, chatId)[0]!.childTaskId, { kind: 'rate-limited', retryAfter: null });
-      expect(handoffs(s, chatId)[1]).toMatchObject({ agentId: A, fallback: { from: B, reason: 'usage-limit' } });
+      expect(handoffs(s, chatId)).toHaveLength(1);
+      expect(handoffs(s, chatId)[0]).toMatchObject({ blocked: 'usage-limit' });
     });
 
-    it('Auto: a run blocked because the agent is not signed in says so and falls back the same way', async () => {
+    it('a run blocked because the agent is not signed in says so and does not switch agents', async () => {
       const s = setup(path.join(tmp, `ns-${++n}.db`));
       const chatId = await send(s, null, 'ボタンの色を直して');
       await s.failTurn(handoffs(s, chatId)[0]!.childTaskId, { kind: 'auth-required', loginHint: 'agent.auth.signInAgain' });
-      const [failed, retry] = handoffs(s, chatId);
-      expect(failed).toMatchObject({ status: 'failed', blocked: 'not-signed-in' });
-      expect(retry).toMatchObject({ agentId: A, fallback: { from: B, reason: 'not-signed-in' } });
+      const all = handoffs(s, chatId);
+      expect(all).toHaveLength(1);
+      expect(all[0]).toMatchObject({ status: 'failed', blocked: 'not-signed-in' });
     });
 
-    it('a replayed failure event does not retry the turn twice', async () => {
+    it('a replayed failure event does not add another turn', async () => {
       const s = setup(path.join(tmp, `rp-${++n}.db`));
       const chatId = await send(s, null, 'ボタンの色を直して');
       const child = handoffs(s, chatId)[0]!.childTaskId;
       const { runId, state } = await s.failTurn(child, { kind: 'quota-exhausted' });
       await s.labeo.runEnded(child, runId, state);
-      expect(handoffs(s, chatId)).toHaveLength(2);
+      expect(handoffs(s, chatId)).toHaveLength(1);
     });
 
     it('an agent the user picked on the chip is not switched: the turn shows the note only', async () => {
@@ -472,7 +425,7 @@ describe('Labeo chat', () => {
       expect(last).not.toHaveProperty('fallback');
     });
 
-    it('a later successful run of that agent lifts the block for Auto', async () => {
+    it('a later successful run of that agent lifts the block', async () => {
       const s = setup(path.join(tmp, `ok-${++n}.db`));
       const chatId = await send(s, null, 'ボタンの色を直して');
       const child = handoffs(s, chatId)[0]!.childTaskId;
@@ -480,7 +433,6 @@ describe('Labeo chat', () => {
       const runs = s.uow.transaction((tx) => tx.tasks.get(child)!.runIds);
       await s.labeo.runEnded(child, runs.at(-1)!, { status: 'succeeded', since: at, result: { kind: 'no-changes' }, sessionRef: null, usage: null } as never);
       await send(s, chatId, 'もう一つ直して');
-      // Routed to B again (no fallback to A); B's own failed child then answers with its usual notice or a handoff.
       const last = s.labeo.get(chatId)!.items.at(-1)!;
       expect(last).toMatchObject({ agentId: B });
       expect(last).not.toHaveProperty('fallback');
@@ -515,7 +467,7 @@ describe('Labeo chat', () => {
     expect(h.timing!.totalMs).toBeGreaterThan(0);
   });
 
-  it('Auto switches AI and passes the handoff note; coming back resumes the first AI with the note', async () => {
+  it('switching AI passes the handoff note; coming back resumes the first AI with the note', async () => {
     const CLAUDE = 'claude-code' as AgentId;
     const CODEX = 'codex-cli' as AgentId;
     const CURSOR = 'cursor-cli' as AgentId;
@@ -526,14 +478,14 @@ describe('Labeo chat', () => {
       adapter(CURSOR, 'Cursor', { mentions: ['cursor'] }),
       adapter(GROK, 'Grok', { mentions: ['grok'] }),
     ];
-    const s = setup(path.join(tmp, `ax-${++n}.db`), { agents: four, implementationAgent: CURSOR });
-    const chatId = await send(s, null, 'ボタンの色を直して');
+    const s = setup(path.join(tmp, `ax-${++n}.db`), { agents: four });
+    const chatId = await send(s, null, 'ボタンの色を直して', CODEX);
     const first = s.labeo.get(chatId)!.items.find((i) => i.kind === 'handoff') as { agentId: AgentId; childTaskId: TaskId; by: string; handedFrom?: AgentId };
-    expect(first).toMatchObject({ agentId: CODEX, by: 'auto' });
+    expect(first).toMatchObject({ agentId: CODEX, by: 'chip' });
     expect(first).not.toHaveProperty('handedFrom');
     s.finishTurn(first.childTaskId, 'Fixed.\n\n```labeo-explain\n{"what":"Button colour updated","why":null,"steps":[],"watchOut":null}\n```');
 
-    await send(s, chatId, 'この方針で設計を相談したい');
+    await send(s, chatId, 'この方針で設計を相談したい', CLAUDE);
     const second = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { agentId: AgentId; childTaskId: TaskId; handedFrom?: AgentId; reused: boolean };
     expect(second).toMatchObject({ agentId: CLAUDE, handedFrom: CODEX, reused: false });
     const toClaude = s.taskView.get(second.childTaskId)!.task.instruction;
@@ -541,7 +493,7 @@ describe('Labeo chat', () => {
     expect(toClaude).toContain('Codex: Button colour updated');
     s.finishTurn(second.childTaskId, 'Reviewed.\n\n```labeo-explain\n{"what":"Design reviewed","why":null,"steps":[],"watchOut":null}\n```');
 
-    await send(s, chatId, 'これは何？');
+    await send(s, chatId, 'これは何？', GROK);
     const third = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { agentId: AgentId; childTaskId: TaskId; handedFrom?: AgentId };
     expect(third).toMatchObject({ agentId: GROK, handedFrom: CLAUDE });
     const toGrok = s.taskView.get(third.childTaskId)!.task.instruction;
@@ -549,7 +501,7 @@ describe('Labeo chat', () => {
     expect(toGrok).toContain('Claude: Design reviewed');
     s.finishTurn(third.childTaskId, 'A button.');
 
-    await send(s, chatId, '設計の続きをレビューして');
+    await send(s, chatId, '設計の続きをレビューして', CLAUDE);
     const back = s.labeo.get(chatId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { agentId: AgentId; childTaskId: TaskId; reused: boolean; handedFrom?: AgentId };
     expect(back).toMatchObject({ agentId: CLAUDE, childTaskId: second.childTaskId, reused: true, handedFrom: GROK });
     const resume = (s.taskView.get(second.childTaskId)!.task.state as { next: { message: string } }).next.message;
@@ -558,38 +510,29 @@ describe('Labeo chat', () => {
     expect(resume).toContain('Recent messages:');
   });
 
-  it('Auto connection sets never send work to a disconnected AI, and Grok gets the handoff every time it takes over', async () => {
+  it('Grok gets the handoff every time it takes over', async () => {
     const CLAUDE = 'claude-code' as AgentId;
-    const CODEX = 'codex-cli' as AgentId;
     const GROK = 'grok-api' as AgentId;
     const claudeA = adapter(CLAUDE, 'Claude', { mentions: ['claude'] });
-    const codexA = adapter(CODEX, 'Codex', { mentions: ['codex'] });
     const grokA = adapter(GROK, 'Grok', { mentions: ['grok'] });
 
-    const only = setup(path.join(tmp, `c1-${++n}.db`), { agents: [claudeA], implementationAgent: CLAUDE });
-    const onlyId = await send(only, null, 'ログイン画面を実装して');
-    expect(only.labeo.get(onlyId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: CLAUDE, by: 'only-agent' });
+    const only = setup(path.join(tmp, `c1-${++n}.db`), { agents: [claudeA] });
+    const onlyId = await send(only, null, 'ログイン画面を実装して', CLAUDE);
+    expect(only.labeo.get(onlyId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: CLAUDE, by: 'chip' });
 
-    const cc = setup(path.join(tmp, `c2-${++n}.db`), { agents: [claudeA, codexA], implementationAgent: CLAUDE });
-    const ccId = await send(cc, null, 'ログイン画面を実装して');
-    expect(cc.labeo.get(ccId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: CODEX });
-    cc.finishTurn((cc.labeo.get(ccId)!.items.find((i) => i.kind === 'handoff') as { childTaskId: TaskId }).childTaskId, 'Done.');
-    await send(cc, ccId, '3行で要約して');
-    expect(cc.labeo.get(ccId)!.items.filter((i) => i.kind === 'handoff').at(-1)).toMatchObject({ agentId: CLAUDE, handedFrom: CODEX });
-
-    const cg = setup(path.join(tmp, `c3-${++n}.db`), { agents: [claudeA, grokA], implementationAgent: CLAUDE });
-    const cgId = await send(cg, null, 'ログイン画面を実装して');
+    const cg = setup(path.join(tmp, `c3-${++n}.db`), { agents: [claudeA, grokA] });
+    const cgId = await send(cg, null, 'ログイン画面を実装して', CLAUDE);
     expect(cg.labeo.get(cgId)!.items.find((i) => i.kind === 'handoff')).toMatchObject({ agentId: CLAUDE });
     cg.finishTurn((cg.labeo.get(cgId)!.items.find((i) => i.kind === 'handoff') as { childTaskId: TaskId }).childTaskId, 'Built.');
-    await send(cg, cgId, '3行で要約して');
+    await send(cg, cgId, '3行で要約して', GROK);
     const grokTurn = cg.labeo.get(cgId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { agentId: AgentId; childTaskId: TaskId };
     expect(grokTurn.agentId).toBe(GROK);
     expect(cg.taskView.get(grokTurn.childTaskId)!.task.instruction).toContain('Continue from this handoff note.');
     expect(cg.taskView.get(grokTurn.childTaskId)!.task.instruction).toContain('Recent messages:');
     cg.finishTurn(grokTurn.childTaskId, 'Summary.');
-    await send(cg, cgId, 'このコードの原因を調査して');
+    await send(cg, cgId, 'このコードの原因を調査して', CLAUDE);
     cg.finishTurn((cg.labeo.get(cgId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { childTaskId: TaskId }).childTaskId, 'Looked.');
-    await send(cg, cgId, 'これってどういう意味？');
+    await send(cg, cgId, 'これってどういう意味？', GROK);
     const grokAgain = cg.labeo.get(cgId)!.items.filter((i) => i.kind === 'handoff').at(-1) as { agentId: AgentId; childTaskId: TaskId; reused: boolean };
     expect(grokAgain).toMatchObject({ agentId: GROK, reused: true });
     const grokFollow = (cg.taskView.get(grokAgain.childTaskId)!.task.state as { next: { message: string } }).next.message;

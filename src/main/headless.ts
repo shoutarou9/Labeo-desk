@@ -260,8 +260,8 @@ export function composeHeadless(o: HeadlessOptions) {
     uow, clock, ids, store: chatStore,
     adapters: () => [...registry.values()],
     usable: (id) => { const a = agentPanel.list().find((x) => x.id === id)?.availability; return !a || a.status === 'ready'; },
-    // Per turn: a cached "not ready" is re-probed before Auto gives up on the agent (the cache is only refreshed when
-    // the renderer asks, so a slow or failed first probe would otherwise drop the agent from Auto for the session).
+    // Per turn: a cached "not ready" is re-probed before giving up on the agent (the cache is only refreshed when
+    // the renderer asks, so a slow or failed first probe would otherwise drop the agent for the session).
     unavailable: async (id) => {
       const now = () => agentPanel.list().find((x) => x.id === id)?.availability ?? null;
       if (now() && now()!.status !== 'ready') await agentPanel.refresh(id).catch(() => {});
@@ -272,7 +272,6 @@ export function composeHeadless(o: HeadlessOptions) {
     ...(o.rustRunStart ? { rustRunStart: o.rustRunStart } : {}),
     ...(o.onSaveError ? { onSaveError: o.onSaveError } : {}),
     answer: (decisionId, answer) => taskView.answer(decisionId, answer),
-    implementationAgent: () => uiPrefs.get().implementationAgent ?? null,
     redact: (text) => redactor.redact(text),
   });
   // Turns the user once wrote directly in a routed child chat move into the Labeo chat (idempotent, nothing deleted).

@@ -55,7 +55,7 @@ describe('shared chat layout', () => {
     cleanup();
     render(<LabeoChatView chatId={null} project={PROJECT} agents={AGENTS} onCreated={() => {}} />);
     const labeo = frame(screen.getByTestId('labeo-chat'));
-    expect(agent.content).toBe('820px');
+    expect(agent.content).toBe('900px');
     expect(labeo.content).toBe(agent.content);
     expect(labeo.composerColumn).toBe(agent.composerColumn);
     expect(labeo.composerParent).toBe(agent.composerParent);
@@ -70,6 +70,15 @@ describe('shared chat layout', () => {
     render(<TaskDetailView taskId="t1" onBack={() => {}} breadcrumb={<ThreadBreadcrumb project="shop" chat="Chat" onOpenChat={() => {}} />} />);
     const view = await screen.findByTestId('task-detail');
     expect(view.firstElementChild?.getAttribute('data-testid')).toBe('thread-breadcrumb');
-    expect(frame(view).content).toBe('820px');
+    expect(frame(view).content).toBe('900px');
+  });
+
+  it('a non-empty chat puts the thread and the composer on separate grid rows, with a transparent dock', () => {
+    expect(CSS).toMatch(/\.task-view\.chat-layout:not\(\.is-empty\) \{[^}]*grid-template-rows: auto auto minmax\(0, 1fr\) auto/);
+    expect(CSS).toMatch(/\.task-view\.chat-layout:not\(\.is-empty\) > \.labeo-thread,\s*\.task-view\.chat-layout:not\(\.is-empty\) > \.timeline-wrap \{ grid-row: 3;/);
+    expect(CSS).toMatch(/\.task-view\.chat-layout:not\(\.is-empty\) > \.composer-dock \{[^}]*grid-row: 4;[^}]*padding-top: var\(--space-3\)/);
+    expect(CSS).not.toMatch(/\.task-view\.chat-layout:not\(\.is-empty\) > \.composer-dock \{[^}]*background:/);
+    expect(CSS).toMatch(/mask-image: linear-gradient\(to bottom, transparent, #000 48px, #000 calc\(100% - 32px\), transparent\)/);
+    expect(CSS).not.toMatch(/anchor-size\(--composer-dock height\)/);
   });
 });

@@ -71,14 +71,14 @@ function setup() {
     activity, checkpoints, seen: createTaskSeenStore(db), org: createTaskOrganizationStore(db),
     capabilitiesOf: () => null, release: async () => {}, kick: () => {},
   } as never);
-  const labeo = new LabeoChatService({ uow: uow as never, clock, ids, store, adapters: () => agents, usable: () => true, taskView, activity, implementationAgent: () => A });
+  const labeo = new LabeoChatService({ uow: uow as never, clock, ids, store, adapters: () => agents, usable: () => true, taskView, activity });
   uow.transaction((tx) => tx.projects.put({
     id: P, name: 'proj', repoRoot: project as AbsolutePath, hasGit: true, defaultBaseBranch: 'main' as BranchName, ruleSetIds: [],
     workspaceSetup: { copyIgnoredFiles: [], setupCommand: null }, preview: { kind: 'none' }, folderGrants: [], createdAt: at,
   } as unknown as Project, null));
 
   const send = async (chatId: string | null, text: string) => {
-    const r = await labeo.send({ chatId, projectId: P, text, attachments: [], attachmentNames: [], agent: 'auto' });
+    const r = await labeo.send({ chatId, projectId: P, text, attachments: [], attachmentNames: [], agent: A });
     if (!r.ok) throw new Error(r.error);
     await r.value.done;
     return r.value.chatId;

@@ -2171,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "labeo-tauri"
-version = "0.1.13"
+version = "0.1.15"
 dependencies = [
  "aes-gcm",
  "keyring",

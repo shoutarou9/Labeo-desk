@@ -7,7 +7,14 @@ const upsert = 'INSERT INTO settings (key, doc) VALUES (?, ?) ON CONFLICT(key) D
 const PREFIX = 'labeo-chat:';
 
 export function createLabeoChatStore(db: Db): LabeoChatStore {
-  const parse = (doc: string): LabeoChat | null => { try { return JSON.parse(doc) as LabeoChat; } catch { return null; } };
+  const parse = (doc: string): LabeoChat | null => {
+    try {
+      const c = JSON.parse(doc) as LabeoChat;
+      if (!c || typeof c !== 'object' || typeof c.id !== 'string') return null;
+      // Older chats may lack entries or still hold choice cards; keep the document readable.
+      return { ...c, entries: Array.isArray(c.entries) ? c.entries : [] };
+    } catch { return null; }
+  };
   return {
     list() {
       const rows = db.prepare("SELECT doc FROM settings WHERE key LIKE 'labeo-chat:%'").all() as { doc: string }[];

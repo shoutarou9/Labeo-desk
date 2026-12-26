@@ -1,6 +1,6 @@
 // The left rail: the app mark, then each opened folder with that folder's chats (newest first).
 // One folder is expanded at a time, and that expansion follows the active folder.
-// Settings stays at the bottom. Agents are not listed here.
+// Settings and Git sit as icons at the bottom, Settings first. Agents are not listed here.
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { UpdateStatus } from '../../../shared/ipc/contract';
 import { t } from '../../../shared/copy/catalogue';
@@ -192,7 +192,6 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
           })}
         </div>
       </div>
-      <GitPanel projectId={activeFolderId} />
       <div className="ai-rail-foot">
         <button
           type="button"
@@ -203,9 +202,9 @@ export function AiRail({ folders, tree, activeFolderId, currentChatId, now, onOp
           title={`${t('nav.settings')} (Ctrl+,)`}
           data-testid="nav-settings"
         >
-          <LucideIcon name="gear" size={14} strokeWidth={1.75} />
-          <span className="ai-rail-name">{t('nav.settings')}</span>
+          <LucideIcon name="gear" size={16} strokeWidth={1.75} />
         </button>
+        <GitPanel projectId={activeFolderId} />
       </div>
       {menu?.kind === 'folder' ? (
         <Menu

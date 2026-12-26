@@ -133,6 +133,13 @@ const SCENARIOS: Record<string, (instruction: string) => Promise<void>> = {
   },
   async 'after-finished'() { text('first'); result('done'); text('a second turn the CLI started on its own'); result('again'); await hang(); },
   async crash() { text('about to crash'); process.exit(3); },
+  /** Reply already shown, then tools aborted: the SDK reports error_during_execution / aborted_tools. */
+  async 'aborted-tools'() {
+    text('Here is the answer.');
+    out({ ...RESULT, subtype: 'error_during_execution', is_error: true, result: '', errors: ['aborted_tools'], terminal_reason: 'aborted_tools', session_id: sessionId, uuid: `u-${++seq}` });
+  },
+  /** Reply already shown, then the stream ends with a clean process exit and no result. */
+  async 'text-then-clean-exit'() { text('Here is the answer.'); process.exit(0); },
   async hang() { onInterrupt = () => { result('Request interrupted by user', 'error_during_execution', true); }; await hang(); },
   async 'hang-ignore-interrupt'() { onInterrupt = () => {}; await hang(); },
   async approval() {

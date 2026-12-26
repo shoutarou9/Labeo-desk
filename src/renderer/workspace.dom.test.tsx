@@ -351,6 +351,20 @@ describe('split sessions', () => {
     expect(screen.getByTestId('split-toggle')).toBeTruthy();
   });
 
+  it('does not start a chat drag from the title bar of a single pane', async () => {
+    const labeo = [{ id: 'L1', projectId: 'p1', title: 'Landing page', updatedAt: T2, childTaskIds: [], needsYou: true }];
+    await boot({ labeo });
+    fireEvent.click(within(screen.getByTestId('ai-rail')).getAllByTestId('ai-rail-chat')[0]!);
+    await screen.findByTestId('labeo-chat');
+    fireEvent.pointerDown(screen.getByTestId('topbar'), { button: 0, clientX: 240, clientY: 20 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 400, clientY: 200 });
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    fireEvent.pointerDown(screen.getByTestId('chat-switch'), { button: 0, clientX: 240, clientY: 20 });
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 400, clientY: 200 });
+    expect(screen.queryByTestId('drag-ghost')).toBeNull();
+    fireEvent.pointerUp(window, { clientX: 400, clientY: 200 });
+  });
+
   it('shows a half-pane or full-pane drop hint, and hides it off-pane or on the same chat', async () => {
     const labeo = [{ id: 'L1', projectId: 'p1', title: 'Landing page', updatedAt: T2, childTaskIds: [], needsYou: true }];
     await boot({ labeo });

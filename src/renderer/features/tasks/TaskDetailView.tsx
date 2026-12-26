@@ -155,19 +155,16 @@ function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending, autoApp
   const last = d.runs.at(-1);
   const lastPre = legacy(last)?.preRun;
   const mode = !lastPre ? null : lastPre.commands?.kind === 'none' ? t('ws.modeNoCommands') : lastPre.liveApprovals ? t('ws.modeAsks') : t('ws.modeFixed');
-  // Every connected agent's models in one menu (the session's agent is always listed).
+  // Every agent in one menu (the session's agent is always listed). Disconnected ones stay visible but blocked.
   const [agents, setAgents] = useState<readonly AgentView[]>([]);
   useEffect(() => { let alive = true; void call('agents:list', { refresh: false }).then((l) => { if (alive) setAgents(Array.isArray(l) ? l : []); }, () => {}); return () => { alive = false; }; }, []);
-  const connected = agents.filter((a) => a.id === d.task.agentId || a.id === d.runs.at(-1)?.ran?.agentId || a.availability === null || a.availability.status === 'ready');
   // The session's agent is always listed, even before agents:list answers (its models come from the task).
-  const listed: readonly AgentView[] = connected.some((a) => a.id === d.task.agentId) ? connected
-    : [{ id: d.task.agentId, displayName: d.summary.agentName, mark: d.summary.agentMark, models: d.models } as AgentView, ...connected];
+  const listed: readonly AgentView[] = agents.some((a) => a.id === d.task.agentId) ? agents
+    : [{ id: d.task.agentId, displayName: d.summary.agentName, mark: d.summary.agentMark, models: d.models, availability: { status: 'ready' }, auth: { mode: 'api-key' } } as AgentView, ...agents];
   // No switching while a turn runs or waits: the pick applies to the next message, once the reply has finished.
   // The agent whose session the next message continues: the last run's (failover may have moved it), unless a pick of
   // another agent is pending.
   const sessionAgent = d.task.agentSwitch ? d.task.agentId : d.runs.at(-1)?.ran?.agentId ?? d.task.agentId;
-  // The agent the chat's session already runs on: Auto keeps it (picking Auto cancels a pending switch).
-  const ranAgent = d.runs.at(-1)?.ran?.agentId ?? d.task.agentId;
   const running = d.task.state.status === 'queued' || d.task.state.status === 'running' || d.task.state.status === 'needs-decision';
   const [model, setModel] = useState<string | null>(d.task.model ?? null);
   useEffect(() => setModel(d.task.model ?? null), [d.task.model]);
@@ -186,11 +183,9 @@ function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending, autoApp
     onModelPicked?.(agentId, id);
     void call('tasks:set-agent-model', { taskId: d.task.id, agentId, model: id }).then((ok) => { if (!ok) setModel(d.task.model ?? null); }, () => setModel(d.task.model ?? null)).finally(onDone);
   };
-  // Model null on the session's own agent = Auto; otherwise the picked agent + model.
-  const choice: ModelChoice = model === null && !d.task.agentSwitch ? { agentId: null, model: null, effort } : { agentId: sessionAgent, model, effort };
+  const choice: ModelChoice = { agentId: sessionAgent, model, effort };
   const pickChoice = (c: ModelChoice) => {
-    if (c.agentId === null && (choice.agentId !== null)) pickAgentModel(ranAgent, null);
-    else if (c.agentId !== null && (c.agentId !== choice.agentId || c.model !== choice.model)) pickAgentModel(c.agentId, c.model);
+    if (c.agentId !== choice.agentId || c.model !== choice.model) pickAgentModel(c.agentId, c.model);
     else if (c.effort !== choice.effort) pickEffort(c.effort);
   };
   // While a live run waits on a question, typing a reply turns the stop button into send.
@@ -214,15 +209,15 @@ function Composer({ d, onDone, onModelPicked, onEffortPicked, onPending, autoApp
   return (
     <form className={`composer composer-line${blocked !== null ? ' off' : ''}`} onSubmit={(e) => { e.preventDefault(); send(); }} onDragOver={att.onDragOver} onDrop={(e) => { if (blocked === null) att.onDrop(e); else e.preventDefault(); }} aria-label={t('ws.composer')} data-testid="composer">
       <ComposerAttachments a={att} />
+      <textarea
+        ref={box} data-composer rows={1} value={msg} disabled={blocked !== null || busy} placeholder={blocked || (question ? t('labeo.replyPlaceholder') : d.runs.length > 0 ? t('ws.composerFollowUp') : t('ws.composerPlaceholder'))} aria-label={t('controls.followUp')}
+        onChange={(e) => setMsg(e.target.value)} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+        data-testid="follow-up-text"
+      />
       <div className="composer-bar">
         <AttachButton onClick={() => void att.pick()} disabled={blocked !== null || busy} />
-        <textarea
-          ref={box} data-composer rows={1} value={msg} disabled={blocked !== null || busy} placeholder={blocked || (question ? t('labeo.replyPlaceholder') : d.runs.length > 0 ? t('ws.composerFollowUp') : t('ws.composerPlaceholder'))} aria-label={t('controls.followUp')}
-          onChange={(e) => setMsg(e.target.value)} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-          data-testid="follow-up-text"
-        />
         <ModelMenu
-          agents={listed} value={choice} onChange={pickChoice} autoAgentId={ranAgent} autoModel={null}
+          agents={listed} value={choice} onChange={pickChoice}
           disabled={busy || running} lockedHint={t('ws.modelLocked')} testId="model-picker"
         />
         <PermissionModeToggle on={autoApprovePermissions} onChange={onAutoApprovePermissions} />

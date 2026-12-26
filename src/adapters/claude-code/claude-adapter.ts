@@ -21,7 +21,7 @@ export const CLAUDE_FALLBACK_MODELS = [{ id: null, label: 'Default' }, { id: 'op
 import { defaultRealPath, realTarget, SHELL_TOOLS, WRITE_TOOLS } from './paths';
 import { chatAllowRules, editRelativePath } from './approval-policy';
 import { chatCommandPrefix } from '../../core/policy/approvals';
-import { errorCategory, isEmptyInitResult, mapMessage, usageOf, type MapState, type SdkMessageView } from './events';
+import { errorCategory, isEmptyInitResult, isSoftStopResult, mapMessage, usageOf, type MapState, type SdkMessageView } from './events';
 
 export const CLAUDE_AGENT_ID = 'claude-code' as AgentId;
 
@@ -268,6 +268,7 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
 
       const pump = async () => {
         let hadOutput = false;
+        let hadText = false;
         let skippedEmpty = false;
         try {
           for await (const raw of q) {
@@ -295,6 +296,9 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
                 // Resume can emit a leftover 0-turn empty success before the real reply; wait for the next message.
                 if (isEmptyInitResult(m, hadOutput)) { skippedEmpty = true; continue; }
                 finish(report({ kind: 'completed' }, usage, typeof m.result === 'string' ? m.result : null));
+              } else if (hadText && isSoftStopResult(m)) {
+                // Tool denial / aborted_tools after a reply: the turn ended; not a crash or a failed request.
+                finish(report({ kind: 'completed' }, usage, typeof m.result === 'string' && m.result ? m.result : null));
               } else {
                 const message = (m.errors ?? []).join('; ') || (typeof m.result === 'string' ? m.result : '') || (m.subtype ?? 'error');
                 finish(report({ kind: 'agent-error', category: errorCategory(st.lastError), message: message.slice(0, 500) }, usage));
@@ -304,6 +308,7 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
             if (m.type === 'assistant') {
               const content = Array.isArray(m.message?.content) ? m.message.content : [];
               if (content.some((c) => (c.type === 'text' && typeof c.text === 'string' && c.text.trim()) || c.type === 'tool_use')) hadOutput = true;
+              if (content.some((c) => c.type === 'text' && typeof c.text === 'string' && c.text.trim())) hadText = true;
             }
             for (const e of mapMessage(m, st, () => host.now(), workdir, labeoPrefix)) channel.push(e);
           }
@@ -311,8 +316,16 @@ export function createClaudeCodeAdapter(opts: ClaudeAdapterOptions = {}): AgentA
           if (!finished) host.log('adapter', `claude stream ended: ${e instanceof Error ? e.message.slice(0, 300) : 'error'}`);
         } finally {
           if (!finished) {
-            if (skippedEmpty && !hadOutput) finish(report({ kind: 'agent-error', category: 'unknown', message: NO_REPLY }));
-            else channel.close(); // the session guard turns this into crashed / cancelled
+            if (cancelRequested) channel.close(); // the session guard turns this into cancelled
+            else if (skippedEmpty && !hadOutput) finish(report({ kind: 'agent-error', category: 'unknown', message: NO_REPLY }));
+            else if (hadText && proc) {
+              // Stream ended after a reply: completed only when the process itself exited 0.
+              const { exitCode } = await proc.exited;
+              if (!finished) {
+                if (exitCode === 0) finish(report({ kind: 'completed' }));
+                else channel.close(); // guard reports crashed with the real exit code
+              }
+            } else channel.close(); // the session guard turns this into crashed / cancelled
           }
           try { q.close(); } catch { /* already closed */ }
         }

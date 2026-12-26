@@ -202,7 +202,6 @@ describe('model menu (task chat)', () => {
       expect(names()).toEqual(['Default model', 'Auto', 'Composer 2', 'GPT-5.1', 'Show more models']);
       fireEvent.click(screen.getByTestId('model-picker-show-more'));
       fireEvent.keyDown(screen.getByTestId('model-picker-sub-list'), { key: 'Escape' });
-      fireEvent.keyDown(screen.getByTestId('model-picker-menu'), { key: 'Escape' });
       await waitFor(() => expect(screen.queryByTestId('model-picker-menu')).toBeNull());
       fireEvent.click(screen.getByTestId('model-picker'));
       fireEvent.click(screen.getByTestId('model-picker-agent-cursor'));
@@ -215,6 +214,24 @@ describe('model menu (task chat)', () => {
       expect(screen.getByTestId('model-picker-sub-option-g4').getAttribute('aria-selected')).toBe('true');
     });
 
+    it('keeps "Show more models" on the short list when many families would push it down', async () => {
+      await openCursor(null, [
+        { id: null, label: 'Default' }, { id: 'auto', label: 'Auto' },
+        { id: 'gk', label: 'Grok 4.7' }, { id: 'c25', label: 'Composer 2.5' }, { id: 'op', label: 'Claude Opus 5.6' },
+        { id: 'gn', label: 'Gemini Neon' }, { id: 'gc', label: 'Gemini Carbon' }, { id: 'hk', label: 'Claude Haiku 5.5' },
+      ]);
+      await waitFor(() => expect(names()).toEqual(['Default model', 'Auto', 'Grok 4.7', 'Composer 2.5', 'Claude Opus 5.6', 'Show more models']));
+    });
+
+    it('keeps a selected model the short-list cap would otherwise hide', async () => {
+      await openCursor('gc', [
+        { id: null, label: 'Default' }, { id: 'auto', label: 'Auto' },
+        { id: 'gk', label: 'Grok 4.7' }, { id: 'c25', label: 'Composer 2.5' }, { id: 'op', label: 'Claude Opus 5.6' },
+        { id: 'gn', label: 'Gemini Neon' }, { id: 'gc', label: 'Gemini Carbon' },
+      ]);
+      await waitFor(() => expect(names()).toEqual(['Default model', 'Auto', 'Grok 4.7', 'Composer 2.5', 'Gemini Carbon', 'Show more models']));
+    });
+
     it('has no "Show more models" row when nothing is hidden', async () => {
       await openCursor(null, [{ id: null, label: 'Default' }, { id: 'c2', label: 'Composer 2' }, { id: 'g51', label: 'GPT-5.1' }]);
       await waitFor(() => expect(names()).toEqual(['Default model', 'Composer 2', 'GPT-5.1']));
@@ -223,18 +240,17 @@ describe('model menu (task chat)', () => {
     });
   });
 
-  it('Auto is shown and selected when the chat has no model picked', async () => {
+  it('the session agent is shown and selected when the chat has no model picked', async () => {
     await show(chat('review', null), []);
     const trigger = screen.getByTestId('model-picker');
-    expect(trigger.textContent).toBe('Auto');
+    expect(trigger.dataset.agent).toBe('claude');
     expect(trigger.className).toContain('ui-btn'); // the shared Button
     fireEvent.click(trigger);
-    const auto = await screen.findByTestId('model-picker-option-auto');
-    expect(auto.getAttribute('aria-checked')).toBe('true');
-    expect(auto.querySelector('.sel-dot')).toBeTruthy();
+    const row = await screen.findByTestId('model-picker-agent-claude');
+    expect(row.querySelector('.sel-dot')).toBeTruthy();
   });
 
-  it('two levels: Auto, then one row per agent with its current model; the agent row opens its models beside it', async () => {
+  it('one card: one row per agent with its current model; the agent row opens its models beside the list', async () => {
     api.respond('tasks:set-agent-model', true);
     const picked: [string, string | null][] = [];
     const d = chat('review', 'opus');
@@ -244,18 +260,19 @@ describe('model menu (task chat)', () => {
     fireEvent.click(trigger);
     const menu = screen.getByTestId('model-picker-menu');
     const top = [...menu.querySelectorAll('[role^="menuitem"]')].map((e) => e.getAttribute('data-testid'));
-    expect(top).toEqual(['model-picker-option-auto', 'model-picker-agent-claude']); // no models in the top level
-    expect(screen.getByTestId('model-picker-option-auto').textContent).toBe('Auto'); // label only, no hint
+    expect(top).toEqual(['model-picker-agent-claude']); // no models in the top level
     await waitFor(() => expect(screen.getByTestId('model-picker-agent-claude-value').textContent).toBe('Opus 9.1 · High'));
     expect(screen.getByTestId('model-picker-agent-claude').querySelector('.sel-dot')).toBeTruthy();
     expect(menu.textContent).not.toContain('Most capable'); // no descriptions
 
-    fireEvent.mouseMove(screen.getByTestId('model-picker-agent-claude')); // hover opens the submenu
+    fireEvent.click(screen.getByTestId('model-picker-agent-claude'));
     const sub = await screen.findByTestId('model-picker-sub');
-    expect(sub.parentElement).toBe(document.body); // portaled: nothing in the composer can clip or offset it
+    expect(menu.contains(sub)).toBe(true); // same card, agent list stays on the right
+    expect(screen.getByTestId('model-picker-agent-claude')).toBeTruthy();
     expect(screen.getByTestId('model-picker-tab-model').getAttribute('aria-selected')).toBe('true');
     expect(optionNames(screen.getByTestId('model-picker-sub-list'))).toEqual(['Default modelRecommended', 'Opus 9.1', 'Sonnet 9.0', 'Haiku 9.0', 'Show more models']);
     expect(screen.getByTestId('model-picker-sub-option-opus').querySelector('.sel-dot')).toBeTruthy();
+    expect(screen.getByTestId('model-picker-sub-option-opus').querySelector('[data-testid="agent-mark"]')).toBeNull();
     fireEvent.click(screen.getByTestId('model-picker-sub-option-sonnet'));
     expect(screen.queryByTestId('model-picker-menu')).toBeNull();
     await waitFor(() => expect(api.calls.find((c) => c.channel === 'tasks:set-agent-model')?.req).toEqual({ taskId: 't1', agentId: 'claude', model: 'sonnet' }));
@@ -263,7 +280,7 @@ describe('model menu (task chat)', () => {
     expect(screen.getByTestId('model-picker').textContent).toBe('Sonnet 9.0'); // the effort was reset with the new model
   });
 
-  it('the agent submenu Effort tab lists the model levels; a model without levels says so', async () => {
+  it('the agent model page Effort tab lists the model levels; a model without levels says so', async () => {
     api.respond('tasks:set-effort', true);
     await show(chat('review', 'sonnet'), []);
     await waitFor(() => expect(screen.getByTestId('model-picker').textContent).toBe('Sonnet 9.0'));
@@ -336,7 +353,7 @@ describe('model menu (task chat)', () => {
     expect(api.calls.filter((c) => c.channel === 'agents:models')).toHaveLength(2);
   });
 
-  it('keyboard: ArrowDown opens; arrows move; → or Enter on an agent row opens its submenu and ← returns; Enter picks; Esc closes to the composer; outside click closes', async () => {
+  it('keyboard: ArrowDown opens; arrows move; → or Enter on an agent row opens its models and ← returns to the list; Enter picks; Esc closes to the composer; outside click closes', async () => {
     api.respond('tasks:set-agent-model', true);
     await show(chat('review', null), []);
     const trigger = screen.getByTestId('model-picker');
@@ -350,9 +367,9 @@ describe('model menu (task chat)', () => {
     const list = await screen.findByTestId('model-picker-sub-list');
     await waitFor(() => expect(document.activeElement).toBe(list));
     fireEvent.keyDown(list, { key: 'ArrowLeft' });
-    expect(screen.queryByTestId('model-picker-sub')).toBeNull();
-    expect(document.activeElement).toBe(menu);
-    fireEvent.keyDown(menu, { key: 'Enter' }); // Enter on the agent row opens its submenu too
+    expect(screen.getByTestId('model-picker-sub')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(menu));
+    fireEvent.keyDown(menu, { key: 'Enter' }); // Enter on the agent row opens its models too
     const list2 = await screen.findByTestId('model-picker-sub-list');
     await waitFor(() => expect(document.activeElement).toBe(list2));
     fireEvent.keyDown(list2, { key: 'Home' }); // Default model
@@ -371,7 +388,7 @@ describe('model menu (task chat)', () => {
     await waitFor(() => expect(screen.queryByTestId('model-picker-menu')).toBeNull());
   });
 
-  it('a new chat starts on Auto (the Implementation agent, its default model) and a pick goes with the first message', async () => {
+  it('a new chat starts on the Implementation agent (its default model) and a pick goes with the first message', async () => {
     api.respond('tasks:create', { ok: true, value: 't9' } as never);
     const ready = { availability: { status: 'ready', version: '1' }, auth: { mode: null, hasPastedKey: false, offersSignIn: false, signIn: { status: 'idle' }, offersAccount: true, offersAccountSession: true, cliSignedIn: true, subscriptionAllowed: true, subscriptionLoginCommand: null } };
     const agents = [
@@ -381,9 +398,9 @@ describe('model menu (task chat)', () => {
     render(<ChatDraftView project={{ id: 'p1', name: 'shop' } as never} agents={agents} onStarted={() => {}} implementationAgentId="cursor" />);
     expect(screen.getByTestId('draft-perm-mode').textContent).toBe('Ask');
     const trigger = screen.getByTestId('draft-model');
-    expect(trigger.textContent).toBe('Auto');
+    expect(trigger.dataset.agent).toBe('cursor');
     fireEvent.click(trigger);
-    expect(screen.getByTestId('draft-model-option-auto').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('draft-model-agent-cursor').querySelector('.sel-dot')).toBeTruthy();
     fireEvent.keyDown(screen.getByTestId('draft-model-menu'), { key: 'Escape' });
     fireEvent.change(screen.getByTestId('draft-composer'), { target: { value: 'hai' } });
     fireEvent.click(screen.getByTestId('draft-send'));
@@ -403,9 +420,10 @@ describe('model menu (task chat)', () => {
 });
 
 describe('model menu across agents', () => {
+  const READY = { availability: { status: 'ready', version: '1' }, auth: { mode: 'api-key' } };
   const AGENTS = [
-    { id: 'claude', displayName: 'Claude Code', mark: 'claude', models: MODELS, availability: null },
-    { id: 'cursor', displayName: 'Cursor', mark: 'cursor', models: [{ id: null, label: 'Default' }], availability: null },
+    { id: 'claude', displayName: 'Claude Code', mark: 'claude', models: MODELS, ...READY },
+    { id: 'cursor', displayName: 'Cursor', mark: 'cursor', models: [{ id: null, label: 'Default' }], ...READY },
   ] as unknown as AgentView[];
   const CURSOR_MODELS = [{ id: null, label: 'Default' }, { id: 'gpt-5', label: 'GPT-5' }];
 
@@ -420,7 +438,7 @@ describe('model menu across agents', () => {
     api.respond('tasks:set-agent-model', true);
     await show(chat('review'), []);
     fireEvent.click(screen.getByTestId('model-picker'));
-    fireEvent.mouseMove(await screen.findByTestId('model-picker-agent-cursor'));
+    fireEvent.click(await screen.findByTestId('model-picker-agent-cursor'));
     await waitFor(() => expect(screen.getByTestId('model-picker-sub-list').dataset.agent).toBe('cursor'));
     const tab = screen.getByTestId('model-picker-tab-effort');
     await waitFor(() => expect(tab.getAttribute('aria-disabled')).toBe('true'));
@@ -431,12 +449,12 @@ describe('model menu across agents', () => {
     expect(screen.getByTestId('model-picker-sub-option-composer-2')).toBeTruthy();
 
     // Claude keeps its tab as is.
-    fireEvent.mouseMove(screen.getByTestId('model-picker-agent-claude'));
+    fireEvent.click(screen.getByTestId('model-picker-agent-claude'));
     await waitFor(() => expect(screen.getByTestId('model-picker-sub-list').dataset.agent).toBe('claude'));
     expect(screen.getByTestId('model-picker-tab-effort').getAttribute('aria-disabled')).toBeNull();
   });
 
-  it('lists Auto, then one row per agent; a Cursor model from its submenu switches the next message', async () => {
+  it('lists one row per agent; a Cursor model from its model page switches the next message', async () => {
     api.respond('agents:list', AGENTS);
     api.respond('agents:models', ((r: { agentId: string }) => (r.agentId === 'cursor' ? CURSOR_MODELS : SDK_MODELS)) as never);
     api.respond('tasks:set-agent-model', true);
@@ -444,28 +462,29 @@ describe('model menu across agents', () => {
     fireEvent.click(screen.getByTestId('model-picker'));
     const list = await screen.findByTestId('model-picker-menu');
     const top = [...list.querySelectorAll('[role^="menuitem"]')].map((e) => e.getAttribute('data-testid'));
-    expect(top).toEqual(['model-picker-option-auto', 'model-picker-agent-claude', 'model-picker-agent-cursor']);
-    expect(screen.getByTestId('model-picker-agent-cursor-value').textContent).toBe('Default model');
-    expect(screen.getByTestId('model-picker-agent-claude-value').textContent).toBe('Auto'); // Auto runs on the session's agent
-    fireEvent.mouseMove(screen.getByTestId('model-picker-agent-cursor'));
+    expect(top).toEqual(['model-picker-agent-claude', 'model-picker-agent-cursor']);
+    expect(screen.queryByTestId('model-picker-agent-cursor-value')).toBeNull();
+    expect(screen.queryByTestId('model-picker-agent-claude-value')).toBeNull();
+    fireEvent.click(screen.getByTestId('model-picker-agent-cursor'));
     await waitFor(() => expect(screen.getByTestId('model-picker-sub-list').dataset.agent).toBe('cursor'));
     await waitFor(() => expect(screen.getByTestId('model-picker-sub-option-gpt-5')).toBeTruthy());
-    fireEvent.mouseMove(screen.getByTestId('model-picker-agent-claude')); // hovering another row switches the submenu
+    fireEvent.click(screen.getByTestId('model-picker-agent-claude'));
     await waitFor(() => expect(screen.getByTestId('model-picker-sub-list').dataset.agent).toBe('claude'));
-    fireEvent.mouseMove(screen.getByTestId('model-picker-agent-cursor'));
+    fireEvent.click(screen.getByTestId('model-picker-agent-cursor'));
     fireEvent.click(await screen.findByTestId('model-picker-sub-option-gpt-5'));
     await waitFor(() => expect(api.calls.some((c) => c.channel === 'tasks:set-agent-model')).toBe(true));
     expect(api.calls.find((c) => c.channel === 'tasks:set-agent-model')!.req).toEqual({ taskId: 't1', agentId: 'cursor', model: 'gpt-5' });
   });
 
-  it('picking Auto after a pending switch goes back to the session\'s agent (cancels the switch)', async () => {
+  it('picking the original agent after a pending switch cancels the switch', async () => {
     api.respond('agents:list', AGENTS);
     api.respond('tasks:set-agent-model', true);
     const d = chat('review', 'gpt-5');
     const runs = d.runs.map((r) => ({ ...r, ran: { agentId: 'claude', agentName: 'Claude Code', agentMark: 'claude', model: null } }));
     await show({ ...d, runs, task: { ...d.task, agentId: 'cursor', agentSwitch: { from: 'claude' } } } as unknown as TaskDetail, []);
     fireEvent.click(screen.getByTestId('model-picker'));
-    fireEvent.click(await screen.findByTestId('model-picker-option-auto'));
+    fireEvent.click(await screen.findByTestId('model-picker-agent-claude'));
+    fireEvent.click(await screen.findByTestId('model-picker-sub-option-default'));
     await waitFor(() => expect(api.calls.find((c) => c.channel === 'tasks:set-agent-model')?.req).toEqual({ taskId: 't1', agentId: 'claude', model: null }));
   });
 

@@ -4,6 +4,8 @@
 // handling with rel="noreferrer"; only http(s) and mailto links become anchors.
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/copy/catalogue';
+import { call } from '../api';
+import { Icon, LucideIcon } from './icons';
 
 type Block =
   | { kind: 'heading'; level: number; text: string }
@@ -119,6 +121,48 @@ function parseLines(lines: string[]): Block[] {
 }
 
 const SAFE_URL = /^(https?:|mailto:)/i;
+const HTTP_URL = /^https?:/i;
+
+type Preview = { title: string | null; favicon: string | null };
+const previewCache = new Map<string, Promise<Preview>>();
+const EMPTY_PREVIEW: Preview = { title: null, favicon: null };
+
+function hostOf(href: string): string {
+  try { return new URL(href).hostname.replace(/^www\./i, '') || href; } catch { return href; }
+}
+
+function loadPreview(url: string): Promise<Preview> {
+  let pending = previewCache.get(url);
+  if (!pending) {
+    pending = call('links:preview', { url }).then((v) => (v && typeof v === 'object' ? v : EMPTY_PREVIEW), () => EMPTY_PREVIEW);
+    previewCache.set(url, pending);
+  }
+  return pending;
+}
+
+function Favicon({ src }: { src: string | null }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  if (!src || failed) return <LucideIcon name="link" size={14} className="rich-link-fallback" />;
+  return <img className="rich-link-icon" src={src} alt="" width={15} height={15} onError={() => setFailed(true)} />;
+}
+
+/** Favicon + underlined label. Bare URLs resolve the page title; while that loads, the host is shown. */
+function RichLink({ href, children, resolveTitle }: { href: string; children?: ReactNode; resolveTitle?: boolean }) {
+  const [preview, setPreview] = useState<Preview>(EMPTY_PREVIEW);
+  useEffect(() => {
+    let alive = true;
+    void loadPreview(href).then((p) => { if (alive) setPreview(p); });
+    return () => { alive = false; };
+  }, [href]);
+  const label = resolveTitle ? (preview.title || hostOf(href)) : children;
+  return (
+    <a className="rich-link" href={href} target="_blank" rel="noreferrer" title={href}>
+      <Favicon src={preview.favicon} />
+      <span className="rich-link-title">{label}</span>
+    </a>
+  );
+}
 
 /** Inline Markdown: `code`, **bold**, __bold__, *em*, _em_, ~~strike~~, [text](url), bare URLs; line breaks kept. */
 export function renderInline(text: string, key = 'i'): ReactNode[] {
@@ -135,8 +179,10 @@ export function renderInline(text: string, key = 'i'): ReactNode[] {
     else if (m[6] !== undefined || m[7] !== undefined) out.push(<em key={k}>{renderInline(m[6] ?? m[7]!, k)}</em>);
     else if (m[8] !== undefined) {
       const href = m[9]!;
-      out.push(SAFE_URL.test(href) ? <a key={k} href={href} target="_blank" rel="noreferrer">{renderInline(m[8], k)}</a> : <Fragment key={k}>{renderInline(m[8], k)}</Fragment>);
-    } else if (m[10] !== undefined) out.push(<a key={k} href={m[10]} target="_blank" rel="noreferrer">{m[10]}</a>);
+      out.push(!SAFE_URL.test(href) ? <Fragment key={k}>{renderInline(m[8], k)}</Fragment>
+        : HTTP_URL.test(href) ? <RichLink key={k} href={href}>{renderInline(m[8], k)}</RichLink>
+        : <a key={k} href={href} target="_blank" rel="noreferrer">{renderInline(m[8], k)}</a>);
+    } else if (m[10] !== undefined) out.push(<RichLink key={k} href={m[10]} resolveTitle />);
     else out.push(<br key={k} />);
     last = m.index + m[0].length;
   }
@@ -255,6 +301,39 @@ function highlight(lang: string, src: string): ReactNode[] {
   return out;
 }
 
+const LANG_LABEL: Record<string, string> = {
+  js: 'JavaScript', jsx: 'JavaScript', javascript: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript',
+  ts: 'TypeScript', tsx: 'TypeScript', typescript: 'TypeScript',
+  py: 'Python', python: 'Python',
+  rs: 'Rust', rust: 'Rust',
+  powershell: 'PowerShell', ps1: 'PowerShell', pwsh: 'PowerShell',
+  css: 'CSS', json: 'JSON', html: 'HTML', xml: 'XML',
+  sh: 'Shell', bash: 'Bash', shell: 'Shell', zsh: 'Zsh',
+  md: 'Markdown', markdown: 'Markdown',
+  go: 'Go', java: 'Java', sql: 'SQL', yaml: 'YAML', yml: 'YAML',
+  c: 'C', cpp: 'C++', 'c++': 'C++', cs: 'C#', csharp: 'C#',
+};
+
+/** Display name for a fence tag; unknown tags stay as written. */
+export function codeLangLabel(lang: string): string {
+  if (!lang) return '';
+  return LANG_LABEL[lang.toLowerCase()] ?? lang;
+}
+
+function codeLangTone(lang: string): string {
+  const k = lang.toLowerCase();
+  if (k === 'js' || k === 'jsx' || k === 'javascript' || k === 'mjs' || k === 'cjs') return 'js';
+  if (k === 'ts' || k === 'tsx' || k === 'typescript') return 'ts';
+  if (k === 'py' || k === 'python') return 'py';
+  if (k === 'rs' || k === 'rust') return 'rs';
+  if (k === 'powershell' || k === 'ps1' || k === 'pwsh') return 'ps';
+  if (k === 'css' || k === 'scss') return 'css';
+  if (k === 'json') return 'json';
+  if (k === 'html' || k === 'xml') return 'html';
+  if (k === 'sh' || k === 'bash' || k === 'shell' || k === 'zsh') return 'sh';
+  return 'plain';
+}
+
 function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
@@ -263,23 +342,36 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const lines = text.split('\n');
   const long = lines.length > CODE_FOLD;
   const shown = long && !open ? lines.slice(0, CODE_PREVIEW).join('\n') : text;
+  const label = codeLangLabel(lang);
+  const copy = () => {
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1500);
+    }, () => {});
+  };
   return (
     <div className="md-codeblock">
       <div className="md-codeblock-bar">
-        <span className="md-code-lang">{lang}</span>
-        <button type="button" className="md-code-copy" onClick={() => {
-          void navigator.clipboard.writeText(text).then(() => {
-            setCopied(true);
-            window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => setCopied(false), 1500);
-          }, () => {});
-        }}>{copied ? 'Copied' : 'Copy'}</button>
+        <span className="md-code-lang">
+          {lang ? <span className={`md-code-lang-badge md-lang-${codeLangTone(lang)}`} aria-hidden="true" /> : null}
+          {label}
+        </span>
+        <span className="md-codeblock-actions">
+          <button type="button" className="md-code-copy" aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}>
+            <Icon name={copied ? 'check' : 'copy'} size={14} />
+          </button>
+          {long ? (
+            <button type="button" className="md-code-more" aria-expanded={open} aria-label={open ? t('markdown.fold') : t('markdown.showAll', { n: String(lines.length) })} onClick={() => setOpen((v) => !v)}>
+              <LucideIcon name="chevronDown" size={14} />
+            </button>
+          ) : null}
+        </span>
       </div>
       <div className={long && !open ? 'md-pre-fold' : undefined}>
         <pre className="md-pre" data-lang={lang || undefined}><code>{highlight(lang, shown)}</code></pre>
-        {long && !open ? <div className="md-pre-fade" /> : null}
+        {long && !open ? <button type="button" className="md-pre-fade" aria-label={t('markdown.showAll', { n: String(lines.length) })} onClick={() => setOpen(true)} /> : null}
       </div>
-      {long ? <button type="button" className="md-code-more" onClick={() => setOpen((v) => !v)}>{open ? t('markdown.fold') : t('markdown.showAll', { n: String(lines.length) })}</button> : null}
     </div>
   );
 }
@@ -312,7 +404,7 @@ function renderBlocks(blocks: Block[], key: string): ReactNode[] {
   });
 }
 
-/** Renders Markdown with the app's reading typography (`.md`: 14px, line-height 1.7, 12px between blocks). */
+/** Renders Markdown with the app's reading typography (`.md`: 15px, line-height 1.7, 12px between blocks). */
 export function Markdown({ text, className = '', testId }: { text: string; className?: string; testId?: string }) {
   return <div className={`md ${className}`.trim()} data-testid={testId}>{renderBlocks(parseMarkdown(text), 'b')}</div>;
 }

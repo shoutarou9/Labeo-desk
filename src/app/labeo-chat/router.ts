@@ -1,11 +1,9 @@
 // Labeo chat routing: which agent handles a message. No model call: the user picks the agent in the composer.
 //
-// Order: an `@mention` at the start of the message → the composer pick → Auto = pickAutoAgent (kind of request,
-// previous AI, available agents). When that agent cannot run, the first other agent that can takes the
-// turn, and the result says so (no silent switch). Nothing is remembered from any of it.
+// Order: an `@mention` at the start of the message → the composer pick. When that agent cannot run, the first
+// other agent that can takes the turn, and the result says so (no silent switch). Nothing is remembered from any of it.
 import type { AgentId } from '../../core/types/primitives';
 import type { FallbackReason, RouteBy } from '../../core/types/labeo-chat';
-import { pickAutoAgent } from '../routing/auto-agent';
 
 export interface RouteAgent {
   readonly agentId: AgentId;
@@ -23,15 +21,9 @@ export type RouteResult =
 
 export interface RouteInput {
   readonly text: string;
-  /** The composer pick: 'auto' or an agent id. */
-  readonly override: 'auto' | AgentId;
+  /** The composer pick: an agent id. */
+  readonly override: AgentId;
   readonly agents: readonly RouteAgent[];
-  /** Auto's fallback agent (the saved Implementation agent); absent or unknown = the first agent. */
-  readonly defaultAgent?: string | null | undefined;
-  /** The AI that ran the previous turn; Auto keeps it for a short continuation. */
-  readonly previousAgent?: AgentId | null | undefined;
-  /** Agents that can take this turn. Absent = every agent in `agents`. */
-  readonly available?: readonly AgentId[] | undefined;
   /** Checked per turn, after the pick: why the agent cannot run now, or null when it can. Absent = every agent can run. */
   readonly unavailable?: (agentId: AgentId) => Promise<FallbackReason | null>;
 }
@@ -68,15 +60,7 @@ function pick(input: RouteInput): RouteResult {
   const mention = parseMention(input.text, agents);
   if (mention) return { kind: 'chosen', agentId: mention.agentId, by: 'mention', text: mention.rest || input.text.trim() };
   const text = input.text.trim();
-  if (input.override !== 'auto') {
-    const hit = agents.find((r) => r.agentId === input.override);
-    if (hit) return { kind: 'chosen', agentId: hit.agentId, by: 'chip', text };
-  }
-  if (agents.length === 0) return { kind: 'none', text };
-  if (agents.length === 1) return { kind: 'chosen', agentId: agents[0]!.agentId, by: 'only-agent', text };
-  const pool = input.available ? agents.filter((r) => input.available!.includes(r.agentId)) : agents;
-  const picked = pickAutoAgent({
-    text, agents: pool.length > 0 ? pool : agents, previousAgent: input.previousAgent, defaultAgent: input.defaultAgent,
-  });
-  return { kind: 'chosen', agentId: picked ?? agents[0]!.agentId, by: 'auto', text };
+  const hit = agents.find((r) => r.agentId === input.override);
+  if (hit) return { kind: 'chosen', agentId: hit.agentId, by: 'chip', text };
+  return { kind: 'none', text };
 }

@@ -1,8 +1,8 @@
 // Grow the line composer textarea with its content (WebView2-safe; field-sizing alone is not enough there).
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 
-const LINE_PX = 24;
-const MAX_PX = 200;
+const LINE_PX = 48;
+const MAX_PX = 240;
 
 /** Match height to content up to MAX_PX; mark `.composer` when more than one line. */
 export function syncComposerTextarea(el: HTMLTextAreaElement): void {

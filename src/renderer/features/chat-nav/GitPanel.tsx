@@ -1,5 +1,5 @@
-// Collapsible Git panel above Settings: a quiet header (branch, a count, tools on hover), a branch popover above it,
-// and Changes / Graph tabs.
+// Git sits in the rail foot as an icon to the right of Settings. Opening it shows the header (branch, a count, tools on hover),
+// a branch popover above it, and Changes / Graph tabs.
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { call } from '../../api';
 import { t } from '../../../shared/copy/catalogue';
@@ -302,7 +302,9 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
   };
 
   return (
-    <div className={`ai-git${open ? ' is-open' : ''}`} data-testid="ai-git-panel">
+    <div className="ai-git-host" data-testid="ai-git-panel">
+      {open ? (
+      <div className="ai-git is-open">
       {picker ? (
         <div ref={popRef} className="ai-git-pop" role="dialog" aria-label={t('ws.gitBranches')} data-testid="ai-git-picker">
           <ul className="ai-git-pop-list">
@@ -402,7 +404,7 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
         </div>
       ) : null}
       <div className="ai-git-head">
-        <button type="button" className="ai-git-toggle" aria-expanded={open} aria-controls={panelId} aria-label={t('ws.gitPanel')} title={t('ws.gitPanel')} onClick={() => setOpen((o) => !o)} data-testid="ai-git-toggle">
+        <button type="button" className="ai-git-toggle" aria-expanded={open} aria-controls={panelId} aria-label={t('ws.gitPanel')} title={t('ws.gitPanel')} onClick={() => { closePicker(false); closePr(false); setOpen(false); }}>
           <LucideIcon name="chevronRight" size={12} strokeWidth={1.75} className="ai-git-chevron" />
         </button>
         <button
@@ -418,7 +420,7 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
           <LucideIcon name="gitBranch" size={12} strokeWidth={1.75} className="ai-git-branch-icon" />
           <span className="ai-git-branch" data-testid="ai-git-branch">{overview.branch}</span>
         </button>
-        {count > 0 ? <span className="ai-git-count" title={t('ws.gitChanges')} data-testid="ai-git-count">{count}</span> : null}
+        {count > 0 ? <span className="ai-git-count" title={t('ws.gitChanges')}>{count}</span> : null}
         <span className="ai-git-summary">
           {overview.ahead > 0 ? <span className="ai-git-ab" title={t('ws.gitAhead', { n: String(overview.ahead) })} data-testid="ai-git-ahead">↑{overview.ahead}</span> : null}
           {overview.behind > 0 ? <span className="ai-git-ab" title={t('ws.gitBehind', { n: String(overview.behind) })} data-testid="ai-git-behind">↓{overview.behind}</span> : null}
@@ -468,7 +470,7 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
           <a href={createdPr.htmlUrl} target="_blank" rel="noreferrer">{t('ws.gitPrCreated', { n: String(createdPr.number) })}</a>
         </div>
       ) : null}
-      <div id={panelId} className={`ai-git-body${open ? ' is-open' : ''}`} inert={!open} data-testid="ai-git-body">
+      <div id={panelId} className="ai-git-body is-open" data-testid="ai-git-body">
         <div className="ai-git-inner">
           {tab === 'changes' && count > 0 ? (
             <form className="ai-git-msg" onSubmit={(e) => { e.preventDefault(); void commit(); }} data-testid="ai-git-commit-form">
@@ -542,6 +544,32 @@ export function GitPanel({ projectId }: { projectId: string | null }) {
           </div>
         </div>
       </div>
+    </div>
+      ) : error ? (
+        <div className="ai-git-error" role="alert" data-testid="ai-git-error">
+          <span className="ai-git-error-text" title={error}>{error}</span>
+          <button type="button" className="ai-git-tool" aria-label={t('ws.gitDismissError')} title={t('ws.gitDismissError')} onClick={() => setError(null)} data-testid="ai-git-error-close">
+            <LucideIcon name="x" size={12} strokeWidth={1.75} />
+          </button>
+        </div>
+      ) : createdPr && /^https:\/\//i.test(createdPr.htmlUrl) ? (
+        <div className="ai-git-notice" data-testid="ai-git-pr-notice">
+          <a href={createdPr.htmlUrl} target="_blank" rel="noreferrer">{t('ws.gitPrCreated', { n: String(createdPr.number) })}</a>
+        </div>
+      ) : null}
+      <button
+        type="button"
+        className="ai-rail-item ai-git-icon"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-label={t('ws.gitPanel')}
+        title={`${t('ws.gitPanel')} (${overview.branch})`}
+        onClick={() => setOpen((o) => { if (o) { closePicker(false); closePr(false); } return !o; })}
+        data-testid="ai-git-toggle"
+      >
+        <LucideIcon name="gitBranch" size={16} strokeWidth={1.75} />
+        {count > 0 ? <span className="ai-git-count" title={t('ws.gitChanges')} data-testid="ai-git-count">{count}</span> : null}
+      </button>
     </div>
   );
 }

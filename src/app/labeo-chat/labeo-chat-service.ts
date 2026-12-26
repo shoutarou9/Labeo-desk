@@ -1,7 +1,7 @@
-// The Labeo chat: the user writes here, each message goes to the agent picked in the composer (router.ts; Auto picks a
-// connected AI for this message), and the turn runs in this chat. The run itself happens in the chat's agent session (a Task
-// created or reused through TaskViewService so the same run/worker code runs it); a session is never a separate chat in
-// the UI. Its status, answer and open decisions show here, with the agent and model that ran each reply.
+// The Labeo chat: the user writes here, each message goes to the agent picked in the composer (router.ts), and the turn
+// runs in this chat. The run itself happens in the chat's agent session (a Task created or reused through TaskViewService
+// so the same run/worker code runs it); a session is never a separate chat in the UI. Its status, answer and open
+// decisions show here, with the agent and model that ran each reply.
 import type { AgentAdapter } from '../../core/types/adapter';
 import type { AnyDecisionRequest, DecisionAnswer } from '../../core/types/decision';
 import { decisionQuestionText, endsWithQuestion, isQuestionDecision, replaceDecisionBlock } from '../../core/policy/question-text';
@@ -48,8 +48,6 @@ export interface LabeoChatDeps {
   readonly activity: { read(runId: RunId, afterSeq?: number): ActivityEntry[] };
   /** Answers an open decision (orchestrator.answer). Used when the user replies to an old-style question decision. */
   readonly answer?: (decisionId: DecisionId, answer: DecisionAnswer) => Promise<boolean>;
-  /** Settings → Agents "Implementation agent" (saved id, or null): Auto's fallback when no preferred AI is connected. */
-  readonly implementationAgent?: () => string | null | undefined;
   /** Scrubs secrets from a handoff note before it is given to an agent. Absent: the note is passed as written. */
   readonly redact?: (text: string) => string;
 }
@@ -63,7 +61,7 @@ export interface SendRequest {
   readonly text: string;
   readonly attachments: readonly string[];
   readonly attachmentNames: readonly string[];
-  readonly agent: 'auto' | AgentId;
+  readonly agent: AgentId;
   /** The composer's model picks; remembered on the chat and used for this and later handoffs. */
   readonly models?: LabeoModelPicks | undefined;
   /** Sidebar paths the agent should edit in the project. The stored user message stays the typed text. */
@@ -87,10 +85,8 @@ const SUMMARY_USER = 160;
 const SUMMARY_REPLY = 200;
 /** Recent lines sent with a handoff note: fewer lines, longer each, still capped. */
 const RECENT_LIMITS = { lines: 6, max: 2_500, user: 300, reply: 400 };
-/** How long Auto keeps routing around an agent after its run hit a usage limit or a missing sign-in. */
+/** How long a usage-limit or missing sign-in keeps an agent from taking a turn. */
 export const BLOCK_TTL_MS = 30 * 60_000;
-/** Routes Auto made (the model's pick, or the only agent): only these turns are retried on another agent. */
-const AUTO_ROUTES: readonly RouteBy[] = ['model', 'only-agent', 'implementation-agent', 'auto'];
 
 /** A run failure the user has to fix outside the chat, or null for any other failure. */
 export function blockOf(failure: Failure): HandoffBlock | null {
@@ -117,7 +113,7 @@ export class LabeoChatService {
     const open = this.d.uow.transaction((tx) => tx.decisions.listOpen());
     return this.d.store.list().map((c) => {
       const kids = childIds(c).filter((id) => this.taskExists(id));
-      const needsYou = open.some((x) => kids.includes(x.taskId)) || pendingChoice(c) || this.waiting(c) !== null;
+      const needsYou = open.some((x) => kids.includes(x.taskId)) || this.waiting(c) !== null;
       return { id: c.id, projectId: c.projectId, title: c.title, updatedAt: c.updatedAt, childTaskIds: kids, needsYou };
     }).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
   }
@@ -129,25 +125,28 @@ export class LabeoChatService {
     const nameOf = (id: AgentId) => adapters.get(id)?.displayName ?? id;
     const markOf = (id: AgentId) => adapters.get(id)?.mark ?? 'generic';
     const handoffs = c.entries.filter((e): e is Handoff => e.kind === 'handoff');
-    const items: LabeoItemView[] = c.entries.map((e): LabeoItemView => {
-      if (e.kind === 'user' || e.kind === 'notice') return e;
-      if (e.kind === 'choice') return { ...e, optionViews: e.options.map((id) => ({ agentId: id, name: nameOf(id), mark: markOf(id) })) };
+    const items: LabeoItemView[] = [];
+    for (const e of c.entries) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.kind === 'user' || e.kind === 'notice') { items.push(e); continue; }
+      if (e.kind === 'choice') continue; // older chats may still store a choice card; skip it
+      if (e.kind !== 'handoff') continue;
       const { questionDecision: _q, ranRun, ...state } = this.handoffState(e, handoffs);
       const fo = ranRun?.failedOverFrom;
       const ran = ranRun ? {
         agentId: ranRun.agentId, agentName: nameOf(ranRun.agentId), agentMark: markOf(ranRun.agentId), model: ranRun.model,
         ...(fo ? { failedOverFrom: { agentId: fo.agentId, agentName: nameOf(fo.agentId), reason: fo.reason } } : {}),
       } : null;
-      return { ...e, agentName: nameOf(e.agentId), agentMark: markOf(e.agentId), ...state, ran };
-    });
+      items.push({ ...e, agentName: nameOf(e.agentId), agentMark: markOf(e.agentId), ...state, ran });
+    }
     return { id: c.id, projectId: c.projectId, title: c.title, items, models: c.models ?? {} };
   }
 
   // ---- commands ------------------------------------------------------------------------------------------------
 
   /**
-   * Records the message and routes it. Resolves with the chat id at once; `done` settles when the handoff (or the
-   * choice card) is recorded. Routing may take a model call, so the IPC handler does not wait for it.
+   * Records the message and routes it. Resolves with the chat id at once; `done` settles when the handoff is recorded.
+   * Routing may take a check, so the IPC handler does not wait for it.
    */
   async send(req: SendRequest): Promise<Result<{ readonly chatId: string; readonly done: Promise<void> }, SendError>> {
     const text = req.text.trim();
@@ -222,16 +221,6 @@ export class LabeoChatService {
     return this.d.store.list().find((c) => c.entries.some((e) => e.kind === 'handoff' && e.childTaskId === taskId)) ?? null;
   }
 
-  /** The user picked an agent on a choice card. Nothing is remembered for next time. */
-  async choose(chatId: string, entryId: string, agentId: AgentId): Promise<boolean> {
-    const c = this.d.store.get(chatId);
-    const card = c?.entries.find((e): e is Extract<LabeoEntry, { kind: 'choice' }> => e.kind === 'choice' && e.id === entryId);
-    if (!c || !card || card.resolved || !card.options.includes(agentId)) return false;
-    await this.save({ ...c, updatedAt: this.d.clock.now(), entries: c.entries.map((e) => (e === card ? { ...card, resolved: { agentId } } : e)) });
-    await this.handoff(chatId, card.userEntryId, card.text, card.attachments, agentId, '', 'choice', this.summary(c, card.userEntryId));
-    return true;
-  }
-
   /** Remembers the composer's model picks for this chat (merged per agent). */
   async setModels(chatId: string, models: LabeoModelPicks): Promise<boolean> {
     const c = this.d.store.get(chatId);
@@ -272,8 +261,7 @@ export class LabeoChatService {
 
   /**
    * A child run ended (outbox `run.transitioned`). A success clears the agent's block. A usage-limit or not-signed-in
-   * failure blocks the agent for Auto for a while and, when Auto picked that agent for the turn, sends the same message
-   * to another agent that can run, with the usual fallback note on the new turn. Never retries a turn twice.
+   * failure blocks the agent for a while so a later turn can fall back to another agent that can run.
    */
   async runEnded(taskId: TaskId, runId: RunId, to: RunState): Promise<void> {
     const run = this.d.uow.transaction((tx) => tx.runs.get(runId));
@@ -286,23 +274,6 @@ export class LabeoChatService {
     if (!reason) return;
     // Timed from the failure itself: an event replayed after a restart must not block the agent anew.
     this.blockedAgents.set(run.agentId, { reason, until: Date.parse(to.since) + BLOCK_TTL_MS });
-    for (const c of this.d.store.list()) {
-      const all = c.entries.filter((e): e is Handoff => e.kind === 'handoff');
-      const h = [...all].reverse().find((e) => e.childTaskId === taskId);
-      if (!h || h.agentId !== run.agentId || h.fallback || !AUTO_ROUTES.includes(h.by)) continue;
-      const task = this.d.uow.transaction((tx) => tx.tasks.get(taskId));
-      if (!task || !this.runsOf(h, all, task).runIds.includes(runId)) continue;
-      if (all.some((e) => e.userEntryId === h.userEntryId && e.id !== h.id)) continue; // already retried
-      const user = c.entries.find((e): e is Extract<LabeoEntry, { kind: 'user' }> => e.kind === 'user' && e.id === h.userEntryId);
-      if (!user) continue;
-      let other: AgentId | null = null;
-      for (const r of this.routeAgents()) {
-        if (r.agentId !== h.agentId && !(await this.unavailable(r.agentId).catch(() => 'not-ready' as const))) { other = r.agentId; break; }
-      }
-      if (!other) continue; // the failed turn already says why, with its button
-      // Staged attachments were handed to the first agent's run; the retry carries the text only.
-      await this.handoff(c.id, h.userEntryId, user.text, [], other, h.reason, h.by, this.summary(c, h.userEntryId), { from: h.agentId, reason });
-    }
   }
 
   /**
@@ -352,8 +323,8 @@ export class LabeoChatService {
   // ---- internals -----------------------------------------------------------------------------------------------
 
   /**
-   * Every agent, not only the ones the cached status calls usable: a stale "not ready" must not take an agent out of
-   * Auto for good. Whether the picked agent can run is checked per turn (`unavailable`), with a visible fallback.
+   * Every agent, not only the ones the cached status calls usable: a stale "not ready" must not drop an agent for good.
+   * Whether the picked agent can run is checked per turn (`unavailable`), with a visible fallback.
    */
   private routeAgents(): RouteAgent[] {
     return this.d.adapters().map((a) => ({ agentId: a.id, mentions: a.mentions ?? [] }));
@@ -391,22 +362,18 @@ export class LabeoChatService {
     return this.d.unavailable ? this.d.unavailable(agentId) : Promise.resolve(this.d.usable(agentId) ? null : 'not-ready');
   }
 
-  private async dispatch(chatId: string, userEntryId: string, text: string, attachments: readonly string[], agent: 'auto' | AgentId, summary: string, files: readonly string[]): Promise<void> {
+  private async dispatch(chatId: string, userEntryId: string, text: string, attachments: readonly string[], agent: AgentId, summary: string, files: readonly string[]): Promise<void> {
     const agents = this.routeAgents();
-    // A reply: an agent asked a question and waits. With Auto or the picker on that agent, the next message goes to
-    // that thread. "@claude" / "@cursor" or a different pick still wins.
+    // A reply: an agent asked a question and waits. With the picker on that agent, the next message goes to that
+    // thread. "@claude" / "@cursor" or a different pick still wins.
     const c = this.d.store.get(chatId);
     const w = c ? this.waiting(c) : null;
-    if (w && !parseMention(text, agents) && (agent === 'auto' || agent === w.handoff.agentId)) {
+    if (w && !parseMention(text, agents) && agent === w.handoff.agentId) {
       await this.reply(chatId, userEntryId, text, attachments, w);
       return;
     }
-    const previousAgent = c ? [...c.entries].reverse().find((e): e is Handoff => e.kind === 'handoff')?.agentId ?? null : null;
-    const available: AgentId[] = [];
-    for (const a of agents) if (!(await this.unavailable(a.agentId).catch(() => 'not-ready' as const))) available.push(a.agentId);
     const r = await route({
-      text, override: agent, agents, defaultAgent: this.d.implementationAgent?.() ?? null,
-      previousAgent, available,
+      text, override: agent, agents,
       unavailable: (id) => this.unavailable(id),
     });
     if (r.kind === 'none') {
@@ -431,11 +398,8 @@ export class LabeoChatService {
     const context = this.contextFor(c, userEntryId, agentId, summary, continuing);
     const message = context ? `${text}\n\n---\nContext from the Labeo chat so far (for reference):\n${context}` : text;
     const at = this.d.clock.now();
-    // A model pick applies only while that model is selected (the chip / menu named this agent). Auto, @mentions and
-    // choice cards run with routing's model: Claude's tier model, Cursor's default. Picks remembered from an earlier
-    // manual turn never leak into an Auto turn.
-    const manual = by === 'chip';
-    const pick = manual ? c.models?.[agentId] : undefined;
+    // The composer's pick for this agent applies to the turn (chip or mention).
+    const pick = c.models?.[agentId];
     const model = pick ? { model: pick.model } : {};
     if (previous && continuing && previousChild) {
       const child = previousChild;
@@ -445,7 +409,6 @@ export class LabeoChatService {
       }
       const runIndex = child.task.runIds.length;
       // The chat's pick applies from this turn on, like a pick in the child's own composer.
-      // Not manual: clear a model left on the session by an earlier manual turn, so routing decides again.
       const want: LabeoModelPick = pick ?? { model: null, effort: null };
       if ((child.task.model ?? null) !== want.model) await this.d.taskView.setModel(previous.childTaskId, want.model);
       if ((child.task.effort ?? null) !== want.effort) await this.d.taskView.setEffort(previous.childTaskId, want.effort);
@@ -692,8 +655,6 @@ export function replyMessage(question: string, reply: string): string {
   return `${reply}\n\n${REPLY_CONTEXT}\n${quoted}\n`
     + 'If this answers your question, continue with it. If it is a different question or request, handle that first, then ask your original question again if it is still relevant.';
 }
-
-function pendingChoice(c: LabeoChat): boolean { return c.entries.some((e) => e.kind === 'choice' && e.resolved === null); }
 
 function statusOfTask(s: Task['state']['status']): HandoffStatus {
   switch (s) {

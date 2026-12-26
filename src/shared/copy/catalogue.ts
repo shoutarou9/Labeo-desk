@@ -60,12 +60,12 @@ export interface Catalogue {
   /** Settings → Agents usage overview (Labeo-tracked runs only). */
   readonly usageView: Entries<'title' | 'subtitle' | 'rangeLabel' | 'range7d' | 'range1m' | 'range6m' | 'range1y' | 'rangeAll' | 'agentLabel' | 'allAgents' | 'totalTokens' | 'totalCost' | 'topModel' | 'topProject' | 'ofTokens' | 'modelDefault' | 'runs' | 'change' | 'tabsLabel' | 'events' | 'byChat' | 'chats' | 'projects' | 'agent' | 'model' | 'date' | 'mode' | 'tokens' | 'cost' | 'chat' | 'project' | 'lastUsed' | 'modeAuto' | 'modeAsk' | 'unknown' | 'search' | 'noMatch' | 'noRange' | 'pagination' | 'prevPage' | 'nextPage' | 'page' | 'deletedChat' | 'openChat' | 'noProject' | 'sortBy' | 'chart' | 'chartLabel' | 'activity' | 'heatmap' | 'fewer' | 'more' | 'mon' | 'wed' | 'fri' | 'dayTip' | 'dayTipCost' | 'dayTipNone' | 'mostActiveDay' | 'longestStreak' | 'currentStreak' | 'days' | 'dayOne' | 'none' | 'empty' | 'note' | 'chartEmpty' | 'noRuns' | 'viewAgentUsage' | 'loadFailed'>;
   /** The Labeo chat: one chat; each request goes to the agent picked in the composer. */
-  readonly labeo: Entries<'section' | 'newChat' | 'title' | 'prompt' | 'placeholder' | 'replyPlaceholder' | 'auto' | 'you' | 'handoff' | 'handoffNoReason' | 'byMention' | 'byChip' | 'byChoice' | 'byOnly' | 'reused' | 'running' | 'waiting' | 'done' | 'failed' | 'openChat' | 'chatDeleted' | 'routing' | 'choiceTitle' | 'choiceReason' | 'noticeBusy' | 'noticeNoAgent' | 'noticeFailed' | 'explainTitle' | 'explainWhy' | 'explainSteps' | 'explainWatch' | 'delete' | 'sendError' | 'emptyTitle' | 'emptySub' | 'mentionHint' | 'autoDesc' | 'asked' | 'open' | 'childFailed' | 'retry' | 'fallbackNote' | 'handedFrom' | 'fallbackNotInstalled' | 'fallbackNotReady' | 'fallbackUsageLimit' | 'fallbackNotSignedIn' | 'failedOverUsageLimit' | 'failedOverNotSignedIn' | 'failedOverCrashed' | 'blockedUsageLimit' | 'blockedNotSignedIn' | 'openAgentSettings' | 'choices' | 'filesChanged' | 'statusWorking' | 'statusIdle' | 'statusWaiting' | 'timing' | 'sameFile' | 'sameFileUnknown' | 'emptyReply'>;
+  readonly labeo: Entries<'section' | 'newChat' | 'title' | 'prompt' | 'placeholder' | 'replyPlaceholder' | 'you' | 'handoff' | 'handoffNoReason' | 'byMention' | 'byChip' | 'byOnly' | 'reused' | 'running' | 'waiting' | 'done' | 'failed' | 'openChat' | 'chatDeleted' | 'routing' | 'noticeBusy' | 'noticeNoAgent' | 'noticeFailed' | 'explainTitle' | 'explainWhy' | 'explainSteps' | 'explainWatch' | 'delete' | 'sendError' | 'emptyTitle' | 'emptySub' | 'mentionHint' | 'asked' | 'open' | 'childFailed' | 'retry' | 'fallbackNote' | 'handedFrom' | 'fallbackNotInstalled' | 'fallbackNotReady' | 'fallbackUsageLimit' | 'fallbackNotSignedIn' | 'failedOverUsageLimit' | 'failedOverNotSignedIn' | 'failedOverCrashed' | 'blockedUsageLimit' | 'blockedNotSignedIn' | 'openAgentSettings' | 'choices' | 'filesChanged' | 'statusWorking' | 'statusIdle' | 'statusWaiting' | 'timing' | 'sameFile' | 'sameFileUnknown' | 'emptyReply'>;
   readonly ws: Entries<'sidebar' | 'aiRail' | 'aiEmpty' | 'search' | 'noMatch' | 'addProject' | 'newChat' | 'chatPrompt' | 'untitledChat' | 'pinned' | 'active' | 'snoozed' | 'settled' | 'showMore' | 'showLess'
     | 'noActive' | 'working' | 'failed' | 'review' | 'snooze' | 'snoozeHour' | 'snoozeTomorrow' | 'snoozeMonday' | 'unsnooze' | 'snoozedUntil' | 'settle' | 'unsettle'
     | 'rename' | 'pin' | 'unpin' | 'deleteChat' | 'more' | 'chatActions' | 'needsYouIn'
     | 'homeTitle' | 'homeBody' | 'composer' | 'composerPlaceholder' | 'composerFollowUp' | 'composerRunning' | 'composerDecision' | 'composerFailed' | 'composerDraft' | 'composerQueued'
-    | 'composerHint' | 'defaultModel' | 'model' | 'thinking' | 'effort' | 'noEffort' | 'effortUnavailable' | 'agentModels' | 'defaultEffort' | 'autoModel' | 'showMoreModels' | 'showFewerModels' | 'otherAgentHint' | 'modelLocked' | 'ranWith' | 'agentDefaultModel' | 'modeAsks' | 'modeFixed' | 'modeNoCommands' | 'you' | 'changes' | 'appearance' | 'theme' | 'themeDark' | 'themeLight'
+    | 'composerHint' | 'defaultModel' | 'model' | 'thinking' | 'effort' | 'noEffort' | 'effortUnavailable' | 'agentModels' | 'defaultEffort' | 'showMoreModels' | 'showFewerModels' | 'otherAgentHint' | 'modelLocked' | 'ranWith' | 'agentDefaultModel' | 'notConnected' | 'modeAsks' | 'modeFixed' | 'modeNoCommands' | 'you' | 'changes' | 'appearance' | 'theme' | 'themeDark' | 'themeLight'
     | 'themeSystem' | 'shortcuts' | 'kNew' | 'kNewHere' | 'kComposer' | 'kNext' | 'kSearch' | 'kSidebar' | 'kSplit' | 'kHome' | 'kInbox' | 'kSettings' | 'kEscape'
     | 'nothingNeedsYou' | 'rowTitle'
     | 'openFolder' | 'openFolderFailed' | 'folders' | 'folderName' | 'folderClose' | 'folderRemove' | 'folderRemoveHint' | 'folderHint' | 'noFolder'
@@ -207,7 +207,7 @@ export const en: Catalogue = {
   },
   settings: {
     implementationAgent: 'Implementation agent',
-    implementationAgentHint: 'New chats start with this agent. Labeo picks the model for each message automatically.',
+    implementationAgentHint: 'New chats start with this agent.',
     implementationAgentNone: 'No agent connected',
     usage: 'Usage', usageDesc: 'Your current usage and limits are shown on {agent}’s website.', viewUsage: 'View usage',
     usageOpenFailed: 'Couldn’t open the usage page in your browser.', viewUsageInOverview: 'View usage in Overview',
@@ -278,16 +278,13 @@ export const en: Catalogue = {
     prompt: 'Tell Labeo what you need. The agent you picked works on it and reports back here.',
     placeholder: 'Ask Labeo…', replyPlaceholder: 'Type your reply…',
     emptyTitle: 'What should we work on?',
-    emptySub: 'Pick Claude Code, Cursor, or Codex below, or leave it on Auto',
+    emptySub: 'Pick Claude Code, Cursor, or Codex below',
     mentionHint: 'Pick with @claude / @cursor / @codex',
-    autoDesc: 'Picks a connected AI for each message',
-    auto: 'Auto',
     you: 'You',
     handoff: 'Asked {agent}: {reason}',
     handoffNoReason: 'Asked {agent}',
     byMention: 'you mentioned it',
     byChip: 'you picked it',
-    byChoice: 'you chose it',
     byOnly: 'the only agent available',
     reused: 'same chat as before',
     running: 'Working',
@@ -313,8 +310,6 @@ export const en: Catalogue = {
     emptyReply: 'No reply came back. Try again.',
     chatDeleted: 'Chat deleted',
     routing: 'Sending…',
-    choiceTitle: 'Who should handle this?',
-    choiceReason: 'Not sure: {reason}',
     noticeBusy: '{agent} is still working on the previous request in its chat. Send again when it is done.',
     noticeNoAgent: 'No agent can run right now. Check Settings → Agents.',
     noticeFailed: 'Could not hand this off. Try again.',
@@ -338,7 +333,7 @@ export const en: Catalogue = {
     homeTitle: 'Pick a chat, or start a new one.', homeBody: 'Agents edit your project folder. Changes can be restored from each turn.',
     composer: 'Message the agent', composerPlaceholder: 'Ask anything.', composerFollowUp: 'Ask a follow-up…', composerRunning: 'The agent is working. Stop it to change course.',
     composerDecision: 'Answer the decision above to continue.', composerFailed: 'Retry to run it again.',
-    composerDraft: 'Send a message to start.', composerQueued: 'Waiting to start.', composerHint: 'Enter to send, Shift+Enter for a new line', model: 'Model', thinking: 'Thinking…', effort: 'Effort', agentModels: '{agent} models', defaultEffort: 'Default', noEffort: 'This model has no effort setting', effortUnavailable: 'Effort isn’t available for this model', autoModel: 'Auto', showMoreModels: 'Show more models', showFewerModels: 'Show fewer', otherAgentHint: 'New session with a handoff', modelLocked: 'You can change the model when the reply finishes', ranWith: 'Ran on {agent} · {model}', agentDefaultModel: '{agent} default',
+    composerDraft: 'Send a message to start.', composerQueued: 'Waiting to start.', composerHint: 'Enter to send, Shift+Enter for a new line', model: 'Model', thinking: 'Thinking…', effort: 'Effort', agentModels: '{agent} models', defaultEffort: 'Default', noEffort: 'This model has no effort setting', effortUnavailable: 'Effort isn’t available for this model', showMoreModels: 'Show more models', showFewerModels: 'Show fewer', otherAgentHint: 'New session with a handoff', modelLocked: 'You can change the model when the reply finishes', ranWith: 'Ran on {agent} · {model}', agentDefaultModel: '{agent} default', notConnected: 'Not connected',
     defaultModel: 'Default model', modeAsks: 'Asks before acting', modeFixed: 'Fixed permissions', modeNoCommands: 'No commands',
     you: 'You', changes: '{files} files, +{add} −{del}',
     appearance: 'Appearance', theme: 'Theme', themeDark: 'Dark', themeLight: 'Light', themeSystem: 'System',
@@ -395,16 +390,13 @@ export const ja: Overlay = {
     prompt: 'やりたいことを書いてください。選んだエージェントが作業し、結果をここで報告します。',
     placeholder: 'Labeo に依頼…', replyPlaceholder: '返事を入力…',
     emptyTitle: '何をしますか？',
-    emptySub: '下で Claude Code、Cursor、Codex を選ぶか、自動のままにしてください',
+    emptySub: '下で Claude Code、Cursor、Codex を選んでください',
     mentionHint: '@claude / @cursor / @codex で指定',
-    autoDesc: 'メッセージごとに接続中の AI を選びます',
-    auto: '自動',
     you: 'あなた',
     handoff: '{agent} に依頼: {reason}',
     handoffNoReason: '{agent} に依頼',
     byMention: '指名されたため',
     byChip: '選択されたため',
-    byChoice: 'あなたが選んだため',
     byOnly: '使えるエージェントが1つのため',
     reused: '前回と同じチャット',
     running: '作業中',
@@ -423,8 +415,6 @@ export const ja: Overlay = {
     failedOverCrashed: '{from} が予期せず停止したため、{to} で続けました',
     chatDeleted: 'チャットは削除されました',
     routing: '送信しています…',
-    choiceTitle: 'どちらに依頼しますか？',
-    choiceReason: '判断できません: {reason}',
     noticeBusy: '{agent} はまだ前の依頼を処理中です。終わってからもう一度送ってください。',
     noticeNoAgent: '実行できるエージェントがありません。設定 → エージェントを確認してください。',
     noticeFailed: '依頼できませんでした。もう一度お試しください。',
@@ -480,9 +470,9 @@ export const ja: Overlay = {
     more: 'その他', chatActions: 'チャットの操作: {title}',
     composerPlaceholder: '何でも聞いてください。', composerFollowUp: '続けて質問…',
     model: 'モデル', effort: '推論の深さ', agentModels: '{agent} のモデル', defaultEffort: '既定', defaultModel: '既定のモデル',
-    noEffort: 'このモデルには推論の深さの設定がありません', effortUnavailable: 'このモデルでは推論の深さを選べません', autoModel: '自動', showMoreModels: 'その他のモデルを表示', showFewerModels: '表示を減らす',
+    noEffort: 'このモデルには推論の深さの設定がありません', effortUnavailable: 'このモデルでは推論の深さを選べません', showMoreModels: 'その他のモデルを表示', showFewerModels: '表示を減らす',
     otherAgentHint: '引き継いで新しいセッション', modelLocked: '返信が終わるとモデルを変更できます',
-    ranWith: '{agent} · {model} で実行', agentDefaultModel: '{agent} の既定', thinking: '考え中…',
+    ranWith: '{agent} · {model} で実行', agentDefaultModel: '{agent} の既定', notConnected: '未接続', thinking: '考え中…',
     openFolder: 'フォルダーを開く', openFolderFailed: 'フォルダーを開く画面を表示できませんでした。', folders: 'フォルダー', folderName: 'フォルダー', folderClose: 'フォルダーを閉じる',
     folderRemove: 'フォルダーを外す', folderRemoveHint: 'フォルダーと中のファイルはそのまま残ります。',
     folderHint: 'チャットがこれらのフォルダーの中を変更します。',

@@ -104,16 +104,50 @@ export function shouldStartDrag(e: { readonly button: number; readonly detail: n
   if (e.button !== 0 || e.detail !== 1) return false;
   const t = e.target;
   if (!(t instanceof Element)) return false;
-  if (!t.closest('.ai-rail-brand, .topbar, .chrome-drag')) return false;
+  if (!t.closest('.ai-rail-brand, .topbar, .workspace-bar, .chrome-drag')) return false;
   if (t.closest('.caption-buttons')) return false;
+  // Split pane headers rearrange panes; the window moves from the workspace bar.
+  if (t.closest('.session-panes.is-split .topbar')) return false;
   return !t.closest('button, a, input, textarea, select, label');
+}
+
+/** Title-bar controls: a click still activates them; a drag moves the window. Split pane titles rearrange panes. */
+export function shouldDragWindowFromTitleControl(e: { readonly button: number; readonly detail: number; readonly target: EventTarget | null }): boolean {
+  if (e.button !== 0 || e.detail !== 1) return false;
+  const t = e.target;
+  if (!(t instanceof Element)) return false;
+  if (!t.closest('.chat-switch-btn, .ai-rail-brand-btn')) return false;
+  return !t.closest('.session-panes.is-split');
 }
 
 if (isTauri()) {
   document.documentElement.dataset.ownCaption = '';
   Object.assign(window, { labeo: api });
   document.addEventListener('mousedown', (e) => {
-    if (shouldStartDrag(e)) void getCurrentWindow().startDragging();
+    if (shouldStartDrag(e)) {
+      void getCurrentWindow().startDragging();
+      return;
+    }
+    if (!shouldDragWindowFromTitleControl(e)) return;
+    const x = e.clientX;
+    const y = e.clientY;
+    let started = false;
+    const move = (ev: MouseEvent) => {
+      if (started || (ev.buttons & 1) === 0) return;
+      if (Math.hypot(ev.clientX - x, ev.clientY - y) < 8) return;
+      started = true;
+      void getCurrentWindow().startDragging();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      if (!started) return;
+      const block = (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); window.removeEventListener('click', block, true); };
+      window.addEventListener('click', block, true);
+      window.setTimeout(() => window.removeEventListener('click', block, true), 0);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
   });
   document.addEventListener('keydown', (e) => {
     const id = menuShortcut(e, menuCtx);

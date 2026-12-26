@@ -26,6 +26,12 @@ const repo = (over: Partial<Extract<GitOverview, { kind: 'repo' }>> = {}): GitOv
   kind: 'repo', branch: 'main', branches: ['main'], upstream: null, ahead: 0, behind: 0, changes: [], commits: [], githubRepo: null, defaultBranch: 'main', ...over,
 });
 
+async function openGit() {
+  fireEvent.click(await screen.findByTestId('ai-git-toggle'));
+  // Opening reloads; tools stay disabled until that finishes.
+  await waitFor(() => expect(screen.getByTestId('ai-git-refresh').hasAttribute('disabled')).toBe(false));
+}
+
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('buildGraph', () => {
@@ -69,15 +75,16 @@ describe('GitPanel in AiRail', () => {
     }));
     render(<AiRail {...rail} />);
     expect(await screen.findByTestId('ai-git-panel')).toBeTruthy();
-    expect(screen.getByTestId('ai-git-branch').textContent).toBe('feat/x');
-    expect(screen.getByTestId('ai-git-ahead').textContent).toBe('↑1');
-    expect(screen.getByTestId('ai-git-behind').textContent).toBe('↓2');
     expect(screen.getByTestId('ai-git-count').textContent).toBe('1');
     expect(screen.getByTestId('ai-git-toggle').getAttribute('aria-expanded')).toBe('false');
-    expect(screen.getByTestId('ai-git-body').hasAttribute('inert')).toBe(true);
+    expect(screen.queryByTestId('ai-git-body')).toBeNull();
+    expect(screen.queryByTestId('ai-git-branch')).toBeNull();
 
     fireEvent.click(screen.getByTestId('ai-git-toggle'));
     expect(screen.getByTestId('ai-git-toggle').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('ai-git-branch').textContent).toBe('feat/x');
+    expect(screen.getByTestId('ai-git-ahead').textContent).toBe('↑1');
+    expect(screen.getByTestId('ai-git-behind').textContent).toBe('↓2');
     // Graph is the first view shown; only one view's content is in the DOM at a time.
     expect(screen.getByTestId('ai-git-view-graph').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('ai-git-change')).toBeNull();
@@ -108,6 +115,7 @@ describe('GitPanel in AiRail', () => {
     api.respond('git:overview', repo({ changes: [{ path: 'a', status: '?', staged: false }, { path: 'b', status: 'A', staged: true }] }));
     render(<AiRail {...rail} />);
     expect((await screen.findByTestId('ai-git-count')).textContent).toBe('2');
+    await openGit();
     fireEvent.click(screen.getByTestId('ai-git-view-changes'));
     expect(screen.getByTestId('ai-git-toggle').getAttribute('aria-expanded')).toBe('true');
     expect(screen.getAllByTestId('ai-git-change').length).toBe(2);
@@ -117,13 +125,16 @@ describe('GitPanel in AiRail', () => {
     const api = installFakeApi();
     api.respond('git:overview', (req) => repo({ branch: req.projectId === 'p1' ? 'main' : 'other' }));
     const view = render(<AiRail {...rail} />);
-    expect(await screen.findByTestId('ai-git-branch')).toHaveProperty('textContent', 'main');
+    await openGit();
+    expect(screen.getByTestId('ai-git-branch')).toHaveProperty('textContent', 'main');
     const before = api.calls.filter((c) => c.channel === 'git:overview').length;
     fireEvent.click(screen.getByTestId('ai-git-refresh'));
     await waitFor(() => expect(api.calls.filter((c) => c.channel === 'git:overview').length).toBeGreaterThan(before));
 
     view.rerender(<AiRail {...rail} activeFolderId="p2" folders={[{ id: 'p1', name: 'shop' }, { id: 'p2', name: 'lib' }]} />);
-    await waitFor(() => expect(screen.getByTestId('ai-git-branch').textContent).toBe('other'));
+    await waitFor(() => expect(screen.getByTestId('ai-git-toggle').getAttribute('title')).toContain('other'));
+    await openGit();
+    expect(screen.getByTestId('ai-git-branch').textContent).toBe('other');
   });
 
   it('opens the branch popover, closes it on Escape and outside click, and switches branch', async () => {
@@ -131,7 +142,8 @@ describe('GitPanel in AiRail', () => {
     api.respond('git:overview', repo({ branches: ['dev', 'main'] }));
     api.respond('git:checkout', (req) => ({ ok: true, overview: repo({ branch: req.branch, branches: ['dev', 'main'] }) }));
     render(<AiRail {...rail} />);
-    const btn = await screen.findByTestId('ai-git-branch-btn');
+    await openGit();
+    const btn = screen.getByTestId('ai-git-branch-btn');
 
     fireEvent.click(btn);
     expect(btn.getAttribute('aria-expanded')).toBe('true');
@@ -157,7 +169,8 @@ describe('GitPanel in AiRail', () => {
     api.respond('git:overview', repo());
     api.respond('git:create-branch', (req) => ({ ok: true, overview: repo({ branch: req.branch, branches: ['main', req.branch] }) }));
     render(<AiRail {...rail} />);
-    fireEvent.click(await screen.findByTestId('ai-git-branch-btn'));
+    await openGit();
+    fireEvent.click(screen.getByTestId('ai-git-branch-btn'));
     expect(screen.queryByTestId('ai-git-new-input')).toBeNull();
 
     fireEvent.click(screen.getByTestId('ai-git-new-branch'));
@@ -180,7 +193,8 @@ describe('GitPanel in AiRail', () => {
     api.respond('git:fetch', { ok: true, overview: repo({ behind: 3 }) });
     api.respond('git:push', { ok: false, error: 'no upstream configured' });
     render(<AiRail {...rail} />);
-    fireEvent.click(await screen.findByTestId('ai-git-fetch'));
+    await openGit();
+    fireEvent.click(screen.getByTestId('ai-git-fetch'));
     expect(await screen.findByTestId('ai-git-behind')).toHaveProperty('textContent', '↓3');
 
     fireEvent.click(screen.getByTestId('ai-git-push'));
@@ -238,7 +252,8 @@ describe('GitPanel in AiRail', () => {
     }) });
     api.respond('github:create-pull-request', { number: 12, title: 'hello', htmlUrl: 'https://github.com/acme/shop/pull/12', state: 'open' });
     render(<AiRail {...rail} />);
-    const prBtn = await screen.findByTestId('ai-git-pr');
+    await openGit();
+    const prBtn = screen.getByTestId('ai-git-pr');
     expect(prBtn.hasAttribute('disabled')).toBe(false);
 
     fireEvent.click(prBtn);
@@ -272,7 +287,8 @@ describe('GitPanel in AiRail', () => {
     const api = installFakeApi();
     api.respond('git:overview', repo({ githubRepo: { owner: 'acme', repo: 'shop' }, defaultBranch: 'main' }));
     render(<AiRail {...rail} />);
-    const onDefault = await screen.findByTestId('ai-git-pr');
+    await openGit();
+    const onDefault = screen.getByTestId('ai-git-pr');
     expect(onDefault.hasAttribute('disabled')).toBe(true);
     expect(onDefault.getAttribute('title')).toBe('Already on the default branch');
 
@@ -280,7 +296,8 @@ describe('GitPanel in AiRail', () => {
     const api2 = installFakeApi();
     api2.respond('git:overview', repo({ branch: 'feat/x', branches: ['feat/x', 'main'], githubRepo: null, defaultBranch: 'main' }));
     render(<AiRail {...rail} />);
-    const noRemote = await screen.findByTestId('ai-git-pr');
+    await openGit();
+    const noRemote = screen.getByTestId('ai-git-pr');
     expect(noRemote.hasAttribute('disabled')).toBe(true);
     expect(noRemote.getAttribute('title')).toBe('No GitHub remote');
   });

@@ -24,28 +24,9 @@ describe('route', () => {
     expect(await route({ text: ' fix it ', override: cursor, agents })).toEqual({ kind: 'chosen', agentId: cursor, by: 'chip', text: 'fix it' });
   });
 
-  it('Auto uses pickAutoAgent, falling back to the default agent when no preferred candidate is connected', async () => {
-    expect(await route({ text: 'x', override: 'auto', agents, defaultAgent: cursor })).toMatchObject({ kind: 'chosen', agentId: cursor, by: 'auto' });
-    expect(await route({ text: 'x', override: 'auto', agents, defaultAgent: 'gone' })).toMatchObject({ kind: 'chosen', agentId: claude, by: 'auto' });
-    expect(await route({ text: 'x', override: 'auto', agents: [agents[1]!] })).toMatchObject({ kind: 'chosen', agentId: cursor, by: 'only-agent' });
-  });
-
-  it('Auto picks by the request when the preferred AIs are connected', async () => {
-    const four: RouteAgent[] = [
-      { agentId: 'claude-code' as AgentId, mentions: ['claude'] },
-      { agentId: 'codex-cli' as AgentId, mentions: ['codex'] },
-      { agentId: 'cursor-cli' as AgentId, mentions: ['cursor'] },
-      { agentId: 'grok-api' as AgentId, mentions: ['grok'] },
-    ];
-    expect(await route({ text: 'fix the button', override: 'auto', agents: four })).toMatchObject({ agentId: 'codex-cli', by: 'auto' });
-    expect(await route({ text: 'review the design', override: 'auto', agents: four })).toMatchObject({ agentId: 'claude-code', by: 'auto' });
-    expect(await route({ text: 'what is this?', override: 'auto', agents: four })).toMatchObject({ agentId: 'grok-api', by: 'auto' });
-    expect(await route({ text: 'ok', override: 'auto', agents: four, previousAgent: 'cursor-cli' as AgentId })).toMatchObject({ agentId: 'cursor-cli', by: 'auto' });
-    expect(await route({ text: 'fix the button', override: 'auto', agents: four, available: ['cursor-cli' as AgentId, 'claude-code' as AgentId] })).toMatchObject({ agentId: 'cursor-cli', by: 'auto' });
-  });
-
-  it('no agents: none', async () => {
-    expect(await route({ text: 'x', override: 'auto', agents: [] })).toEqual({ kind: 'none', text: 'x' });
+  it('an unknown pick or no agents: none', async () => {
+    expect(await route({ text: 'x', override: 'gone' as AgentId, agents })).toEqual({ kind: 'none', text: 'x' });
+    expect(await route({ text: 'x', override: cursor, agents: [] })).toEqual({ kind: 'none', text: 'x' });
   });
 
   it('falls back visibly when the picked agent cannot run, and says none when nobody can', async () => {

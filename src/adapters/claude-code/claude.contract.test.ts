@@ -176,6 +176,20 @@ describe('claude-code adapter specifics (replayed CLI)', () => {
     expect(offeredOutsideAllowlist(init?.tools ?? [])).toEqual([]);
   });
 
+  it('aborted_tools after a reply finishes as completed, not crashed', async () => {
+    const { session } = await startOn(real(tempDir('labeo aborted-tools-')), { instruction: 'scenario:aborted-tools' });
+    const ev = await drain(session);
+    expect(ev.some((e) => e.kind === 'assistant-text' && e.text.includes('Here is the answer.'))).toBe(true);
+    expect(finalOf(ev)?.outcome).toEqual({ kind: 'completed' });
+  });
+
+  it('a clean exit after a reply, with no result message, finishes as completed', async () => {
+    const { session } = await startOn(real(tempDir('labeo clean-exit-')), { instruction: 'scenario:text-then-clean-exit' });
+    const ev = await drain(session);
+    expect(ev.some((e) => e.kind === 'assistant-text' && e.text.includes('Here is the answer.'))).toBe(true);
+    expect(finalOf(ev)?.outcome).toEqual({ kind: 'completed' });
+  });
+
   it('a missing task folder ends the run as crashed instead of hanging', async () => {
     const { session } = await startOn(path.join(tempDir('labeo gone-'), 'missing'), { instruction: 'scenario:simple' });
     const t0 = Date.now();

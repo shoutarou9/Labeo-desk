@@ -5,7 +5,7 @@ import type { AgentId, IsoTimestamp, ProjectId, TaskId } from './primitives';
 
 /**
  * The Labeo chat: one conversation where Labeo acts as a manager. Each user message goes to the agent the user picked
- * in the composer (Auto = a connected AI chosen for this message) and runs in this chat: the run itself happens in an agent
+ * in the composer and runs in this chat: the run itself happens in an agent
  * session (a Task) that belongs to the chat and is never shown as a separate chat. Replies show inline here.
  *
  * Stored by main (settings table, key `labeo-chat:<id>`). Survives restarts; nothing here is a secret.
@@ -33,9 +33,7 @@ export type LabeoModelPicks = Readonly<Record<string, LabeoModelPick>>;
 
 /** How the agent for a handoff was picked. */
 export type RouteBy = 'model' | 'mention' | 'chip' | 'choice' | 'only-agent' | 'reply' | 'direct' | 'implementation-agent' | 'auto';
-// 'auto': Auto picked a connected AI for this message.
-// 'implementation-agent': older Auto turns, sent to Settings → Agents "Implementation agent".
-// 'model' / 'choice': older turns, routed by role descriptions or picked on a choice card (no longer created).
+// Historical values kept so older chats still load: 'auto', 'implementation-agent', 'model', 'choice', 'only-agent'.
 // 'direct': a message the user typed in an agent session before sessions were folded into the chat (startup fold-in).
 
 export type LabeoEntry =
@@ -51,7 +49,7 @@ export type LabeoEntry =
       readonly childTaskId: TaskId; readonly runIndex: number; readonly reused: boolean;
       /** The model the child ran this handoff with (absent: older entry or the agent's default). */
       readonly model?: string | null | undefined;
-      /** Auto picked `from`, which could not run, so this agent took the turn instead (shown inline on the turn). */
+      /** The picked agent `from` could not run, so this agent took the turn instead (shown inline on the turn). */
       readonly fallback?: { readonly from: AgentId; readonly reason: FallbackReason } | undefined;
       /** Set when this turn moved to a different AI than the previous turn (shown as "handed off from …"). */
       readonly handedFrom?: AgentId | undefined;
@@ -59,8 +57,7 @@ export type LabeoEntry =
       readonly timing?: ReplyTiming | undefined;
     }
   /**
-   * The match was unclear: the user picks the agent. `attachments`: staged tokens kept until the choice (staging is
-   * cleared on restart, so after a restart the message goes without them). Nothing is remembered from the choice.
+   * Older chats: the user was asked to pick the agent. No longer created; loading skips these entries.
    */
   | {
       readonly kind: 'choice'; readonly id: string; readonly at: IsoTimestamp; readonly userEntryId: string;
@@ -101,7 +98,6 @@ export interface ExplainCard {
 
 export type LabeoItemView =
   | Extract<LabeoEntry, { kind: 'user' | 'notice' }>
-  | (Extract<LabeoEntry, { kind: 'choice' }> & { readonly optionViews: readonly { readonly agentId: AgentId; readonly name: string; readonly mark: AgentMark }[] })
   | (Extract<LabeoEntry, { kind: 'handoff' }> & {
       readonly agentName: string;
       readonly agentMark: AgentMark;
@@ -122,12 +118,12 @@ export type LabeoItemView =
       /** Set when this turn's run failed on a usage limit or a missing sign-in (absent: older main, or neither). */
       readonly blocked?: HandoffBlock | null;
       /**
-       * The agent and model this turn's latest run actually used (auto-routing picks the model per turn; failover may
-       * change the agent). Null before the run record exists. Model null = the agent's default.
+       * The agent and model this turn's latest run actually used (failover may change the agent).
+       * Null before the run record exists. Model null = the agent's default.
        */
       readonly ran?: {
         readonly agentId: AgentId; readonly agentName: string; readonly agentMark: AgentMark; readonly model: string | null;
-        /** The run moved here from another agent mid-turn (Auto failover): which one and why. */
+        /** The run moved here from another agent mid-turn: which one and why. */
         readonly failedOverFrom?: { readonly agentId: AgentId; readonly agentName: string; readonly reason: FailoverReason } | undefined;
       } | null;
     });

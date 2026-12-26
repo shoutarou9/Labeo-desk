@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { menuShortcut, shouldStartDrag } from './tauri-bridge';
+import { menuShortcut, shouldDragWindowFromTitleControl, shouldStartDrag } from './tauri-bridge';
 
 describe('shouldStartDrag', () => {
   it('drags an empty title area, and skips controls and the second click of a double-click', () => {
@@ -20,6 +20,20 @@ describe('shouldStartDrag', () => {
     expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('.settings-drag') })).toBe(true);
     document.body.innerHTML = '<main>body</main>';
     expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('main') })).toBe(false);
+    document.body.innerHTML = '<div class="workspace-bar"><span class="gap"></span><button>x</button></div>';
+    expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('.gap') })).toBe(true);
+    expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('button') })).toBe(false);
+    document.body.innerHTML = '<div class="session-panes is-split"><div class="topbar"><span class="gap"></span></div></div>';
+    expect(shouldStartDrag({ button: 0, detail: 1, target: document.querySelector('.gap') })).toBe(false);
+  });
+
+  it('moves the window from a title control only after a drag, and leaves split pane titles to pane drag', () => {
+    document.body.innerHTML = '<button class="chat-switch-btn">chat</button><button class="ai-rail-brand-btn">Labeo</button>';
+    expect(shouldDragWindowFromTitleControl({ button: 0, detail: 1, target: document.querySelector('.chat-switch-btn') })).toBe(true);
+    expect(shouldDragWindowFromTitleControl({ button: 0, detail: 1, target: document.querySelector('.ai-rail-brand-btn') })).toBe(true);
+    expect(shouldDragWindowFromTitleControl({ button: 0, detail: 2, target: document.querySelector('.chat-switch-btn') })).toBe(false);
+    document.body.innerHTML = '<div class="session-panes is-split"><button class="chat-switch-btn">chat</button></div>';
+    expect(shouldDragWindowFromTitleControl({ button: 0, detail: 1, target: document.querySelector('.chat-switch-btn') })).toBe(false);
   });
 });
 

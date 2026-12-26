@@ -142,7 +142,7 @@ export const requestSchemas = {
   // Labeo chat: each message goes to the agent picked in the composer.
   'labeo:list': empty,
   'labeo:get': z.object({ chatId: id }).strict(),
-  /** `chatId: null` starts a new Labeo chat. `agent`: the composer chip ('auto' or an agent id). Routing runs after the reply. */
+  /** `chatId: null` starts a new Labeo chat. `agent`: the composer chip (an agent id). Routing runs after the reply. */
   'labeo:send': z.object({
     chatId: id.nullable(), projectId: id, text: text(20_000).pipe(z.string().trim().min(1)),
     agent: id, attachments: tokens.optional(), attachmentNames: z.array(text(260)).max(ATTACH_MAX_FILES).optional(),
@@ -152,8 +152,6 @@ export const requestSchemas = {
   }).strict(),
   /** Remembers the composer's model picks for this Labeo chat. */
   'labeo:set-models': z.object({ chatId: id, models: labeoModels }).strict(),
-  /** The user's pick on a choice card left from an older chat. */
-  'labeo:choose': z.object({ chatId: id, entryId: id, agentId: id }).strict(),
   'labeo:rename': z.object({ chatId: id, title: text(200).pipe(z.string().trim().min(1)) }).strict(),
   /** Removes the Labeo chat; its child chats stay as ordinary chats. */
   'labeo:delete': z.object({ chatId: id }).strict(),
@@ -180,6 +178,8 @@ export const requestSchemas = {
   'git:push': z.object({ projectId: id }).strict(),
   /** Stages everything (`git add -A`), then commits with `message`. */
   'git:commit': z.object({ projectId: id, message: text(65_536).pipe(z.string().trim().min(1)) }).strict(),
+  /** Public http(s) page title and favicon for chat links. Private and local addresses are refused. */
+  'links:preview': z.object({ url: text(2048).pipe(z.string().min(1)) }).strict(),
 } as const;
 
 export type Channel = keyof typeof requestSchemas;
@@ -245,7 +245,6 @@ export interface Responses {
   'labeo:list': readonly LabeoChatSummary[];
   'labeo:get': LabeoChatView | null;
   'labeo:send': { readonly ok: true; readonly chatId: string } | { readonly ok: false; readonly error: 'empty' | 'project-not-found' | 'chat-not-found' };
-  'labeo:choose': boolean;
   'labeo:set-models': boolean;
   'labeo:rename': boolean;
   'labeo:delete': boolean;
@@ -268,6 +267,7 @@ export interface Responses {
   'git:pull': GitOpResult;
   'git:push': GitOpResult;
   'git:commit': GitOpResult;
+  'links:preview': { readonly title: string | null; readonly favicon: string | null };
 }
 
 /** What main returns for every invoke. `invalid-request` never reaches a handler. */

@@ -727,6 +727,8 @@ export function App() {
                     data-active={active ? 'true' : undefined}
                     onPointerDown={(e) => {
                       if (!active) activatePane(pane.id);
+                      // A single pane's top bar is the window title bar: dragging it moves the window, not the chat.
+                      if (!split) return;
                       const el = e.target as HTMLElement;
                       if (!el.closest('.topbar')) return;
                       beginLayoutDrag({ kind: 'pane', paneId: pane.id, label: t('ws.newChat') }, e);

@@ -5,7 +5,7 @@ import { materializeClaudeRules } from './rules';
 import { parseAuthStatus } from './probe';
 import { compareVersions, parseClaudeVersion, CLAUDE_AUTH_MODES } from './capabilities';
 import { scrubClaudeLine, holdsAccountDetails } from './scrub';
-import { errorCategory, usageOf, mapMessage, isEmptyInitResult } from './events';
+import { errorCategory, usageOf, mapMessage, isEmptyInitResult, isSoftStopResult } from './events';
 import { sessionAllowRules } from './claude-adapter';
 
 describe('claude adapter helpers', () => {
@@ -106,6 +106,13 @@ describe('scrubbing and events', () => {
     expect(isEmptyInitResult({ ...empty, num_turns: 1 }, false)).toBe(false);
     expect(isEmptyInitResult({ ...empty, result: 'done' }, false)).toBe(false);
     expect(isEmptyInitResult({ ...empty, is_error: true }, false)).toBe(false);
+  });
+  it('tool denial and aborted_tools are a soft stop, not a crash', () => {
+    expect(isSoftStopResult({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_tools' })).toBe(true);
+    expect(isSoftStopResult({ type: 'result', subtype: 'error_during_execution', is_error: true, permission_denials: [{ tool_name: 'Bash' }] })).toBe(true);
+    expect(isSoftStopResult({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['aborted_tools'] })).toBe(true);
+    expect(isSoftStopResult({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['API error'] })).toBe(false);
+    expect(isSoftStopResult({ type: 'result', subtype: 'success', is_error: false })).toBe(false);
   });
 });
 

@@ -1,7 +1,7 @@
-// The Labeo chat: the user writes here and picks the agent / model in the composer (Auto picks a connected AI per message).
+// The Labeo chat: the user writes here and picks the agent / model in the composer.
 // Here: the user's messages, per reply the small agent label the normal chat uses, the agent's final answer with its
-// explain card and a quiet timing line, choice cards left from older chats, and the agent session's open decisions so
-// they can be answered without leaving. Tool rows stay in the agent session.
+// explain card and a quiet timing line, and the agent session's open decisions so they can be answered without leaving.
+// Tool rows stay in the agent session.
 import { ExternalLink, Settings as SettingsIcon } from 'lucide-react';
 import { Button } from '../../design-system/Button';
 import { useEffect, useRef, useState } from 'react';
@@ -61,7 +61,25 @@ function TimingLine({ timing, L }: { timing: NonNullable<Handoff['timing']>; L: 
     </p>
   );
 }
-type Choice = Extract<LabeoItemView, { kind: 'choice' }>;
+/** Quiet copy control under a user bubble or a finished reply. The icon flips to a check for a moment. */
+function MsgCopy({ text, align }: { text: string; align: 'start' | 'end' }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <div className={`labeo-msg-actions${align === 'end' ? ' is-end' : ''}`}>
+      <button type="button" className="labeo-msg-copy" aria-label={copied ? 'Copied' : 'Copy'} data-testid="labeo-msg-copy" onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => setCopied(false), 1500);
+        }, () => {});
+      }}>
+        <Icon name={copied ? 'check' : 'copy'} size={14} />
+      </button>
+    </div>
+  );
+}
 
 
 function ExplainBox({ e, L }: { e: NonNullable<Handoff['explain']>; L: (k: CopyKey, p?: Record<string, string>) => string }) {
@@ -198,8 +216,8 @@ function HandoffCard({ h, until, agents, fromName, handedFromName, onAnswered, o
   return (
     <div className="labeo-turn" data-testid="labeo-handoff" data-status={h.status} data-agent={h.agentId}>
       <div className="tl-agent-head" data-testid="labeo-handoff-label" data-agent={ranAgentId} data-model={model ?? ''}>
-        <AgentMark mark={h.ran?.agentMark ?? h.agentMark} size={14} />
-        <span><span className="em">{agentName}</span>{modelLabel ? <span className="labeo-reply-model meta" data-testid="labeo-reply-model"> · {modelLabel}</span> : null}</span>
+        <AgentMark mark={h.ran?.agentMark ?? h.agentMark} size={12} />
+        <span className="tl-agent-head-label"><span>{agentName}</span>{modelLabel ? <span className="labeo-reply-model" data-testid="labeo-reply-model"> · {modelLabel}</span> : null}</span>
       </div>
       {h.ran?.failedOverFrom && !h.fallback ? (
         // The run moved to the other agent mid-turn (usage limit, sign-in, crash): say so, never a silent switch.
@@ -230,7 +248,7 @@ function HandoffCard({ h, until, agents, fromName, handedFromName, onAnswered, o
         </section>
       ) : null}
       {h.status === 'running' && h.childExists ? <HandoffLive h={h} /> : null}
-      {h.status !== 'running' && hasWords(h.answer) && h.answer !== h.question ? <Markdown text={h.answer!} className="labeo-answer" testId="labeo-answer" /> : null}
+      {h.status !== 'running' && hasWords(h.answer) && h.answer !== h.question ? <><Markdown text={h.answer!} className="labeo-answer" testId="labeo-answer" /><MsgCopy text={h.answer!} align="start" /></> : null}
       {h.status === 'done' && !hasWords(h.answer) ? <p className="muted small" role="status" data-testid="labeo-empty-reply">{L('labeo.emptyReply')}</p> : null}
       {h.status === 'waiting' && hasWords(h.question) ? <QuestionMessage question={h.question!} onChoose={onChoose} L={L} /> : null}
       {h.status !== 'running' && h.timing ? <TimingLine timing={h.timing} L={L} /> : null}
@@ -260,26 +278,9 @@ function HandoffCard({ h, until, agents, fromName, handedFromName, onAnswered, o
   );
 }
 
-function ChoiceCard({ c, chatId, onDone, L }: { c: Choice; chatId: string; onDone: () => void; L: (k: CopyKey, p?: Record<string, string>) => string }) {
-  const [busy, setBusy] = useState(false);
-  const pick = (agentId: string) => { setBusy(true); void call('labeo:choose', { chatId, entryId: c.id, agentId }).finally(() => { setBusy(false); onDone(); }); };
-  return (
-    <div className="labeo-card labeo-choice" role="group" aria-label={L('labeo.choiceTitle')} data-testid="labeo-choice" data-resolved={c.resolved ? 'true' : 'false'}>
-      <span className="labeo-card-label">{L('labeo.choiceTitle')}{c.reason ? <span className="muted small"> {L('labeo.choiceReason', { reason: c.reason })}</span> : null}</span>
-      <span className="grow" />
-      {c.optionViews.map((o) => (
-        <Button key={o.agentId} variant={c.resolved?.agentId === o.agentId ? 'primary' : 'secondary'} size="sm" disabled={busy || c.resolved !== null}
-          aria-pressed={c.resolved?.agentId === o.agentId} onClick={() => pick(o.agentId)} data-testid="labeo-choice-option" data-agent={o.agentId}>
-          <AgentMark mark={o.mark} size={13} />{o.name}
-        </Button>
-      ))}
-    </div>
-  );
-}
-
 export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettings = () => {}, lastModelByAgent = {}, lastEffortByAgent = {}, implementationAgentId = null, preferredAgentId = null, onAgentChange = () => {}, autoApprovePermissions = false, onAutoApprovePermissions = () => {} }: {
   chatId: string | null; project: Project; agents: readonly AgentView[]; onCreated: (chatId: string) => void;
-  /** Left rail: who the next message goes to (null = Auto). */
+  /** Left rail: who the next message goes to. */
   preferredAgentId?: string | null;
   onAgentChange?: (agentId: string | null) => void;
   /** Settings → Agents (from a turn that stopped because the agent is not signed in). */
@@ -287,7 +288,7 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   /** The user's default model / effort per agent (what a new normal chat starts with); a new Labeo chat starts with them. */
   lastModelByAgent?: Readonly<Record<string, string | null>> | undefined;
   lastEffortByAgent?: Readonly<Record<string, string | null>> | undefined;
-  /** Settings → Agents "Implementation agent": Auto's fallback agent (its model and effort show on the menu). */
+  /** Settings → Agents "Implementation agent": the agent a new chat starts with when it is connected. */
   implementationAgentId?: string | null;
   autoApprovePermissions?: boolean;
   onAutoApprovePermissions?: (v: boolean) => void;
@@ -296,9 +297,12 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   const L = (k: CopyKey, p: Record<string, string> = {}) => t(k, p, locale);
   const { chat, reload } = useLabeoChat(chatId);
   const [msg, setMsg] = useState('');
-  const [agent, setAgent] = useState<string>(preferredAgentId ?? 'auto');
+  const usable = agents.filter((a) => agentReady(a).ok);
+  const defaultAgentId = implementationAgent(implementationAgentId, usable.map((a) => a.id)).agentId ?? usable[0]?.id ?? '';
+  const startAgent = preferredAgentId && usable.some((a) => a.id === preferredAgentId) ? preferredAgentId : defaultAgentId;
+  const [agent, setAgent] = useState<string>(startAgent);
   // The left rail switches the agent without remounting the thread (an unsent draft stays).
-  useEffect(() => { setAgent(preferredAgentId ?? 'auto'); }, [preferredAgentId]);
+  useEffect(() => { if (preferredAgentId) setAgent(preferredAgentId); }, [preferredAgentId]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const att = useAttachments();
@@ -319,20 +323,10 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
     if (chatId) void call('labeo:set-models', { chatId, models: { [agentId]: p } }).catch(() => {});
   };
 
-  const usable = agents.filter((a) => agentReady(a).ok);
-  const autoAgentId = implementationAgent(implementationAgentId, usable.map((a) => a.id)).agentId;
-  // agent 'auto' = Auto (picks a connected AI per message; each agent runs with its own pick). A model pick selects its agent.
-  const autoPick = autoAgentId ? pickOf(autoAgentId) : null;
-  const choice: ModelChoice = agent === 'auto' || !usable.some((a) => a.id === agent)
-    ? { agentId: null, model: null, effort: autoPick?.effort ?? null }
-    : { agentId: agent, model: pickOf(agent).model, effort: pickOf(agent).effort };
+  const selected = usable.some((a) => a.id === agent) ? agent : defaultAgentId;
+  const choice: ModelChoice = { agentId: selected, model: selected ? pickOf(selected).model : null, effort: selected ? pickOf(selected).effort : null };
   const pickChoice = (c: ModelChoice) => {
     onAgentChange(c.agentId);
-    if (c.agentId === null) {
-      setAgent('auto');
-      if (autoAgentId && autoPick && c.effort !== choice.effort && choice.agentId === null) onPick(autoAgentId, { ...autoPick, effort: c.effort });
-      return;
-    }
     setAgent(c.agentId);
     onPick(c.agentId, { model: c.model, effort: c.effort });
   };
@@ -355,11 +349,11 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   /** The composer's text with its attachments; or `choice`, a choice button's label sent alone (the draft stays). */
   const send = async (choice?: string) => {
     const text = (choice ?? msg).trim();
-    if (!text || busy || (!choice && att.reading)) return;
+    if (!text || busy || !selected || (!choice && att.reading)) return;
     setBusy(true); setError(null);
     try {
       const r = await call('labeo:send', {
-        chatId, projectId: project.id, text, agent,
+        chatId, projectId: project.id, text, agent: selected,
         models: Object.fromEntries(agents.map((a) => [a.id, pickOf(a.id)])),
         ...(!choice && att.tokens.length > 0 ? { attachments: att.tokens, attachmentNames: att.items.map((x) => x.name) } : {}),
       });
@@ -372,14 +366,14 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
   const composer = (
     <form className="composer composer-line" onSubmit={(e) => { e.preventDefault(); void send(); }} onDragOver={att.onDragOver} onDrop={att.onDrop} aria-label={t('ws.composer')} data-testid="composer">
       <ComposerAttachments a={att} />
+      <textarea ref={box} data-composer rows={1} value={msg} disabled={busy} placeholder={placeholder} aria-label={placeholder}
+        onChange={(e) => setMsg(e.target.value)} onPaste={att.onPaste}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
+        data-testid="labeo-composer" />
       <div className="composer-bar">
         <AttachButton onClick={() => void att.pick()} disabled={busy} />
-        <textarea ref={box} data-composer rows={1} value={msg} disabled={busy} placeholder={placeholder} aria-label={placeholder}
-          onChange={(e) => setMsg(e.target.value)} onPaste={att.onPaste}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
-          data-testid="labeo-composer" />
-        <ModelMenu agents={usable} value={choice} onChange={pickChoice} autoAgentId={autoAgentId} autoModel={null}
-          picks={Object.fromEntries(usable.map((a) => [a.id, pickOf(a.id)]))}
+        <ModelMenu agents={agents} value={choice} onChange={pickChoice}
+          picks={Object.fromEntries(agents.map((a) => [a.id, pickOf(a.id)]))}
           disabled={busy || locked} lockedHint={L('ws.modelLocked')} testId="labeo-model" />
         <PermissionModeToggle on={autoApprovePermissions} onChange={onAutoApprovePermissions} testId="labeo-perm-mode" />
         {usable.length === 0 && agents.length > 0 ? <span className="muted small">{L('labeo.noticeNoAgent')}</span> : null}
@@ -415,14 +409,17 @@ export function LabeoChatView({ chatId, project, agents, onCreated, onOpenSettin
         {chat.state === 'error' ? <p className="notice notice-error" role="alert">{t('common.error')}</p> : null}
         {items.map((it) => {
           if (it.kind === 'user') return (
-            <div key={it.id} className="labeo-user" data-testid="labeo-user">
-              <div className="labeo-user-text">{it.text}</div>
-              {it.attachmentNames.length > 0 ? <div className="muted small">📎 {it.attachmentNames.join(', ')}</div> : null}
+            <div key={it.id} className="labeo-msg-user" data-testid="labeo-user">
+              <div className="labeo-user">
+                <div className="labeo-user-text">{renderInline(it.text)}</div>
+                {it.attachmentNames.length > 0 ? <div className="muted small">📎 {it.attachmentNames.join(', ')}</div> : null}
+              </div>
+              <MsgCopy text={it.text} align="end" />
             </div>
           );
           if (it.kind === 'handoff') return <HandoffCard key={it.id} h={it} until={untilOf(it)} agents={agents} fromName={it.fallback ? agents.find((a) => a.id === it.fallback!.from)?.displayName : undefined} handedFromName={it.handedFrom ? agents.find((a) => a.id === it.handedFrom)?.displayName : undefined} onAnswered={reload} onOpenSettings={onOpenSettings}
             onChoose={awaitingReply && it === lastHandoff && !busy ? (c) => void send(c) : undefined} L={L} />;
-          if (it.kind === 'choice') return <ChoiceCard key={it.id} c={it} chatId={view!.id} onDone={reload} L={L} />;
+          if (it.kind !== 'notice') return null; // leftover choice cards from older chats are ignored
           if (it.code === 'same-file') return (
             <p key={it.id} className="notice notice-warn small row" role="alert" data-testid="labeo-notice" data-code={it.code}>
               <Icon name="warning" size={14} />

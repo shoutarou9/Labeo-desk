@@ -30,11 +30,21 @@ export interface SdkMessageView {
   readonly is_error?: boolean;
   readonly num_turns?: number;
   readonly errors?: readonly string[];
+  readonly terminal_reason?: string;
+  readonly permission_denials?: readonly unknown[];
   readonly total_cost_usd?: number;
   readonly duration_ms?: number;
   /** `result`: per-model counts and estimated cost, cumulative for the SDK session (a resumed session carries earlier turns). */
   readonly modelUsage?: Readonly<Record<string, { readonly inputTokens?: number; readonly outputTokens?: number; readonly cacheReadInputTokens?: number; readonly cacheCreationInputTokens?: number; readonly costUSD?: number }>>;
   readonly usage?: { readonly input_tokens?: number; readonly output_tokens?: number; readonly cache_read_input_tokens?: number; readonly cache_creation_input_tokens?: number };
+}
+
+/** Tool denial / aborted_tools: the turn stopped, but this is not a crash. */
+export function isSoftStopResult(m: SdkMessageView): boolean {
+  if (m.terminal_reason === 'aborted_tools') return true;
+  if ((m.permission_denials?.length ?? 0) > 0) return true;
+  const blob = `${m.subtype ?? ''} ${(m.errors ?? []).join(' ')} ${typeof m.result === 'string' ? m.result : ''}`;
+  return /aborted_tools/.test(blob);
 }
 
 /** Resume leftover: a success `result` with 0 turns, empty text, and no output yet in this run. */

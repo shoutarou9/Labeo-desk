@@ -10,6 +10,7 @@ import type { composeHeadless } from './headless';
 import type { Integrations } from './integrations';
 import { isLooseRoot, recentWithoutLoose } from '../infra/db/recent-folders-store';
 import { gitCheckout, gitCommit, gitCreateBranch, gitFetch, gitOverview, gitPull, gitPush, type GitOpResult } from '../infra/git/overview';
+import { previewLink } from '../infra/links/preview';
 import { summarizeUsage } from '../core/usage/usage-stats';
 
 export interface UiPorts {
@@ -161,7 +162,7 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'labeo:get': (r) => s.labeoChat.get(r.chatId),
     'labeo:send': async (r) => {
       const sent = await s.labeoChat.send({
-        chatId: r.chatId, projectId: r.projectId as ProjectId, text: r.text, agent: r.agent === 'auto' ? 'auto' : agent(r.agent),
+        chatId: r.chatId, projectId: r.projectId as ProjectId, text: r.text, agent: agent(r.agent),
         attachments: r.attachments ?? [], attachmentNames: r.attachmentNames ?? [],
         ...(r.models ? { models: r.models } : {}),
         ...(r.files ? { files: r.files } : {}),
@@ -169,7 +170,6 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
       return sent.ok ? { ok: true, chatId: sent.value.chatId } : { ok: false, error: sent.error }; // routing continues; the view follows events
     },
     'labeo:set-models': async (r) => await s.labeoChat.setModels(r.chatId, r.models),
-    'labeo:choose': (r) => s.labeoChat.choose(r.chatId, r.entryId, agent(r.agentId)),
     'labeo:rename': async (r) => await s.labeoChat.rename(r.chatId, r.title),
     // Stops a live run first, then removes the chat, its sessions, their checkpoint refs and pending approvals.
     'labeo:delete': async (r) => {
@@ -199,5 +199,6 @@ export function buildHandlers(s: Services, ui: UiPorts, integrations: Pick<Integ
     'git:pull': (r) => gitOp(r.projectId, gitPull),
     'git:push': (r) => gitOp(r.projectId, gitPush),
     'git:commit': (r) => gitOp(r.projectId, (root) => gitCommit(root, r.message)),
+    'links:preview': (r) => previewLink(r.url),
   };
 }

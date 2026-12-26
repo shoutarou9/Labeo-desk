@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Composer agent picker: an agent logged in through its own CLI is selectable; an agent with no key and no login is
-// dimmed, not selectable, and shows the reason. Readiness comes from the shared agentReady() helper.
+// dimmed and not selectable. Readiness comes from the shared agentReady() helper.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { AgentView } from '../../../core/types/task-view';
@@ -68,15 +68,22 @@ describe('ChatDraftView model menu: which agents are listed', () => {
   ];
   const groups = () => [...screen.getByTestId('draft-model-menu').querySelectorAll('[data-testid^="draft-model-agent-"][role="menuitem"]')];
 
-  it('lists Auto and one row per connected agent with its brand mark; no separate agent menu', () => {
+  it('lists every agent with its brand mark; a disconnected agent is blocked and grayed', () => {
     render(<ChatDraftView project={project} agents={agents()} onStarted={() => {}} />);
     expect(screen.queryByTestId('draft-agent')).toBeNull();
     const trigger = screen.getByTestId('draft-model');
-    expect(trigger.getAttribute('data-agent')).toBe('auto');
+    expect(trigger.getAttribute('data-agent')).toBe('claude-agent');
     fireEvent.click(trigger);
-    expect(screen.getByTestId('draft-model-option-auto').getAttribute('aria-checked')).toBe('true');
-    expect(groups().map((g) => g.querySelector('.agent-picker-option-name')?.textContent)).toEqual(['Claude Code', 'Fake']); // Cursor is not signed in
-    expect(groups().map((g) => g.querySelector('[data-testid="agent-mark"]')?.getAttribute('data-mark'))).toEqual(['claude', 'generic']);
+    expect(screen.getByTestId('draft-model-agent-claude-agent').querySelector('.sel-dot')).toBeTruthy();
+    expect(groups().map((g) => g.querySelector('.agent-picker-option-name')?.textContent)).toEqual(['Claude Code', 'Fake', 'Cursor']);
+    expect(groups().map((g) => g.querySelector('[data-testid="agent-mark"]')?.getAttribute('data-mark'))).toEqual(['claude', 'generic', 'cursor']);
+    const cursor = screen.getByTestId('draft-model-agent-cursor');
+    expect(cursor.classList.contains('is-disabled')).toBe(true);
+    expect(cursor.getAttribute('aria-disabled')).toBe('true');
+    expect(cursor.textContent).not.toContain('Not connected');
+    expect(screen.queryByTestId('draft-model-agent-cursor-value')).toBeNull();
+    fireEvent.click(cursor);
+    expect(screen.queryByTestId('draft-model-sub')).toBeNull();
     expect(screen.queryByTestId('draft-agent-why')).toBeNull();
   });
 

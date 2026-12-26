@@ -1,7 +1,7 @@
 // A small menu (Rev 16): context menus, the snooze menu, the top bar's "More" and the project picker. Opens at a point,
 // focuses its first item, moves with Up/Down/Home/End, closes on Esc, Tab, outside click or a choice, and gives focus
 // back to where it came from.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './icons';
 
@@ -91,103 +91,6 @@ export function Menu({ items, at, label, onClose, testId, header, placement = 'b
         </div>
       ))}
     </div>,
-    document.body,
-  );
-}
-
-// ---- Submenus (cascading menus) ----------------------------------------------------------------------------------
-
-export const SUBMENU_GAP = 8;
-type Rect = { left: number; right: number; top: number; bottom: number };
-
-/**
- * Where a submenu of measured size `w`x`h` opens for `row` inside `parent`, `gap` px from the parent's edge:
- * - side: right of the parent when it fits, else left; when neither fits, the roomier side with the width cut to the
- *   room there, so it never overflows the window and never covers the parent.
- * - vertical: when the parent itself opened upward (`parentUp`), the submenu grows up from the parent's bottom edge so it
- *   never drops below what the parent sits on (the composer). Otherwise top-aligned with the row, flipping up
- *   (bottom-aligned with the row) when its full height doesn't fit below; if neither fits, the roomier direction.
- * - maxHeight: the room in the chosen direction; when the submenu is taller, it is capped and its list scrolls.
- */
-export function placeSubmenu(row: Rect, parent: Rect, size: { w: number; h: number }, view: { w: number; h: number }, gap = SUBMENU_GAP, parentUp = false): {
-  x: number; y: number; width: number; maxHeight: number; side: 'right' | 'left'; vertical: 'down' | 'up';
-} {
-  const m = 8;
-  const roomR = Math.max(0, view.w - m - (parent.right + gap));
-  const roomL = Math.max(0, parent.left - gap - m);
-  const side: 'right' | 'left' = size.w <= roomR ? 'right' : size.w <= roomL ? 'left' : roomR >= roomL ? 'right' : 'left';
-  const width = Math.min(size.w, side === 'right' ? roomR : roomL);
-  const x = side === 'right' ? parent.right + gap : parent.left - gap - width;
-  const clampY = (v: number) => Math.min(view.h - m, Math.max(m, v));
-  let vertical: 'down' | 'up'; let bottomEdge: number;
-  if (parentUp) { vertical = 'up'; bottomEdge = clampY(parent.bottom); }
-  else {
-    const below = Math.max(0, view.h - m - clampY(row.top)); const above = Math.max(0, clampY(row.bottom) - m);
-    vertical = size.h <= below ? 'down' : size.h <= above ? 'up' : below >= above ? 'down' : 'up';
-    bottomEdge = clampY(row.bottom);
-  }
-  if (vertical === 'down') {
-    const top = clampY(row.top); const maxHeight = Math.max(0, view.h - m - top);
-    return { x, y: top, width, maxHeight, side, vertical };
-  }
-  const maxHeight = Math.max(0, bottomEdge - m);
-  const h = Math.min(size.h, maxHeight);
-  return { x, y: bottomEdge - h, width, maxHeight, side, vertical };
-}
-
-/**
- * Full rendered height of `el`'s content, measured from the real layout (never an estimate). It reads each child's
- * scrollHeight (a scrolling list reports its full content height even while capped) and never touches `el`'s styles:
- * lifting the cap to measure would reflow the list uncapped and reset its scroll position to the top.
- */
-export function measureHeight(el: HTMLElement): number {
-  const cs = getComputedStyle(el);
-  const kids = Array.from(el.children) as HTMLElement[];
-  let h = 0;
-  for (const c of kids) h += c.scrollHeight || c.getBoundingClientRect().height || 0;
-  h += (parseFloat(cs.rowGap) || 0) * Math.max(0, kids.length - 1);
-  h += (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-  return Math.max(h, el.scrollHeight || 0);
-}
-
-/**
- * A submenu surface next to `anchor` (a row of a menu). It renders hidden first, its real height is measured, and only
- * then is it placed with `placeSubmenu` and shown; it is re-measured whenever its content changes (tab, models loading).
- * Portaled to <body> so no ancestor can clip or offset it; React events still bubble to the parent menu, and the owner
- * checks `surfaceRef` for outside clicks. A parent menu marked `data-opens="up"` makes it open upward too.
- */
-export function Submenu({ anchor, children, className, testId, surfaceRef, label }: {
-  anchor: React.RefObject<HTMLElement | null>; children: ReactNode; className?: string; testId?: string;
-  surfaceRef?: React.RefObject<HTMLDivElement | null>; label?: string;
-}) {
-  const own = useRef<HTMLDivElement>(null);
-  const ref = surfaceRef ?? own;
-  const [style, setStyle] = useState<React.CSSProperties>({ position: 'fixed', visibility: 'hidden', left: 0, top: 0 });
-  const last = useRef('');
-  const place = useCallback(() => {
-    const el = ref.current; const a = anchor.current;
-    if (!el || !a) return;
-    const parentEl = a.closest<HTMLElement>('[role="menu"], [role="dialog"]') ?? a;
-    const pr = parentEl.getBoundingClientRect();
-    const w = pr.width || parentEl.offsetWidth || el.offsetWidth || 260;
-    const h = measureHeight(el);
-    const p = placeSubmenu(a.getBoundingClientRect(), pr, { w, h }, { w: window.innerWidth || 1280, h: window.innerHeight || 800 }, SUBMENU_GAP, parentEl.dataset.opens === 'up');
-    el.dataset.side = p.side;
-    el.dataset.vertical = p.vertical;
-    el.dataset.measured = String(Math.round(h));
-    el.dataset.capped = h > p.maxHeight ? 'true' : 'false';
-    const key = `${p.x}|${p.y}|${p.width}|${p.maxHeight}`;
-    if (key === last.current) return;
-    last.current = key;
-    setStyle({ position: 'fixed', left: p.x, top: p.y, width: p.width, maxHeight: p.maxHeight, bottom: 'auto', right: 'auto' });
-  }, [anchor, ref]);
-  useLayoutEffect(() => { place(); }); // every render: content (tab, list) may have changed its height
-  useLayoutEffect(() => {
-    window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
-  }, [place]);
-  return createPortal(
-    <div ref={ref} className={className} style={style} role="dialog" aria-label={label} data-submenu="" data-testid={testId}>{children}</div>,
     document.body,
   );
 }

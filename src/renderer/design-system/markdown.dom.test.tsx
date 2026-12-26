@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 // Agent replies as Markdown: headings, bold / italic, inline code, code blocks, nested lists, links; never raw markers,
 // never injected markup, unsafe link schemes stay plain text.
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Markdown } from './Markdown';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { installFakeApi, type FakeApi } from '../fake-api.test-util';
+import { Markdown, renderInline } from './Markdown';
 
+let api: FakeApi;
+beforeEach(() => { api = installFakeApi(); });
 afterEach(() => cleanup());
 const md = (text: string) => render(<Markdown text={text} testId="md" />).getByTestId('md');
 
@@ -29,6 +32,27 @@ describe('Markdown', () => {
     expect(links).toEqual(['https://a.example', 'https://b.example/x']);
     expect(el.querySelector('img')).toBeNull();
     expect(el.textContent).toContain('bad');
+    expect(el.querySelector('a.rich-link')).toBeTruthy();
+    expect([...el.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['ok', 'b.example']);
+  });
+
+  it('bare URLs pick up the fetched page title; a failed favicon falls back to a link icon', async () => {
+    api.respond('links:preview', { title: 'Example Domain', favicon: 'data:image/png;base64,aaa' });
+    const el = md('See https://example.com/very/long/path for details.');
+    await waitFor(() => expect(el.querySelector('.rich-link-title')?.textContent).toBe('Example Domain'));
+    const img = el.querySelector('img.rich-link-icon')!;
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,aaa');
+    fireEvent.error(img);
+    expect(el.querySelector('img.rich-link-icon')).toBeNull();
+    expect(el.querySelector('.rich-link-fallback')).toBeTruthy();
+    expect(el.querySelector('a')?.getAttribute('title')).toBe('https://example.com/very/long/path');
+  });
+
+  it('user-style inline text keeps line breaks and turns URLs into rich links', () => {
+    const { container } = render(<div>{renderInline('hello\nhttps://docs.example/a')}</div>);
+    expect(container.querySelector('br')).toBeTruthy();
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://docs.example/a');
+    expect(container.querySelector('.rich-link-title')?.textContent).toBe('docs.example');
   });
 
   it('renders a pipe table, keeping bold and inline code inside cells', () => {
@@ -47,10 +71,22 @@ describe('Markdown', () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const el = md('```ts\nconst a = 1;\n```');
-    expect(el.querySelector('.md-code-lang')?.textContent).toBe('ts');
+    expect(el.querySelector('.md-code-lang')?.textContent).toBe('TypeScript');
     fireEvent.click(el.querySelector('.md-code-copy')!);
     expect(writeText).toHaveBeenCalledWith('const a = 1;');
-    expect((await screen.findByText('Copied')).textContent).toBe('Copied');
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+  });
+
+  it('formats known fence languages and leaves unknown tags as written', () => {
+    expect(md('```js\n1\n```').querySelector('.md-code-lang')?.textContent).toBe('JavaScript');
+    cleanup();
+    expect(md('```py\n1\n```').querySelector('.md-code-lang')?.textContent).toBe('Python');
+    cleanup();
+    expect(md('```rs\n1\n```').querySelector('.md-code-lang')?.textContent).toBe('Rust');
+    cleanup();
+    expect(md('```powershell\n1\n```').querySelector('.md-code-lang')?.textContent).toBe('PowerShell');
+    cleanup();
+    expect(md('```brainfuck\n+\n```').querySelector('.md-code-lang')?.textContent).toBe('brainfuck');
   });
 
   it('colors a TypeScript block, and folds one longer than 15 lines to 12', () => {
@@ -65,7 +101,13 @@ describe('Markdown', () => {
     const el = md(`\`\`\`ts\n${lines.join('\n')}\n\`\`\``);
     expect(el.querySelector('pre code')?.textContent).toContain('n11');
     expect(el.querySelector('pre code')?.textContent).not.toContain('n12');
+    expect(el.querySelector('.md-pre-fade')).toBeTruthy();
     fireEvent.click(el.querySelector('.md-code-more')!);
+    expect(el.querySelector('pre code')?.textContent).toContain('n15');
+    expect(el.querySelector('.md-pre-fade')).toBeNull();
+    fireEvent.click(el.querySelector('.md-code-more')!);
+    expect(el.querySelector('pre code')?.textContent).not.toContain('n12');
+    fireEvent.click(el.querySelector('.md-pre-fade')!);
     expect(el.querySelector('pre code')?.textContent).toContain('n15');
   });
 
