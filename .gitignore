@@ -44,3 +44,6 @@ spike/jobrun/*.exe
 Thumbs.db
 .vscode/
 .idea/
+
+# Local exclude may ignore every AGENTS.md; the built-in default must ship with the app.
+!src/core/policy/defaults/AGENTS.md
