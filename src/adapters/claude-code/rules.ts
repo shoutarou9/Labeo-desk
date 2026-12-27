@@ -2,6 +2,7 @@ import type { AgentCapabilities } from '../../core/types/agent';
 import type { RelativePath } from '../../core/types/primitives';
 import type { LabeoDirective, ResolvedRuleBundle, Rule, RuleChannel, RuleMaterialization } from '../../core/types/rules';
 import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL } from '../../core/policy/question-text';
+import { builtinAgentsMd, designGuideFile } from '../../core/policy/builtin-defaults';
 
 /** Start options this adapter stores in `RuleMaterialization.startOptions` and reads back in `start()`. */
 export interface ClaudeRuleOptions { readonly append: string; readonly ruleHash: string }
@@ -29,7 +30,8 @@ function ruleText(r: Exclude<Rule, { kind: 'skill' }>): string {
 /**
  * Pure: the same bundle always gives the same files and options. User rules and Labeo's directives go into the
  * system-prompt append (leaves no trace in the repo); skills become untracked `.claude/skills/labeo-<name>/` folders
- * (loaded through `settingSources: ['project']`) plus an index line in the append. Labeo never writes `CLAUDE.md`.
+ * (loaded through `settingSources: ['project']`) plus an index line in the append. The UI design guide is an untracked
+ * `.labeo/guides/design.md`. Labeo never writes `CLAUDE.md`.
  */
 export function materializeClaudeRules(bundle: ResolvedRuleBundle, _caps?: AgentCapabilities): RuleMaterialization {
   const files: { path: RelativePath; content: string }[] = [];
@@ -59,7 +61,9 @@ export function materializeClaudeRules(bundle: ResolvedRuleBundle, _caps?: Agent
   for (const d of bundle.directives) {
     if (d.kind === 'explanation-block') { sections.push(explanationDirective(d)); channels.add('system-prompt-append'); }
   }
-  // Every run: questions to the user are plain conversation, never decision cards.
+  // Every run: built-in defaults, then questions as conversation, skill restore, and the built-in terminal.
+  sections.push(builtinAgentsMd('worktree'));
+  files.push(designGuideFile());
   sections.push(ASK_AS_CONVERSATION);
   // Every run: putting a skill back goes through the Labeo tools, never by editing the vault files.
   sections.push(RESTORE_SKILL_VERSION);

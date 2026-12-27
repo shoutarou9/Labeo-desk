@@ -7,6 +7,7 @@ import type { AbsolutePath, ContentHash, IsoTimestamp, RunId, SecretRef } from '
 import type { ResolvedRuleBundle } from '../../core/types/rules';
 import { createGrokAdapter } from './grok-adapter';
 import { GROK_CAPABILITIES } from './capabilities';
+import { grokSystemOf, materializeGrokRules } from './rules';
 import { applySseData, consumeSse, emptyAcc, takeSseEvents } from './sse';
 import { resolveWorkspacePath, runGrokTool } from './tools';
 
@@ -117,6 +118,18 @@ describe('Grok adapter', () => {
     const p = await a.probe(fakeHost());
     expect(p.status).toBe('ready');
     if (p.status === 'ready') expect(p.capabilities).toBe(GROK_CAPABILITIES);
+  });
+
+  it('puts built-in defaults and the UI design guide in the system prompt and writes no files', () => {
+    const bundle = { sources: [], rules: [], directives: [], hash: 'h' as ContentHash } as unknown as ResolvedRuleBundle;
+    const one = materializeGrokRules(bundle);
+    expect(materializeGrokRules(bundle)).toEqual(one);
+    expect(one.files).toEqual([]);
+    const system = grokSystemOf(one);
+    expect(system).toContain('Walk parent directories');
+    expect(system).toContain('follow the UI design guide section in this prompt');
+    expect(system).toContain('hover, focus-visible, and disabled');
+    expect(system).not.toContain('.labeo/guides/design.md');
   });
 
   it('streams text, runs a tool, then continues with the tool result', async () => {

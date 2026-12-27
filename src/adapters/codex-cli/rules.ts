@@ -1,6 +1,7 @@
 import type { RelativePath } from '../../core/types/primitives';
 import type { ResolvedRuleBundle, Rule, RuleChannel, RuleMaterialization } from '../../core/types/rules';
 import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL } from '../../core/policy/question-text';
+import { builtinAgentsMd, designGuideFile } from '../../core/policy/builtin-defaults';
 
 /** Passed back to start() as Codex `developerInstructions` (a developer message, not a file in the repo). */
 export interface CodexRuleOptions { readonly developerInstructions: string; readonly ruleHash: string }
@@ -16,7 +17,8 @@ function ruleText(r: Exclude<Rule, { kind: 'skill' }>): string {
 
 /**
  * Pure. Codex reads developer instructions from the thread, separate from the project's AGENTS.md.
- * Rules, skill text and Labeo's directives go there. No files: a user's AGENTS.md is never a target.
+ * Rules, skill text and Labeo's directives go there. The UI design guide is an untracked `.labeo/guides/design.md`.
+ * A user's AGENTS.md is never a target.
  */
 export function materializeCodexRules(bundle: ResolvedRuleBundle): RuleMaterialization {
   const channels = new Set<RuleChannel>();
@@ -41,10 +43,10 @@ export function materializeCodexRules(bundle: ResolvedRuleBundle): RuleMateriali
       `(format ${d.formatVersion}). ${detail}`,
     ].join('\n'));
   }
-  sections.push(ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL);
+  sections.push(builtinAgentsMd('worktree'), ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL);
   channels.add('system-prompt-append');
   const startOptions: CodexRuleOptions = { developerInstructions: sections.join('\n\n'), ruleHash: bundle.hash };
-  const files: { path: RelativePath; content: string }[] = [];
+  const files: { path: RelativePath; content: string }[] = [designGuideFile()];
   return { channelsUsed: [...channels].sort(), files, startOptions: { ...startOptions }, undelivered };
 }
 

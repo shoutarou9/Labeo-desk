@@ -110,6 +110,8 @@ describe('skill vault', () => {
     expect(claude.files.map((f) => f.path)).toContain('.claude/skills/labeo-make-note/SKILL.md');
     expect(cursor.files.map((f) => f.path)).toContain('.labeo/skills/make-note/SKILL.md');
     expect(cursor.files.find((f) => f.path.endsWith('labeo-rules.mdc'))?.content).toContain('labeo_restore_skill');
+    expect(cursor.files.map((f) => f.path)).toContain('.labeo/guides/design.md');
+    expect(cursor.files.find((f) => f.path.endsWith('labeo-rules.mdc'))?.content).toContain('Walk parent directories');
     expect(store.update('nope', { description: 'd', body: 'b' }, change('x'))).toEqual({ ok: false, error: 'not-found' });
   });
 

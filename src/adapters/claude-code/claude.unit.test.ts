@@ -34,7 +34,7 @@ describe('rules', () => {
   it('pure; rules and the directive go to the system-prompt append; skills to untracked labeo- folders; never CLAUDE.md', () => {
     const a = materializeClaudeRules(bundle);
     expect(materializeClaudeRules(bundle)).toEqual(a);
-    expect(a.files.map((f) => f.path)).toEqual(['.claude/skills/labeo-make-card/SKILL.md', '.claude/skills/labeo-make-card/template.tsx']);
+    expect(a.files.map((f) => f.path)).toEqual(['.claude/skills/labeo-make-card/SKILL.md', '.claude/skills/labeo-make-card/template.tsx', '.labeo/guides/design.md']);
     expect(a.undelivered).toEqual(['r4']);
     const append = String(a.startOptions.append);
     expect(append).toContain('Spacing');
@@ -46,6 +46,9 @@ describe('rules', () => {
     expect(append).toContain('labeo_skill_history');
     expect(append).toContain('labeo_restore_skill');
     expect(append).toContain('mcp__labeo__labeo_run_in_terminal');
+    expect(append).toContain('Walk parent directories');
+    expect(append).toContain('.labeo/guides/design.md');
+    expect(a.files.find((f) => f.path === '.labeo/guides/design.md')?.content).toContain('hover, focus-visible, and disabled');
     expect(append.trim().endsWith('Do not start those with Bash or PowerShell background execution.')).toBe(true); // always-on sections: ask, restore, then the built-in terminal
     expect(a.channelsUsed).toEqual(['skill-directory', 'system-prompt-append']);
   });

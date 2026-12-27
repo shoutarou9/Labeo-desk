@@ -161,11 +161,13 @@ describe('codex probe and rules', () => {
     };
     const one = materializeCodexRules(b);
     expect(materializeCodexRules(b)).toEqual(one);
-    expect(one.files).toEqual([]);
+    expect(one.files.map((f) => f.path)).toEqual(['.labeo/guides/design.md']);
     expect(one.channelsUsed).toEqual(['system-prompt-append']);
     expect(one.undelivered).toEqual(['r2']);
     expect(String(one.startOptions.developerInstructions)).toContain('Spacing');
-    expect(JSON.stringify(one)).not.toContain('AGENTS.md');
+    expect(String(one.startOptions.developerInstructions)).toContain('Walk parent directories');
+    expect(String(one.startOptions.developerInstructions)).toContain('.labeo/guides/design.md');
+    expect(one.files.some((f) => f.path === 'AGENTS.md' || f.path === 'CLAUDE.md')).toBe(false);
   });
 
   it('model/list keeps Default first and per-model efforts', () => {

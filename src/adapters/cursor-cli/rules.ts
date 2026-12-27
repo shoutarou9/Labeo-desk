@@ -1,6 +1,7 @@
 import type { RelativePath } from '../../core/types/primitives';
 import type { ResolvedRuleBundle, Rule, RuleChannel, RuleMaterialization } from '../../core/types/rules';
 import { ASK_AS_CONVERSATION, RESTORE_SKILL_VERSION, RUN_IN_TERMINAL } from '../../core/policy/question-text';
+import { builtinAgentsMd, designGuideFile } from '../../core/policy/builtin-defaults';
 
 export interface CursorRuleOptions { readonly promptPrefix: string; readonly ruleHash: string }
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -9,8 +10,8 @@ export const RULE_FILE = '.cursor/rules/labeo-rules.mdc';
 /**
  * Pure. User rules, the skill index and Labeo's directives go into one untracked, always-applied project rule file
  * (`.cursor/rules/labeo-rules.mdc`, loaded through `settingSources: ['project']`, read through the `local.fs` tree);
- * skill bodies go to untracked `.labeo/skills/<name>/`. One line in the prompt points at the rules (docs/05 table).
- * Labeo never writes `AGENTS.md` or a user's own rule file.
+ * skill bodies go to untracked `.labeo/skills/<name>/`. The UI design guide is untracked `.labeo/guides/design.md`.
+ * One line in the prompt points at the rules (docs/05 table). Labeo never writes `AGENTS.md` or a user's own rule file.
  */
 export function materializeCursorRules(bundle: ResolvedRuleBundle): RuleMaterialization {
   const files: { path: RelativePath; content: string }[] = [];
@@ -39,7 +40,9 @@ export function materializeCursorRules(bundle: ResolvedRuleBundle): RuleMaterial
     const detail = d.depth === 'detailed' ? 'Explain each step and up to three concepts a beginner would need.' : 'Keep it short: one line of why, at most one concept.';
     sections.push(`## How to end your final reply\nAdd a fenced code block with the info string \`labeo-explain\` containing JSON {"what","why","steps","concepts","watchOut"} (format ${d.formatVersion}). ${detail}`);
   }
-  // Every run: questions to the user are plain conversation, never decision cards.
+  // Every run: built-in defaults, then questions as conversation, skill restore, and the built-in terminal.
+  sections.push(builtinAgentsMd('worktree'));
+  files.push(designGuideFile());
   sections.push(ASK_AS_CONVERSATION);
   // Every run: putting a skill back goes through the Labeo tools, never by editing the vault files.
   sections.push(RESTORE_SKILL_VERSION);
