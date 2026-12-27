@@ -267,7 +267,7 @@ html[data-own-caption] .preview-toolbar { padding-right: 138px; }
 .ai-rail-brand-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Inria Serif", Georgia, serif; font-size: 15px; font-weight: 400; line-height: 1.1; letter-spacing: normal; color: var(--text-primary); -webkit-font-smoothing: antialiased; transform: translateY(1px); }
 .ai-rail-files { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 0; padding: 6px 0 12px; }
 .ai-rail-section { margin: 0 12px 4px; padding: 0 10px; color: #5C5C66; font: 500 10.5px/16px var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; }
-.ai-rail-files > [role="group"] { display: flex; flex-direction: column; gap: 8px; }
+.ai-rail-files > [role="group"] { display: flex; flex-direction: column; gap: 2px; }
 .ai-rail-new { display: flex; align-items: center; gap: 8px; width: auto; margin: 2px 12px 6px; height: 36px; padding: 0 8px 0 12px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; background: #1A1A1E; color: rgba(255, 255, 255, 0.85); font: 400 13px/18px var(--font-ui); text-align: left; cursor: pointer; }
 .ai-rail-new:hover, .ai-rail-new:focus-visible { background: #222226; border-color: rgba(255, 255, 255, 0.16); color: #F4F4F5; outline: none; }
 .ai-rail-new:disabled { opacity: .45; cursor: default; }
@@ -295,7 +295,7 @@ html[data-platform="darwin"] .ai-rail-new-mod::before { content: "⌘"; font-siz
   .ai-rail-new-corner, .ai-rail-new-corner.is-tl, .ai-rail-new-corner.is-tr, .ai-rail-new-corner.is-bl, .ai-rail-new-corner.is-br,
   .ai-rail-new-frame:hover:not(:disabled) .ai-rail-new-corner, .ai-rail-new-frame:focus-visible:not(:disabled) .ai-rail-new-corner { transform: none; transition: opacity 150ms ease; }
 }
-.ai-rail-folder { display: flex; flex-direction: column; gap: 2px; }
+.ai-rail-folder { display: flex; flex-direction: column; gap: 0; }
 .ai-rail-file { position: relative; display: flex; align-items: center; margin-inline: 12px; }
 .ai-rail-file-btn { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: 0; background: none; color: rgba(255, 255, 255, 0.75); font: 400 13px/18px var(--font-ui); text-align: left; cursor: pointer; }
 .ai-rail-chevron { flex: none; color: #6E6E77; transition: transform var(--motion-fast) cubic-bezier(0.23, 1, 0.32, 1); }
@@ -312,7 +312,7 @@ html[data-platform="darwin"] .ai-rail-new-mod::before { content: "⌘"; font-siz
 .ai-rail-chats { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--motion-base) cubic-bezier(0.23, 1, 0.32, 1), opacity var(--motion-base) cubic-bezier(0.23, 1, 0.32, 1); }
 .ai-rail-chats.is-open { grid-template-rows: 1fr; opacity: 1; }
 .ai-rail-chats-clip { display: flex; flex-direction: column; gap: 2px; overflow: hidden; min-height: 0; }
-.ai-rail-chats.is-open .ai-rail-chats-clip { padding: 0; }
+.ai-rail-chats.is-open .ai-rail-chats-clip { padding: 2px 0 4px; }
 /* Chat titles line up with the project name, past the chevron. The hover band sits 12px in from both rail edges. */
 .ai-rail-chat { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px 0 30px; border: 0; border-radius: 0; background: none; color: rgba(255, 255, 255, 0.55); font: 400 12.5px/16px var(--font-ui); text-align: left; cursor: pointer; }
 .ai-rail-chat-row { position: relative; margin-inline: 12px; }
@@ -446,7 +446,7 @@ html[data-platform="darwin"] .ai-rail-new-mod::before { content: "⌘"; font-siz
 .ai-rail-foot .ai-rail-item:hover, .ai-rail-foot .ai-rail-item:focus-visible, .ai-rail-foot .ai-git-icon[aria-expanded="true"] { background: #1C1C20; color: #F4F4F5; outline: none; }
 .ai-rail-foot .ai-rail-item:hover .icon, .ai-rail-foot .ai-rail-item:focus-visible .icon, .ai-rail-foot .ai-git-icon[aria-expanded="true"] .icon { color: #F4F4F5; }
 .ai-rail-foot .ai-rail-item:active { background: #222226; }
-.ai-git-icon .ai-git-count { position: absolute; top: 2px; right: 1px; min-width: 12px; padding: 0 2px; border-radius: 6px; background: #1C1C20; color: #A1A1AA; font: 500 9px/12px var(--font-ui); text-align: center; }
+.ai-git-icon .ai-git-count { position: absolute; top: 1px; right: 0; min-width: 14px; padding: 0 3px; border-radius: 7px; background: #1C1C20; color: #F4F4F5; font: 600 10px/14px var(--font-ui); text-align: center; }
 html[data-platform="darwin"] .ai-rail-brand { padding-left: 76px; padding-left: env(titlebar-area-x, 76px); }
 .ai-rail-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px var(--space-2); border: 0; border-radius: var(--radius-md); background: none; color: var(--text-primary); font: var(--type-ui); text-align: left; cursor: pointer; }
 .ai-rail-item:hover, .ai-rail-item:focus-visible { background: var(--bg-hover); outline: none; }
@@ -1412,6 +1412,8 @@ a.rich-link:hover .rich-link-title { color: var(--text-primary); }
 :root[data-theme="light"] .ai-git-pr-go { background: var(--bg-selected); }
 :root[data-theme="light"] .ai-git-count,
 :root[data-theme="light"] .ai-git-badge { color: var(--text-secondary); }
+/* Icon badge stays a dark pill; the light count colour would hide the number. */
+:root[data-theme="light"] .ai-git-icon .ai-git-count { color: #F4F4F5; }
 :root[data-theme="light"] .ai-git-badge.is-current { background: rgba(37, 99, 235, 0.1); color: #1D4ED8; }
 :root[data-theme="light"] .ai-git-pop-mark { color: #2563EB; }
 :root[data-theme="light"] .ai-git-pr-done a, :root[data-theme="light"] .ai-git-notice a { color: #2563EB; }
@@ -1609,6 +1611,7 @@ a.rich-link:hover .rich-link-title { color: var(--text-primary); }
   :root:not([data-theme="dark"]) .ai-git-pr-go { background: var(--bg-selected); }
   :root:not([data-theme="dark"]) .ai-git-count,
   :root:not([data-theme="dark"]) .ai-git-badge { color: var(--text-secondary); }
+  :root:not([data-theme="dark"]) .ai-git-icon .ai-git-count { color: #F4F4F5; }
   :root:not([data-theme="dark"]) .ai-git-badge.is-current { background: rgba(37, 99, 235, 0.1); color: #1D4ED8; }
   :root:not([data-theme="dark"]) .ai-git-pop-mark { color: #2563EB; }
   :root:not([data-theme="dark"]) .ai-git-pr-done a, :root:not([data-theme="dark"]) .ai-git-notice a { color: #2563EB; }
